@@ -4,6 +4,12 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
 
 ## Unreleased
 
+- **Keyboard and focus:** switches are real buttons, the browser tabs follow the
+  tablist pattern with arrow keys, and every control has an accessible name.
+  The group and scene dialogs trap focus and return it to their opener, list
+  re-renders keep the focused row, and a closed mobile drawer is `inert` with a
+  visible close button. `--dim` now clears AA contrast, form controls declare a
+  dark color scheme, and numeric values use tabular figures.
 - **Panel clarity:** removed the audio-console leftovers that never reached the
   lights. The browser no longer repeats the chain as **Signal path**, the scenes
   as **Quick scenes** or the faders as **Group mix**; the Lights tab is just the

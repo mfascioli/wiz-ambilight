@@ -85,12 +85,15 @@ third-party assets.
   (browser / centre / inspector), a horizontal device chain and a mixer footer,
   all on one screen. At desktop the page itself never scrolls: the shell fills
   a 1920×1080 viewport and only the browser, session, inspector and Look lists
-  scroll internally. The browser has **Lights**, **Groups**, **Scenes** and
-  **Colors** tabs behind one search field. Zones are explained by the preview on
-  each bulb row, never only with the raw name; do not add a separate Zone map
-  column. Each bulb row also has identify, inclusion and a two-step **Forget**
-  action; forgetting removes the row and its group membership from
-  `lights.json`, never the bulb itself, and a later scan may add it back.
+  scroll internally. Every control is reachable and operable by keyboard:
+  switches are buttons, browser tabs follow the tablist pattern, dialogs trap
+  focus and restore it, and a closed mobile drawer is `inert`. The browser has
+  **Lights**, **Groups**, **Scenes** and **Colors** tabs behind one search
+  field. Zones are explained by the preview on each bulb row, never only with
+  the raw name; do not add a separate Zone map column. Each bulb row also has
+  identify, inclusion and a two-step **Forget** action; forgetting removes the
+  row and its group membership from `lights.json`, never the bulb itself, and a
+  later scan may add it back.
   `--demo` uses only the three named fixtures and never merges them into the
   saved bulb list. The status square is the hidden five-second crazy trigger
   (three taps in three seconds); do not turn it back into a visible button or

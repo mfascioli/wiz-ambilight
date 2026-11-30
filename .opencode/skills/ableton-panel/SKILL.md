@@ -103,6 +103,14 @@ See `references/devices.md` for gestures and state.
   wheel for a step, arrow keys for accessibility. Knobs are `role="slider"`
   with `aria-valuetext` and PageUp/PageDown/Home/End; icon-only controls carry
   an explicit label.
+- Switches are native `<button type="button" role="switch">` elements with
+  `aria-checked`; Enter and Space work without a custom key handler.
+- Browser tabs are a `tablist` with roving `tabindex`, `aria-selected`,
+  `aria-controls` and arrow/Home/End keys.
+- Modal sheets set the app `inert`, trap Tab, close on Escape and restore focus
+  to the opener. A closed mobile drawer is `inert` and `aria-hidden`.
+- A list re-render keeps the focused node; global shortcuts read `event.code`
+  so they work on non-QWERTY layouts.
 - Pointer Events, not HTML5 drag and drop, for in-panel moves.
 - Do not fire shortcuts while an input has focus.
 - Show a visible pending or disabled state instead of silently ignoring input.

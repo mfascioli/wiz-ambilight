@@ -89,6 +89,10 @@ no Room concept. A group is a named set of IPs, stored separately from
 palette swatch row, a bulb checklist and Save/Delete; a bulb belongs to at most
 one group. Clicking a group targets it and opens its channel in the mixer.
 
+The group and scene editors are modal sheets: the rest of the app is `inert`
+while one is open, Tab cycles inside the sheet, Escape closes it, and focus
+returns to the control that opened it.
+
 The lights list shows name, IP, zone and model; each row carries identify, an
 inclusion switch and a two-step **Forget** that removes the row from
 `lights.json` (never the bulb). Scenes list saved looks with a launch and delete
@@ -211,6 +215,11 @@ A settled idle poll therefore produces no DOM mutations; only live perf
 figures update, and only when their numbers change. Canvases redraw on meter
 ticks or when their data changes, not on every animation frame.
 
+A re-mount also preserves keyboard focus: before replacing a list the panel
+records the focused node's `id`, `data-*` attributes and child path, and after
+the replacement it focuses the matching node again. Toggling a bulb, selecting
+a row or re-rendering the EQ therefore never drops focus to `body`.
+
 ### Responsive
 
 - The desktop layout is the screenshot and the test contract. It fills a
@@ -229,8 +238,11 @@ ticks or when their data changes, not on every animation frame.
   its subtitle, because the `BYPASSED` tag takes its place.
 - At **≤1180px** the workspace becomes one column and the browser turns into a
   fixed drawer that slides in from the left (`translateX(-105%)`, `.browser.open`
-  shows it); the transport **Browse** button appears to reopen it. The session
-  keeps a `240px` height and the device chain keeps its horizontal row.
+  shows it); the transport **Browse** button appears to reopen it. A closed
+  drawer is `inert` and `aria-hidden`, so its tabs and rows leave the tab order;
+  opening focuses the selected tab and closing returns focus to **Browse**. The
+  close button is visible at this width too. The session keeps a `240px` height
+  and the device chain keeps its horizontal row.
 - At **≤720px** the device chain stays horizontal and scrolls sideways (EQ
   `520px`, Dynamics `400px`, Mapper `340px`), the inspector stacks its panels,
   and channels narrow to `96px`.
@@ -267,7 +279,8 @@ figures and the Dynamics scope owns the input level.
 ## Contract
 
 [`tests/test_design.py`](../tests/test_design.py) pins the tokens, the
-transport/workspace/mixer grid, the browser tabs, the Groups workflow, the
+transport/workspace/mixer grid, the browser tabs, keyboard focus and tab
+semantics, the Groups workflow, the
 EQ → COMP → MAPPER order, the mapper read-only rule, the CSP-safe markup, the
 responsive rules and the chart IDs. A restyle that drifts back to a generic
 card dashboard or a Rooms workflow fails CI; change the test only when the

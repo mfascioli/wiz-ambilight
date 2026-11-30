@@ -28,7 +28,12 @@ the feel), **polish**.
   `aria-valuetext` with units, and respond to arrow keys, Home/End, Page Up/Down
   and double-click reset.
 - Read-only grids explain their key in the UI and label each cell.
-- Switches expose `role="switch"` and `aria-checked`.
+- Switches expose `role="switch"` and `aria-checked` and are native buttons.
+- Browser tabs follow the tablist pattern: roving `tabindex`, `aria-selected`,
+  `aria-controls`, and arrow/Home/End keys.
+- Dialogs trap Tab, set the background `inert`, close on Escape and restore the
+  opener; a closed drawer is `inert` and `aria-hidden`.
+- List re-renders preserve focus; shortcuts read `event.code`, not `event.key`.
 - Focus is always visible; `outline: none` is allowed only with a replacement.
 - Actions are `<button>`; navigation is `<a>`; no clickable `<div>`.
 - Async status and errors use `aria-live="polite"`.

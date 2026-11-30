@@ -316,14 +316,62 @@
     return RENDER_KEYS.get(root) === key;
   }
 
+  function captureFocus(root) {
+    const active = document.activeElement;
+    if (!active || active === document.body || !root.contains(active)) return null;
+    const attrs = {};
+    for (const attr of active.attributes) {
+      if (attr.name === "id" || attr.name.startsWith("data-") || attr.name === "aria-label" || attr.name === "name") {
+        attrs[attr.name] = attr.value;
+      }
+    }
+    const path = [];
+    let node = active;
+    while (node && node !== root) {
+      const parent = node.parentElement;
+      if (!parent) break;
+      path.unshift([...parent.children].indexOf(node));
+      node = parent;
+    }
+    return { tag: active.tagName.toLowerCase(), attrs, path };
+  }
+
+  function restoreFocus(root, saved) {
+    if (!saved) return;
+    const value = (text) => String(text).replace(/["\\]/g, "\\$&");
+    let target = null;
+    if (saved.attrs.id) target = root.querySelector(`[id="${value(saved.attrs.id)}"]`);
+    if (!target) {
+      const selector = Object.entries(saved.attrs)
+        .filter(([name]) => name.startsWith("data-"))
+        .map(([name, text]) => `[${name}="${value(text)}"]`)
+        .join("");
+      if (selector) target = root.querySelector(saved.tag + selector);
+    }
+    if (!target && saved.attrs["aria-label"]) {
+      target = root.querySelector(`${saved.tag}[aria-label="${value(saved.attrs["aria-label"])}"]`);
+    }
+    if (!target && saved.path.length) {
+      let node = root;
+      for (const index of saved.path) {
+        node = node.children[index];
+        if (!node) break;
+      }
+      if (node && node !== root) target = node;
+    }
+    if (target && typeof target.focus === "function") target.focus({ preventScroll: true });
+  }
+
   function mountHTML(root, html, key) {
     if (sameRender(root, key)) return false;
     const top = root.scrollTop;
     const left = root.scrollLeft;
+    const focus = captureFocus(root);
     root.innerHTML = html;
     RENDER_KEYS.set(root, key);
     if (top) root.scrollTop = top;
     if (left) root.scrollLeft = left;
+    restoreFocus(root, focus);
     return true;
   }
 
@@ -331,10 +379,12 @@
     if (sameRender(root, key)) return false;
     const top = root.scrollTop;
     const left = root.scrollLeft;
+    const focus = captureFocus(root);
     root.replaceChildren(...nodes);
     RENDER_KEYS.set(root, key);
     if (top) root.scrollTop = top;
     if (left) root.scrollLeft = left;
+    restoreFocus(root, focus);
     return true;
   }
 
@@ -449,9 +499,12 @@
     const group = groupOfIp(light.ip);
     const suffix = group ? ` · ${group.name}` : "";
     const stateText = light.online ? (light.state ? "on" : "standby") : "offline";
-    return `<div class="light-row${nested ? " nested" : ""}${light.ip === state.selectedIp ? " selected" : ""}" data-ip="${esc(light.ip)}" tabindex="0" role="button">
-      <span class="dot" data-c="${colorOf(light)}"></span>
-      <span><span class="name">${esc(light.name || light.ip)}</span><span class="meta">${esc(light.ip)} · ${esc(light.zone || "auto")}${esc(suffix)} · ${stateText}</span></span>
+    const current = light.ip === state.selectedIp ? ' aria-current="true"' : "";
+    return `<div class="light-row${nested ? " nested" : ""}${light.ip === state.selectedIp ? " selected" : ""}" data-ip="${esc(light.ip)}">
+      <button type="button" class="pick" data-select-ip="${esc(light.ip)}" aria-label="Select ${esc(light.name || light.ip)}"${current}>
+        <span class="dot" data-c="${colorOf(light)}"></span>
+        <span class="text"><span class="name">${esc(light.name || light.ip)}</span><span class="meta">${esc(light.ip)} · ${esc(light.zone || "auto")}${esc(suffix)} · ${stateText}</span></span>
+      </button>
       <span class="mini-meter"><i data-meter-ip="${esc(light.ip)}"></i></span>
       <button class="power ${light.state ? "on" : ""}" data-power-ip="${esc(light.ip)}" aria-label="Power ${esc(light.name || light.ip)}" aria-pressed="${Boolean(light.state)}"><i></i></button>
     </div>`;
@@ -1236,6 +1289,55 @@
     }
   }
 
+  const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  let dialogReturnFocus = null;
+
+  function activeDialog() {
+    return ["groupEditor", "sceneEditor"]
+      .map((id) => $(id))
+      .find((node) => node && !node.classList.contains("hidden")) || null;
+  }
+
+  function showDialog(id) {
+    const dialog = $(id);
+    if (!dialog) return;
+    dialogReturnFocus = document.activeElement;
+    const app = document.querySelector(".app");
+    if (app) app.inert = true;
+    dialog.classList.remove("hidden");
+  }
+
+  function hideDialog(id) {
+    const dialog = $(id);
+    if (!dialog || dialog.classList.contains("hidden")) return;
+    dialog.classList.add("hidden");
+    const app = document.querySelector(".app");
+    const stillOpen = activeDialog();
+    if (app) app.inert = Boolean(stillOpen);
+    if (stillOpen) return;
+    const back = dialogReturnFocus;
+    dialogReturnFocus = null;
+    if (back && back !== document.body && document.contains(back)) back.focus();
+  }
+
+  function trapDialogFocus(event, dialog) {
+    const items = [...dialog.querySelectorAll(FOCUSABLE)].filter((node) => node.offsetParent !== null);
+    if (!items.length) {
+      event.preventDefault();
+      return;
+    }
+    const first = items[0];
+    const last = items[items.length - 1];
+    const current = document.activeElement;
+    if (event.shiftKey && (current === first || !dialog.contains(current))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (current === last || !dialog.contains(current))) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
   function groupEdit(name) {
     const existing = name ? groupByName(name) : null;
     const all = lights();
@@ -1256,13 +1358,14 @@
     }).join("") || '<span class="sub">Scan the network to find bulbs first.</span>';
     $("groupDelete").classList.toggle("hidden", !existing);
     paintColors($("groupEditor"));
-    $("groupEditor").classList.remove("hidden");
+    showDialog("groupEditor");
     $("groupName").focus();
   }
 
   function closeGroupEditor() {
-    $("groupEditor").classList.add("hidden");
+    if ($("groupEditor").classList.contains("hidden")) return;
     state.dialogs.group = null;
+    hideDialog("groupEditor");
   }
 
   async function saveGroupEditor() {
@@ -1307,7 +1410,7 @@
 
   function sceneEditor() {
     $("sceneName").value = "";
-    $("sceneEditor").classList.remove("hidden");
+    showDialog("sceneEditor");
     $("sceneName").focus();
   }
 
@@ -1319,7 +1422,7 @@
     }
     const data = await action("/api/scene/save", { name }, `Scene “${name}” captured`, $("sceneSave"));
     if (!data) return;
-    $("sceneEditor").classList.add("hidden");
+    hideDialog("sceneEditor");
     state.scene.playing = name;
     for (const group of uiGroups()) state.scene.groups[group.name] = name;
     renderAll();
@@ -1489,7 +1592,14 @@
         1,
       ));
       if (knob.style.getPropertyValue("--turn") !== turn) knob.style.setProperty("--turn", turn);
+      setAttr(knob, "aria-valuemin", String(min));
+      setAttr(knob, "aria-valuemax", String(max));
       setAttr(knob, "aria-valuenow", String(value));
+      setAttr(knob, "aria-valuetext", key === "freq"
+        ? `${Math.round(value)} Hz`
+        : key === "gain"
+          ? `${value >= 0 ? "+" : ""}${value.toFixed(1)} dB`
+          : `${value.toFixed(2)} Q`);
       setAttr(knob, "aria-disabled", String(disabled));
     });
     setText($("eqFreqOut"), band.freq >= 1000 ? `${round1(band.freq / 1000)}k` : String(Math.round(band.freq)));
@@ -2300,14 +2410,65 @@
     renderSessionBoard();
   }
 
-  function openBrowserTab(tab) {
-    $("browser").classList.add("open");
+  const drawerQuery = window.matchMedia("(max-width: 1180px)");
+  let drawerReturnFocus = null;
+
+  function setDrawer(open) {
+    const browser = $("browser");
+    if (!browser) return;
+    if (!drawerQuery.matches) {
+      browser.classList.remove("open");
+      browser.inert = false;
+      browser.removeAttribute("aria-hidden");
+      drawerReturnFocus = null;
+      return;
+    }
+    browser.classList.toggle("open", open);
+    if (open) {
+      if (!drawerReturnFocus) drawerReturnFocus = document.activeElement;
+      browser.inert = false;
+      browser.removeAttribute("aria-hidden");
+      const target = browser.querySelector('[role="tab"][aria-selected="true"]') || browser.querySelector("input, button, select");
+      if (target) target.focus();
+    } else {
+      browser.inert = true;
+      browser.setAttribute("aria-hidden", "true");
+      const back = drawerReturnFocus;
+      drawerReturnFocus = null;
+      if (back && back !== document.body && document.contains(back)) back.focus();
+    }
+  }
+
+  function syncDrawerMode() {
+    const browser = $("browser");
+    if (!browser) return;
+    if (drawerQuery.matches) {
+      setDrawer(browser.classList.contains("open"));
+    } else {
+      browser.classList.remove("open");
+      browser.inert = false;
+      browser.removeAttribute("aria-hidden");
+      drawerReturnFocus = null;
+    }
+  }
+
+  function openBrowserTab(tab, focus) {
     document.querySelectorAll(".browser-tabs button").forEach((button) => {
-      button.classList.toggle("active", button.dataset.tab === tab);
+      const active = button.dataset.tab === tab;
+      button.classList.toggle("active", active);
+      setAttr(button, "aria-selected", String(active));
+      button.tabIndex = active ? 0 : -1;
     });
     document.querySelectorAll(".tab-panel").forEach((panel) => {
       panel.classList.toggle("active", panel.dataset.panel === tab);
     });
+    const browser = $("browser");
+    if (drawerQuery.matches && !browser.classList.contains("open")) {
+      setDrawer(true);
+    } else if (focus) {
+      const active = browser.querySelector('.browser-tabs button[aria-selected="true"]');
+      if (active) active.focus();
+    }
   }
 
   function toggleGroupCollapsed(name) {
@@ -2332,10 +2493,21 @@
 
   function bindBrowser() {
     on("search", "input", filterLights);
-    on("browseBtn", "click", () => $("browser").classList.toggle("open"));
-    on("browserClose", "click", () => $("browser").classList.remove("open"));
-    document.querySelectorAll(".browser-tabs button").forEach((button) => {
+    on("browseBtn", "click", () => setDrawer(!$("browser").classList.contains("open")));
+    on("browserClose", "click", () => setDrawer(false));
+    const tabs = [...document.querySelectorAll(".browser-tabs button")];
+    tabs.forEach((button, index) => {
       button.addEventListener("click", () => openBrowserTab(button.dataset.tab));
+      button.addEventListener("keydown", (event) => {
+        let next = null;
+        if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+        else if (event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+        else if (event.key === "Home") next = 0;
+        else if (event.key === "End") next = tabs.length - 1;
+        else return;
+        event.preventDefault();
+        openBrowserTab(tabs[next].dataset.tab, true);
+      });
     });
     on("lightList", "click", (event) => {
       const power = event.target.closest("[data-power-ip]");
@@ -2349,15 +2521,13 @@
         toggleGroupCollapsed(head.dataset.group);
         return;
       }
+      const pick = event.target.closest("[data-select-ip]");
+      if (pick) {
+        selectIp(pick.dataset.selectIp);
+        return;
+      }
       const row = event.target.closest(".light-row");
       if (row) selectIp(row.dataset.ip);
-    });
-    on("lightList", "keydown", (event) => {
-      if (event.key !== "Enter" && event.key !== " ") return;
-      const row = event.target.closest(".light-row");
-      if (!row) return;
-      event.preventDefault();
-      selectIp(row.dataset.ip);
     });
     on("groupList", "click", (event) => {
       const fold = event.target.closest("[data-group-fold]");
@@ -2405,7 +2575,7 @@
   function bindScenes() {
     on("captureSceneBtn", "click", sceneEditor);
     on("saveSceneBtn", "click", sceneEditor);
-    on("sceneCancel", "click", () => $("sceneEditor").classList.add("hidden"));
+    on("sceneCancel", "click", () => hideDialog("sceneEditor"));
     on("sceneSave", "click", saveScene);
     on("sceneName", "keydown", (event) => {
       if (event.key === "Enter") saveScene();
@@ -2888,6 +3058,21 @@
   // ------------------------------------------------------------- keyboard
 
   document.addEventListener("keydown", (event) => {
+    const dialog = activeDialog();
+    if (dialog) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        if (!$("groupEditor").classList.contains("hidden")) closeGroupEditor();
+        hideDialog("sceneEditor");
+        return;
+      }
+      if (event.key === "Tab") {
+        trapDialogFocus(event, dialog);
+        return;
+      }
+      return;
+    }
+
     const vf = event.target.closest?.(".vf");
     if (vf) {
       const min = Number(vf.dataset.min);
@@ -2909,25 +3094,26 @@
       vf.keyTimer = window.setTimeout(() => commitVf(vf), 260);
       return;
     }
-    if (event.target.closest?.("input, select, textarea, [contenteditable]")) return;
     if (event.key === "Escape") {
-      $("browser").classList.remove("open");
+      if (drawerQuery.matches && $("browser").classList.contains("open")) setDrawer(false);
       closeGroupEditor();
-      $("sceneEditor").classList.add("hidden");
+      hideDialog("sceneEditor");
       return;
     }
+    if (event.target.closest?.("input, select, textarea, [contenteditable]")) return;
+    if (event.target.closest?.("button, a, [role='button'], [role='switch'], [role='tab']")) return;
     const running = Boolean(state.snapshot?.session?.running);
     if (event.code === "Space") {
       event.preventDefault();
       action(running ? "/api/stop" : "/api/start", {}, running ? "Ambilight stopped" : "Ambilight started");
       return;
     }
-    if (/^[1-9]$/.test(event.key)) {
-      const light = lights()[Number(event.key) - 1];
+    if (event.code && /^(Digit|Numpad)[1-9]$/.test(event.code)) {
+      const light = lights()[Number(event.code.slice(-1)) - 1];
       if (light) selectIp(light.ip);
       return;
     }
-    if (event.key.toLowerCase() === "s" && !event.ctrlKey && !event.metaKey) {
+    if (event.code === "KeyS" && !event.ctrlKey && !event.metaKey) {
       const band = currentBand();
       if (!band) return;
       event.preventDefault();
@@ -3046,6 +3232,9 @@
 
   function boot() {
     bindGlobal();
+    syncDrawerMode();
+    if (drawerQuery.addEventListener) drawerQuery.addEventListener("change", syncDrawerMode);
+    else drawerQuery.addListener(syncDrawerMode);
     paintColors();
     renderLook();
     refresh();

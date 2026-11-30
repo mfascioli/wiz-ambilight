@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="wiz-token" content="__WIZ_TOKEN__">
+<meta name="theme-color" content="#09090a">
 <title>Wiz Ambilight</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -48,31 +49,31 @@
         </div>
       </div>
       <div class="search">
-        <input id="search" type="search" placeholder="Search lights, groups, scenes" autocomplete="off">
+        <input id="search" type="search" placeholder="Search lights, groups, scenes" autocomplete="off" aria-label="Search lights, groups and scenes">
       </div>
-      <div class="browser-tabs">
-        <button class="active" data-tab="lights">Lights</button>
-        <button data-tab="groups">Groups</button>
-        <button data-tab="scenes">Scenes</button>
-        <button data-tab="colors">Colors</button>
+      <div class="browser-tabs" role="tablist" aria-label="Browser sections">
+        <button class="active" id="tab-lights" data-tab="lights" role="tab" aria-selected="true" aria-controls="panel-lights" tabindex="0">Lights</button>
+        <button id="tab-groups" data-tab="groups" role="tab" aria-selected="false" aria-controls="panel-groups" tabindex="-1">Groups</button>
+        <button id="tab-scenes" data-tab="scenes" role="tab" aria-selected="false" aria-controls="panel-scenes" tabindex="-1">Scenes</button>
+        <button id="tab-colors" data-tab="colors" role="tab" aria-selected="false" aria-controls="panel-colors" tabindex="-1">Colors</button>
       </div>
       <div class="browser-body">
-        <div class="tab-panel active" data-panel="lights">
+        <div class="tab-panel active" id="panel-lights" data-panel="lights" role="tabpanel" aria-labelledby="tab-lights" tabindex="0">
           <div class="tree-group"><span>GROUPS / LIGHTS</span><span id="enabledCount">0</span></div>
           <div id="lightList"></div>
           <div class="rows-note">Select a bulb to inspect it. Its dimmer lives in the mixer, and the chain below turns the audio into colour.</div>
         </div>
-        <div class="tab-panel" data-panel="groups">
+        <div class="tab-panel" id="panel-groups" data-panel="groups" role="tabpanel" aria-labelledby="tab-groups" tabindex="0">
           <div class="tree-group"><span>GROUPS</span><span><span id="groupCount">0</span> · <button class="ghost" id="newGroupBtn">+ New group</button></span></div>
           <div id="groupList"></div>
           <div class="rows-note">Group level multiplies each bulb's level. A bulb belongs to one group; solo and mute gate direct control.</div>
         </div>
-        <div class="tab-panel" data-panel="scenes">
+        <div class="tab-panel" id="panel-scenes" data-panel="scenes" role="tabpanel" aria-labelledby="tab-scenes" tabindex="0">
           <div class="tree-group"><span>SCENES</span><span><span id="sceneCount">0</span> · <button class="ghost" id="saveSceneBtn">Capture</button></span></div>
           <div id="sceneList"></div>
           <div class="rows-note">A scene stores the colour every known bulb is showing right now. Launch it for all groups, one group or a single bulb.</div>
         </div>
-        <div class="tab-panel" data-panel="colors">
+        <div class="tab-panel" id="panel-colors" data-panel="colors" role="tabpanel" aria-labelledby="tab-colors" tabindex="0">
           <div class="tree-group"><span>PALETTE</span><span><span id="colorCount">0</span> · <button class="ghost" id="addColorBtn">+ Add</button></span></div>
           <div id="colorList" class="palette color-grid"></div>
           <div class="rows-note">Saved colors send to the selected bulb, or to every bulb when nothing is selected.</div>
@@ -113,7 +114,7 @@
         </div>
         <div class="insp-row">
           <span class="label">DIMMING</span>
-          <input class="slider" type="range" id="bulbDim" min="10" max="100" value="62">
+          <input class="slider" type="range" id="bulbDim" min="10" max="100" value="62" aria-label="Bulb dimming">
           <output id="bulbDimOut">62</output>
         </div>
         <div class="insp-row">
@@ -159,35 +160,35 @@
             </select>
             <div class="media-row">
               <input class="scene-name-input" id="mediaInput" type="text" placeholder="Video file path" autocomplete="off" aria-label="Video file path">
-              <button class="ghost" id="pickMediaBtn" title="Choose a video file">…</button>
+              <button class="ghost" id="pickMediaBtn" title="Choose a video file" aria-label="Choose a video file">…</button>
             </div>
           </div>
           <div class="look-row">
             <div class="top"><span class="label">REACTION</span><span class="value" id="reactHintShort"></span></div>
-            <select class="reaction-select" id="reactionSelect"></select>
+            <select class="reaction-select" id="reactionSelect" aria-label="Reaction"></select>
           </div>
           <div class="look-row">
             <div class="top"><span class="label">STRENGTH</span><span class="value" id="strengthOut">80</span></div>
-            <input class="slider" type="range" id="strength" min="0" max="100" value="80">
+            <input class="slider" type="range" id="strength" min="0" max="100" value="80" aria-label="Reaction strength">
           </div>
           <div class="look-row">
-            <div class="top"><span class="label">AUTO LUX</span><span class="switch" id="autoLux" role="switch" aria-checked="false"></span></div>
+            <div class="top"><span class="label">AUTO LUX</span><button type="button" class="switch" id="autoLux" role="switch" aria-checked="false" aria-label="Auto Lux"></button></div>
           </div>
           <div class="look-row">
             <div class="top"><span class="label">COLOR MODE</span><span class="value" id="colorModeTag">BANDS</span></div>
-            <select id="colorMode"></select>
+            <select id="colorMode" aria-label="Color mode"></select>
             <div class="palette look-palette" id="palette"></div>
           </div>
           <div class="look-row">
-            <div class="top"><span class="label">WHITE LEDS</span><span class="switch" id="whiteLeds" role="switch" aria-checked="false"></span></div>
+            <div class="top"><span class="label">WHITE LEDS</span><button type="button" class="switch" id="whiteLeds" role="switch" aria-checked="false" aria-label="White LEDs"></button></div>
           </div>
           <div class="look-row">
             <div class="top"><span class="label">CAPTURE &amp; FADE</span><span class="value" id="samplingTag">AUTO</span></div>
-            <select id="sampling"></select>
+            <select id="sampling" aria-label="Capture and fade preset"></select>
           </div>
           <div class="look-row">
             <div class="top"><span class="label">STYLE</span><span class="value" id="styleTag"></span></div>
-            <select id="styleSelect"></select>
+            <select id="styleSelect" aria-label="Style"></select>
           </div>
           <div class="look-cols">
             <div class="look-row">
@@ -200,7 +201,7 @@
             </div>
           </div>
           <div class="look-row">
-            <div class="top"><span class="label">DRY RUN</span><span class="switch" id="dryRun" role="switch" aria-checked="false"></span></div>
+            <div class="top"><span class="label">DRY RUN</span><button type="button" class="switch" id="dryRun" role="switch" aria-checked="false" aria-label="Dry run"></button></div>
           </div>
           <div class="look-row">
             <div class="top"><span class="label">ATTACH</span><span class="value" id="luaTag">—</span></div>
@@ -215,7 +216,7 @@
           <span class="sub">60 s</span>
           <div class="right"><span class="sub" id="activityNote">idle</span></div>
         </div>
-        <div class="spark"><canvas id="perfCanvas"></canvas></div>
+        <div class="spark"><canvas id="perfCanvas" role="img" aria-label="Activity chart: CPU, RAM and UDP over 60 seconds"></canvas></div>
         <div class="legend">
           <span data-c="#e08c82"><i></i><b id="perfMpv">—</b> mpv</span>
           <span data-c="#9fcf9f"><i></i><b id="perfPanel">—</b> panel</span>
@@ -256,21 +257,21 @@
         </div>
         <div class="eq-main dev-body">
           <div class="eq-controls">
-            <div class="eq-knob" data-eqknob="freq" data-log="1" data-min="20" data-max="20000" tabindex="0" role="slider" aria-label="Band frequency" title="Drag vertically · double-click the value to type · double-click the dial to reset">
+            <div class="eq-knob" data-eqknob="freq" data-log="1" data-min="20" data-max="20000" tabindex="0" role="slider" aria-label="Band frequency" aria-valuemin="20" aria-valuemax="20000" title="Drag vertically · double-click the value to type · double-click the dial to reset">
               <div class="dial"><span class="needle"></span></div>
               <output id="eqFreqOut">247</output><span>FREQ</span>
             </div>
-            <div class="eq-knob" data-eqknob="gain" data-min="-18" data-max="18" data-step="0.1" tabindex="0" role="slider" aria-label="Band gain" title="Drag vertically · double-click the value to type · double-click the dial to reset">
+            <div class="eq-knob" data-eqknob="gain" data-min="-18" data-max="18" data-step="0.1" tabindex="0" role="slider" aria-label="Band gain" aria-valuemin="-18" aria-valuemax="18" title="Drag vertically · double-click the value to type · double-click the dial to reset">
               <div class="dial"><span class="needle"></span></div>
               <output id="eqGainOut">+0.0</output><span>GAIN</span>
             </div>
-            <div class="eq-knob" data-eqknob="q" data-min="0.1" data-max="18" data-step="0.01" tabindex="0" role="slider" aria-label="Band Q" title="Drag vertically · double-click the value to type · double-click the dial to reset">
+            <div class="eq-knob" data-eqknob="q" data-min="0.1" data-max="18" data-step="0.01" tabindex="0" role="slider" aria-label="Band Q" aria-valuemin="0.1" aria-valuemax="18" title="Drag vertically · double-click the value to type · double-click the dial to reset">
               <div class="dial"><span class="needle"></span></div>
               <output id="eqQOut">1.40</output><span>Q</span>
             </div>
           </div>
           <div class="eq-right">
-            <div class="eq-graph"><canvas id="eqCanvas" aria-label="EQ response, drag a band node to edit"></canvas></div>
+            <div class="eq-graph"><canvas id="eqCanvas" role="img" aria-label="EQ response, drag a band node to edit"></canvas></div>
             <div class="eq-bands" id="eqBands"></div>
           </div>
           <div class="eq-global">
@@ -313,7 +314,7 @@
               <span class="light" id="driveVal">LIGHT 0 %</span>
               <span class="win">transfer · live</span>
             </div>
-            <div class="scope-body"><canvas id="dynCanvas"></canvas></div>
+            <div class="scope-body"><canvas id="dynCanvas" aria-hidden="true"></canvas></div>
           </div>
           <div class="knobs" id="knobs">
             <div class="knob" role="slider" tabindex="0" aria-label="Gate level" aria-valuemin="-36" aria-valuemax="0" aria-valuenow="-18" title="Gate level — drag vertically, double-click to reset" data-knob="threshold" data-min="-36" data-max="0" data-value="-18">

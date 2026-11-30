@@ -499,6 +499,85 @@ class CspSafeMarkupTests(unittest.TestCase):
         self.assertNotIn("require(", JS)
 
 
+class KeyboardFocusTests(unittest.TestCase):
+    def test_browser_tabs_follow_the_tablist_pattern(self):
+        self.assertIn('role="tablist"', HTML)
+        self.assertIn('aria-label="Browser sections"', HTML)
+        self.assertEqual(HTML.count('role="tab"'), 4)
+        self.assertEqual(HTML.count('role="tabpanel"'), 4)
+        for tab in ("lights", "groups", "scenes", "colors"):
+            with self.subTest(tab=tab):
+                self.assertIn(f'id="tab-{tab}"', HTML)
+                self.assertIn(f'aria-controls="panel-{tab}"', HTML)
+                self.assertIn(f'id="panel-{tab}"', HTML)
+                self.assertIn(f'aria-labelledby="tab-{tab}"', HTML)
+        self.assertIn("button.tabIndex = active ? 0 : -1", JS)
+        self.assertIn('event.key === "ArrowRight"', JS)
+        self.assertIn('event.key === "ArrowLeft"', JS)
+
+    def test_switches_are_native_buttons(self):
+        for control in ("autoLux", "whiteLeds", "dryRun"):
+            with self.subTest(control=control):
+                self.assertIn(f'<button type="button" class="switch" id="{control}" role="switch"', HTML)
+
+    def test_every_form_control_has_a_name(self):
+        for control, label in (
+            ("search", "Search lights, groups and scenes"),
+            ("bulbDim", "Bulb dimming"),
+            ("strength", "Reaction strength"),
+            ("reactionSelect", "Reaction"),
+            ("colorMode", "Color mode"),
+            ("sampling", "Capture and fade preset"),
+            ("styleSelect", "Style"),
+            ("pickMediaBtn", "Choose a video file"),
+        ):
+            with self.subTest(control=control):
+                self.assertIn(f'id="{control}"', HTML)
+                self.assertIn(f'aria-label="{label}"', HTML)
+
+    def test_dialogs_trap_and_restore_focus(self):
+        for function in ("showDialog", "hideDialog", "trapDialogFocus"):
+            with self.subTest(function=function):
+                self.assertIn(f"function {function}", JS)
+        self.assertIn("app.inert = true", JS)
+        self.assertIn("dialogReturnFocus", JS)
+        self.assertIn('if (event.key === "Tab")', JS)
+
+    def test_render_preserves_focus(self):
+        self.assertIn("function captureFocus", JS)
+        self.assertIn("function restoreFocus", JS)
+        self.assertIn("restoreFocus(root, focus)", JS)
+
+    def test_closed_drawer_is_inert_and_has_a_close_button(self):
+        self.assertIn("function setDrawer", JS)
+        self.assertIn("browser.inert = true", JS)
+        self.assertIn('browser.setAttribute("aria-hidden", "true")', JS)
+        block = CSS[CSS.index("@media (max-width: 1180px)"):CSS.index("@media (max-width: 720px)")]
+        self.assertIn(".browser-close { display: grid; }", block)
+
+    def test_shortcuts_use_physical_keys(self):
+        self.assertIn('event.code === "Space"', JS)
+        self.assertIn('event.code === "KeyS"', JS)
+        self.assertIn("/^(Digit|Numpad)[1-9]$/.test(event.code)", JS)
+
+    def test_theme_declares_dark_controls_and_contrast(self):
+        self.assertIn("color-scheme: dark", CSS)
+        self.assertEqual(TOKENS["--dim"].lower(), "#8f8c85")
+        self.assertIn('name="theme-color"', HTML)
+        self.assertIn("font-variant-numeric: tabular-nums", CSS)
+
+    def test_canvases_are_labelled_or_hidden(self):
+        self.assertIn('id="eqCanvas" role="img"', HTML)
+        self.assertIn('id="perfCanvas" role="img"', HTML)
+        self.assertIn('id="dynCanvas" aria-hidden="true"', HTML)
+
+    def test_eq_knobs_expose_their_range(self):
+        self.assertIn('aria-label="Band frequency" aria-valuemin="20" aria-valuemax="20000"', HTML)
+        self.assertIn('aria-label="Band gain" aria-valuemin="-18" aria-valuemax="18"', HTML)
+        self.assertIn('aria-label="Band Q" aria-valuemin="0.1" aria-valuemax="18"', HTML)
+        self.assertIn('setAttr(knob, "aria-valuetext"', JS)
+
+
 class ResponsiveTests(unittest.TestCase):
     def test_desktop_fits_a_1080p_viewport_without_page_scroll(self):
         app = CSS[CSS.index(".app {"):CSS.index("}", CSS.index(".app {"))]
