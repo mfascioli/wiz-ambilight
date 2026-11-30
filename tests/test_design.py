@@ -518,6 +518,19 @@ class ResponsiveTests(unittest.TestCase):
         self.assertIn("overflow: hidden", body)
         self.assertIn("@media (min-width: 1181px) and (max-height: 1000px)", CSS)
 
+    def test_wide_inspector_gives_look_its_full_height(self):
+        start = CSS.index("@media (min-width: 1600px)")
+        block = CSS[start:CSS.index("@media (min-width: 1181px)", start)]
+        self.assertIn("grid-template-columns: 248px minmax(0, 1fr) 620px", block)
+        self.assertIn('"look bulb"', block)
+        self.assertIn('"look perf"', block)
+        self.assertIn(".inspector > .look-panel { grid-area: look; }", block)
+        self.assertIn(".look-panel { min-height: 0; }", block)
+        # A short viewport compacts the Look rows so its body still fits.
+        self.assertIn("@media (min-width: 1600px) and (max-height: 1000px)", CSS)
+        self.assertIn("grid-template-rows: 197px minmax(0, 1fr)", CSS)
+        self.assertIn(".look-row { padding: 4px 0; }", CSS)
+
     def test_mid_width_turns_the_browser_into_a_drawer(self):
         block = CSS[CSS.index("@media (max-width: 1180px)"):CSS.index("@media (max-width: 720px)")]
         self.assertIn("grid-template-columns: minmax(0, 1fr)", block)

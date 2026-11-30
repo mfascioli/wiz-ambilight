@@ -218,10 +218,14 @@ ticks or when their data changes, not on every animation frame.
 - The desktop layout is the screenshot and the test contract. It fills a
   **1920×1080** screen: content caps at `1920px`, the app uses `100dvh`, and
   the page itself never scrolls (`body` overflow hidden). Zones with long
-  content — browser, session board, inspector and its Look body — keep their
-  own scroll, so the Activity chart stays reachable. Below `1000px` of viewport
-  height the fixed bands and inspector rows compact so every zone stays on
-  screen, including on a 1080p monitor after browser chrome.
+  content — browser, session board and, below the wide breakpoint, the
+  inspector and Look body — keep their own scroll.
+- At **≥1600px** the inspector becomes a **two-column bank**: Look takes the
+  full height on the left, Inspector and Activity stack on the right. The Look
+  body then shows every control at once, with no internal scroll.
+- Below `1000px` of viewport height the fixed bands, inspector rows and Look
+  rows compact so every zone stays on screen, including on a 1080p monitor
+  after browser chrome.
 - At **≤1320px** the Dynamics and Mapper header subtitles hide so their device
   tools fit; the chain keeps its three columns. A bypassed device also hides
   its subtitle, because the `BYPASSED` tag takes its place.

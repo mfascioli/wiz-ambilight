@@ -925,11 +925,39 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
 @media (max-width: 1320px) {
   .comp-device .dev-sub, .mapper .dev-sub { display: none; }
 }
+/* On a wide screen the inspector becomes a two-column bank: Look takes the
+   full height it needs on the left, Inspector and Activity stack on the
+   right. Look then shows every control at once instead of scrolling. */
+@media (min-width: 1600px) {
+  .workspace { grid-template-columns: 248px minmax(0, 1fr) 620px; }
+  .inspector {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: 221px minmax(0, 1fr);
+    grid-template-areas:
+      "look bulb"
+      "look perf";
+    overflow: hidden;
+  }
+  .inspector > .bulb-panel { grid-area: bulb; }
+  .inspector > .look-panel { grid-area: look; }
+  .inspector > .perf-panel { grid-area: perf; }
+  .look-panel { min-height: 0; }
+}
 /* Keep the whole surface on a 1080p screen even after browser chrome takes
    its share of the viewport: compact the fixed bands and inspector rows. */
 @media (min-width: 1181px) and (max-height: 1000px) {
   .app { grid-template-rows: 52px minmax(0, 1fr) 196px 176px; }
   .inspector { grid-template-rows: 196px minmax(150px, 1fr) 132px; }
+  .bulb-head { padding: 4px 8px; }
+  .insp-row { padding: 2px 8px; }
+  .insp-stats { padding: 3px 8px 5px; }
+  .look-row { padding: 4px 0; }
+  .look-row .top { margin-bottom: 3px; }
+  .look-row select { height: 20px; }
+  .look-palette { margin-top: 4px; }
+}
+@media (min-width: 1600px) and (max-height: 1000px) {
+  .inspector { grid-template-rows: 197px minmax(0, 1fr); }
 }
 @media (max-width: 1180px) {
   body { overflow: auto; }

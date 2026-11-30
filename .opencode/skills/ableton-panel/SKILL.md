@@ -38,7 +38,7 @@ Four rows in `.app`:
 | Row | Height | Content |
 | --- | --- | --- |
 | Transport | `52px` | brand, sync state, transport, live figures |
-| Workspace | `minmax(0, 1fr)` | browser `248px` · session `1fr` · inspector `300px` |
+| Workspace | `minmax(0, 1fr)` | browser `248px` · session `1fr` · inspector `300px` (`620px` at ≥1600px) |
 | Device chain | `220px` | EQ, Dynamics and Mapper in one horizontal band |
 | Mixer | `198px` | group and bulb strips, analyser, master |
 
@@ -47,9 +47,12 @@ It runs left to right like Ableton's Device View and scrolls horizontally when
 it does not fit. The session board takes the whole centre height.
 
 The shell fills a **1920×1080** display: `max-width: 1920px`, `100dvh`, and
-`body` does not scroll at desktop. Only the browser, session, inspector and
-Look lists scroll internally. Below `1000px` of viewport height a query
-compacts the fixed bands and inspector rows so every zone stays on screen.
+`body` does not scroll at desktop. Only the browser and session scroll
+internally on a wide screen. At **≥1600px** the inspector is a two-column bank:
+Look takes the full height on the left, Inspector and Activity stack on the
+right, so every Look control is visible with no internal scroll. Below `1000px`
+of viewport height a query compacts the fixed bands, inspector rows and Look
+rows so every zone stays on screen.
 
 At `≤1180px` the browser becomes a drawer and the chain keeps its horizontal
 layout with a scroll. At `≤720px` the app stacks vertically, but the chain stays

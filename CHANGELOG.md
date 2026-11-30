@@ -42,6 +42,11 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
   compacts the fixed bands and inspector rows below `1000px` of viewport
   height, so a 1080p monitor keeps every zone on screen even after browser
   chrome takes its share.
+- **Look fit:** at **≥1600px** the inspector is now a two-column bank — Look
+  takes the full height on the left while Inspector and Activity stack on the
+  right — so every Look control is visible at once on a 1920×1080 screen with
+  no internal scroll. Short viewports compact the Look rows to keep the same
+  fit at 1920×950.
 - **Panel:** lists and strips now keep their DOM across polls and only re-mount
   when their structure changes; faders, knobs and meters update in place, and
   the canvases redraw on demand instead of every animation frame. This removes

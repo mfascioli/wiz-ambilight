@@ -57,6 +57,7 @@ narrowest because its grid can scroll internally.
 
 | Width | Behaviour |
 | --- | --- |
+| `≥1600px` | Inspector widens to `620px` and becomes a two-column bank: Look full height on the left, Inspector + Activity stacked on the right. Look shows every control with no internal scroll. |
 | `>1180px` | Full three-column workspace, chain in one row. |
 | `≤1320px` | Dynamics and Mapper subtitles hide so the header tools fit. |
 | `≤1180px` | Browser becomes a fixed drawer; `.center` gets a `240px` session; chain keeps `480/380/320` columns and scrolls. |
@@ -67,10 +68,11 @@ is a horizontal chain; the small screen keeps that metaphor and scrolls.
 
 ## Height
 
-The app keeps a `960px` minimum height. On a short desktop viewport the
-inspector scrolls as one column: the bulb panel keeps its rows, the Look body
-scrolls on its own, and the Activity chart stays reachable. Do not hide a
-panel to make the column fit.
+The app fills the viewport (`100dvh`, no page scroll). On a short desktop
+viewport the fixed bands, inspector rows and Look rows compact so every zone
+stays on screen. At `≥1600px` the two-column inspector lets Look fit at full
+height; below that width the inspector stays one column and may scroll. Do not
+hide a panel to make the column fit.
 
 ## Anti-patterns
 

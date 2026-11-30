@@ -9,6 +9,7 @@ checklist, not a copy of those guides.
 - [ ] The chain is one horizontal row at every width.
 - [ ] The desktop shell fits 1920×1080 without page scroll; only panel lists
       scroll internally.
+- [ ] At ≥1600px the Look panel shows every control with no internal scroll.
 - [ ] Session fills the centre; the chain is not inside it.
 - [ ] No panel repeats another panel's job.
 - [ ] The selected band drives the EQ readout; the selected bulb drives the
