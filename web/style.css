@@ -292,6 +292,21 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 }
 .gc-btns button.on { border-color: var(--amber); background: #2a2105; color: var(--amber); }
 .rows-note { padding: 8px 9px; color: var(--dim); font: 8px/1.5 var(--mono); }
+.direct-body { padding: 0 8px 6px; }
+.direct-row { padding: 5px 0 6px; border-bottom: 1px solid #1c1c1e; }
+.direct-row .top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+.direct-row .value { color: var(--amber); font: 8px/1 var(--mono); }
+.direct-row select {
+  width: 100%; height: 22px;
+  padding: 0 4px;
+  border: 1px solid var(--line-2);
+  background: var(--well);
+  color: var(--text);
+  font: 8px/1 var(--mono);
+}
+.direct-row .slider { width: 100%; }
+.direct-actions { display: flex; gap: 4px; padding: 6px 0; }
+.direct-actions .ghost { flex: 1; }
 .scene-chip {
   display: flex; align-items: center; justify-content: space-between;
   margin: 4px 8px;
@@ -854,6 +869,22 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
 }
 .ch-btns button.on { border-color: var(--amber); background: #2a2105; color: var(--amber); }
 .ch-btns button.swatch { background: var(--c); border-color: #0008; }
+.input-block {
+  flex: 1 1 300px; min-width: 260px; max-width: 520px;
+  display: flex; flex-direction: column;
+  padding: 5px 10px 4px;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+}
+.input-head { display: flex; align-items: center; gap: 10px; height: 16px; }
+.input-stats { margin-left: auto; display: flex; gap: 12px; font: 6.5px/1 var(--mono); color: var(--dim); }
+.input-stats b { color: var(--text); font-weight: 500; }
+.spec { flex: 1; min-height: 0; display: flex; align-items: stretch; gap: 4px; padding: 5px 0 2px; }
+.spec-bar { flex: 1; min-width: 0; display: grid; grid-template-rows: minmax(0, 1fr) 11px; gap: 3px; }
+.spec-well { position: relative; background: #0c0c0d; border-top: 1px solid #1e1e20; display: flex; align-items: flex-end; }
+.spec-well i { display: block; width: 100%; height: 2%; opacity: .9; background: linear-gradient(to top, color-mix(in srgb, var(--c) 40%, #141415), var(--c)); }
+.spec-bar span { text-align: center; font: 6.5px/1 var(--mono); color: var(--dim); overflow: hidden; white-space: nowrap; }
+.input-foot { display: flex; gap: 10px; height: 13px; padding-top: 3px; border-top: 1px solid #1c1c1e; font: 6.5px/1 var(--mono); color: var(--dim); }
 .master { flex: 0 0 142px; width: 142px; margin-left: auto; border-left: 1px solid var(--line); }
 
 /* -------------------------------------------------------------- responsive */
@@ -861,6 +892,7 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
 .browser-close { display: none; }
 @media (max-width: 1320px) {
   .comp-device .dev-sub, .mapper .dev-sub { display: none; }
+  .input-block { display: none; }
 }
 /* On a wide screen the inspector becomes a two-column bank: Look takes the
    full height it needs on the left, Inspector and Activity stack on the
@@ -1044,6 +1076,7 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
   box-shadow: var(--shadow);
   padding: 12px;
 }
+.group-editor .sheet.wide-sheet { width: min(580px, calc(100vw - 24px)); }
 .group-editor h3 {
   margin: 0 0 2px;
   font: 700 12px/1.2 var(--display);
@@ -1052,11 +1085,26 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
 .group-editor .hint { margin: 0 0 10px; font: 8px/1.4 var(--mono); color: var(--dim); }
 .group-editor .field { display: grid; gap: 3px; margin-bottom: 9px; }
 .group-editor .field > span { font: 600 8px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
-.group-editor input[type="text"] {
+.group-editor .field > span b { color: var(--amber); font-weight: 500; letter-spacing: 0; }
+.group-editor input[type="text"], .group-editor input[type="number"], .group-editor select {
   border: 1px solid var(--line-2);
   background: var(--well);
   padding: 6px 7px;
   font: 10px/1.2 var(--ui);
+}
+.group-editor input[type="number"] { width: 100%; }
+.group-editor .setup-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.group-editor .log-view {
+  margin: 0;
+  height: min(320px, 46vh);
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--line);
+  background: var(--well);
+  color: var(--muted);
+  font: 8px/1.5 var(--mono);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .group-editor .swatches { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
 .group-editor .swatches button {

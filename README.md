@@ -136,20 +136,21 @@ scrolling:
 | Area | What it does |
 | --- | --- |
 | **Transport** | Status square, **Browse**, sync state, stop/start, media name, live CPU/RAM/UDP, the demo and version badges, and **Quit** (stops the sync and closes the panel). |
-| **Browser** | **Lights**, **Groups**, **Scenes** and **Colors** tabs behind one search field. Name and include bulbs, assign zones, **Identify**, two-step **Forget**; create, colour and fill **groups** with their members; launch or delete saved scenes and colors; **Scan**. |
+| **Browser** | **Lights**, **Groups**, **Scenes**, **Colors** and **Control** tabs behind one search field. Name and include bulbs, assign zones, **Identify**, two-step **Forget**; create, colour and fill **groups** with their members; launch or delete saved scenes and colors; **Scan**. |
+| **Control** | Target all bulbs, a group or one bulb, then send white temperature, a WiZ scene and its speed, or set sync inclusion with **Include all** / **Include none**. |
 | **Session** | The **scenes × groups × bulbs** clip board: capture the current look, launch a scene into one group or all bulbs, and clear the playing state. |
-| **EQ** | The parametric device: 2–16 bands, draggable numbered nodes, wheel/Alt-drag Q, Shift fine, double-click to add or mute, **Detect active bands**, **Adapt Q**, **Solo** and **Scale**. Bypass keeps the plan and runs every filter through `anull`. |
+| **EQ** | The parametric device: 2–16 bands, draggable numbered nodes, wheel/Alt-drag Q, Shift fine, double-click to add or mute, **Detect active bands**, **Adapt Q**, **Solo**, **Scale** and local **A/B** memory. Bypass keeps the plan and runs every filter through `anull`. |
 | **Dynamics** | The light-drive gate: a scrolling transfer timeline, a red drive curtain, a draggable gate line, and Gate/Punch/Rise/Fall knobs. It shapes the bulbs only and never touches mpv's audio. |
 | **Mapper** | A read-only **bands → bulbs** grid showing the spread, explicit lamp assignments and solo overrides. |
 | **Inspector** | The selected bulb: power, dimming, colour, zone, group, sync inclusion, **Forget**, RSSI/firmware/model, plus metered draw. |
-| **Look** | Source mode and video path, **Reaction** (Video / Audio groups), strength, **Auto Lux**, **Color mode**, **White LEDs**, capture/fade preset, style, **Brightness**, **Vibrance**, **Dry Run** and the attach **Install Lua script** action. |
-| **Mixer** | One channel per group and per bulb, plus the master fader pinned right. Group level multiplies the bulb level (`bulb.dim × group.dim / 100`); mute/solo gate the sends. |
-| **Activity** | Live CPU, RAM and WiZ UDP chart for mpv and the panel, plus the video and capture resolution, read fps and process count. |
+| **Look** | Source mode and video path, **Reaction** (Video / Audio groups), strength, **Auto Lux**, **Color mode**, **White LEDs**, capture/fade preset, style, **Brightness**, **Vibrance**, **Dry Run** and the attach **Install Lua script** action. **Setup** holds layout, reaction profile/target, manual sampling and the Auto Lux target. |
+| **Mixer** | One channel per group and per bulb, plus the master fader pinned right. Group level multiplies the bulb level (`bulb.dim × group.dim / 100`); mute/solo gate the sends. A read-only input analyser mirrors the same band meter as the Mapper and adds RMS/peak/crest. |
+| **Activity** | Live CPU, RAM and WiZ UDP chart for mpv and the panel, plus the video and capture resolution, read fps and process count; **Log** opens the session log. |
 
 The header shows the status square, the demo and version badges, and **Quit**,
 which stops the sync and closes the panel.
 
-![The panel in demo mode: a transport bar, a browser with Lights/Groups/Scenes/Colors tabs, the session board, the horizontal EQ → Dynamics → Mapper device chain, the Inspector, Look and Activity on the right, and the mixer along the bottom](docs/gui.png)
+![The panel in demo mode: a transport bar, a browser with Lights/Groups/Scenes/Colors/Control tabs, the session board, the horizontal EQ → Dynamics → Mapper device chain, the Inspector, Look and Activity on the right, and the mixer along the bottom](docs/gui.png)
 <sub>Demo mode: three named bulbs in user groups, the EQ → Dynamics → Mapper rack, the session board, the inspector, and the mixer with group trim channels.</sub>
 
 The visual language and the layout rules are documented in

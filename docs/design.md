@@ -81,17 +81,21 @@ panel and stops the sync it started.
 
 ### Browser
 
-Four tabs — **Lights**, **Groups**, **Scenes**, **Colors** — share one search
-field (`Search lights, groups, scenes`), the scan action and an online count.
+Five tabs — **Lights**, **Groups**, **Scenes**, **Colors** and **Control** —
+share one search field (`Search lights, groups, scenes`), the scan action and
+an online count. **Control** picks the direct-control target — all bulbs, a
+group or one bulb — and sends white temperature, WiZ scenes and their speed,
+plus **Include all** / **Include none** for sync membership. Selecting a bulb
+in the browser or the session board retargets direct control to that bulb.
 **Groups** is where the user creates, names, colours and fills groups; there is
 no Room concept. A group is a named set of IPs, stored separately from
 `group_colors` and `group_dims`. The editor is a modal sheet with a name, a
 palette swatch row, a bulb checklist and Save/Delete; a bulb belongs to at most
-one group. Clicking a group targets it and opens its channel in the mixer.
+one group.
 
-The group and scene editors are modal sheets: the rest of the app is `inert`
-while one is open, Tab cycles inside the sheet, Escape closes it, and focus
-returns to the control that opened it.
+The group, scene, **Setup** and **Log** sheets are modal: the rest of the app is
+`inert` while one is open, Tab cycles inside the sheet, Escape closes it, and
+focus returns to the control that opened it.
 
 The lights list shows name, IP, zone and model; each row carries identify, an
 inclusion switch and a two-step **Forget** that removes the row from
@@ -141,10 +145,12 @@ EQ gestures:
 effective Q with gain (baked into the Lua plan only). **Solo** isolates the
 selected band so its colour can be checked alone. **Scale** sets the percentage
 applied to every gain, and band enable, scale and adaptive Q are persisted with
-the band plan. There is no processing-mode, output-trim or A/B-memory rail:
-those were audio-console controls that never reached the lights. EQ bypass
-keeps the band plan, colours and assignments but sends every filter copy
-through `anull`, so each band reports the full mix.
+the band plan. **A/B** stores the band plan, scale and adaptive flag in local
+storage and recalls it, so two EQ shapes can be compared without touching the
+sync; it is a memory of light-relevant fields, not an audio-console rail. There
+is no processing-mode or output-trim rail: those controls never reached the
+lights. EQ bypass keeps the band plan, colours and assignments but sends every
+filter copy through `anull`, so each band reports the full mix.
 
 Low cut is the `highpass` shape and high cut is the `lowpass` shape; the ids and
 the CLI stay backward compatible, only the labels changed.
@@ -191,9 +197,13 @@ The right column stacks three panels:
   reaction select with a one-line hint, strength, **Auto Lux**, **Color mode**
   (mode select plus the swatches that mode uses), **White LEDs**,
   capture/fade preset, style, **Brightness**, **Vibrance**, **Dry Run** and the
-  attach **Install Lua script** action. Rows are flat key/value pairs, never
-  nested boxes.
-- **Activity** — one canvas (see below) with a four-item legend.
+  attach **Install Lua script** action. **Setup** opens a dialog for the
+  advanced fields that would not fit inline: layout, reaction profile and target
+  luma, manual sampling (fps, columns, block average, frame) and the Auto Lux
+  target. The Auto Lux readout shows the live value and its target. Rows are
+  flat key/value pairs, never nested boxes.
+- **Activity** — one canvas (see below) with a four-item legend, and a **Log**
+  action that opens the last lines of the session log in a dialog.
 
 ### Mixer
 
@@ -204,7 +214,11 @@ Group dim multiplies the bulb dim for direct control
 (`bulb.dim × group.dim / 100`): the panel derives the untrimmed base dim from
 the live value and re-sends `base × trim / 100`, so a retrim never compounds.
 Mute, solo and bulb mute gate every direct-control send, including group-dim
-sends. **ALL** snaps the master to every bulb.
+sends. **ALL** snaps the master to every bulb. The read-only **Input analyser**
+sits between the channel list and the master: one bar per EQ band driven by the
+same `state.meter.bands` the Mapper consumes, plus RMS, peak, crest, capture fps
+and resolution. It is a view of the existing meter, never a second audio
+analysis pass.
 
 ### Rendering
 
@@ -271,10 +285,11 @@ window is relative and redraws on resize. A small line above the chart names the
 video and capture resolution, the read rate and the process count, so the
 resolution is readable without hovering.
 
-There is no separate input analyser in the mixer. The **Mapper** already shows
-the same live band levels as pulsing dots, one cell per band and bulb, so a
-second spectrum display was redundant. The Activity chart owns the system
-figures and the Dynamics scope owns the input level.
+The mixer's **Input analyser** is a read-only mirror of the same live band
+levels the **Mapper** shows as pulsing dots, plus RMS, peak, crest, capture fps
+and resolution. Both read `state.meter`; the analyser never runs its own audio
+pass. The Activity chart owns the system figures and the Dynamics scope owns
+the input level.
 
 ## Contract
 

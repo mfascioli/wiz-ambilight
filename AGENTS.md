@@ -88,9 +88,12 @@ third-party assets.
   scroll internally. Every control is reachable and operable by keyboard:
   switches are buttons, browser tabs follow the tablist pattern, dialogs trap
   focus and restore it, and a closed mobile drawer is `inert`. The browser has
-  **Lights**, **Groups**, **Scenes** and **Colors** tabs behind one search
-  field. Zones are explained by the preview on each bulb row, never only with
-  the raw name; do not add a separate Zone map column. Each bulb row also has
+  **Lights**, **Groups**, **Scenes**, **Colors** and **Control** tabs behind one
+  search field. **Control** targets all bulbs, a group or one bulb for white
+  temperature, WiZ scenes and sync inclusion, and holds **Include all** /
+  **Include none**. Zones are explained by the preview on each bulb row, never
+  only with the raw name; do not add a separate Zone map column. Each bulb row
+  also has
   identify, inclusion and a two-step **Forget** action; forgetting removes the
   row and its group membership from `lights.json`, never the bulb itself, and a
   later scan may add it back.
@@ -102,7 +105,14 @@ third-party assets.
   fixed **EQ → COMP → MAPPER** chain is a full-width horizontal band at the base
   of the screen, above the mixer, and scrolls sideways when it does not fit. The
   inspector stacks **Inspector**, **Look** and **Activity**; the mixer runs along
-  the bottom. **EQ** and **COMP** are power buttons that write
+  the bottom. **Look** keeps the common reaction controls inline and moves
+  layout, reaction profile and target, manual sampling and the Auto Lux target
+  into a **Setup** dialog, so the Look body still fits at 1920×1080 and
+  1920×950 without an internal scroll. **Activity** opens the session log in a
+  **Log** dialog. The mixer's read-only **Input analyser** mirrors the same
+  `state.meter` bands the Mapper uses and adds RMS, peak, crest, capture fps and
+  resolution; it is a view, never a second analysis pass. **EQ** and **COMP**
+  are power buttons that write
   `react_eq_enabled` / `react_comp_enabled`; a bypassed device keeps its strip,
   its settings and its slot, is dimmed and shows a **Bypassed** tag. Teal marks
   the live signal path and amber stays the value colour. **MAPPER** is a
@@ -111,8 +121,9 @@ third-party assets.
   **EQ** is the parametric device: band count (2–16), active-band detection, a
   response canvas with draggable numbered nodes, one fader per band, the
   selected band's shape, slope, frequency, Q, gain and lamp in a compact readout
-  under the header, and a global rail with **Adapt Q**, **Solo** and **Scale**.
-  Drag a node to
+  under the header, and a global rail with **Adapt Q**, **Solo**, **Scale** and
+  **A/B** memory. A/B stores the band plan, scale and adaptive flag in local
+  storage and recalls it; it never sends audio-console settings. Drag a node to
   move frequency/gain, wheel or Alt-drag for Q, Shift for fine, double-click
   empty canvas to add the next free band, double-click a node or its power lamp
   to disable it (`anull`, keeping its slot). EQ bypass keeps the band plan and

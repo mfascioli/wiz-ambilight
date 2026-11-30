@@ -251,16 +251,111 @@ class ShellTests(unittest.TestCase):
             with self.subTest(control=control):
                 self.assertIn(f'id="{control}"', HTML)
         self.assertIn("group level × bulb level", HTML)
-        # The audio analyser and the quick mix widgets were audio-program
-        # duplicates of the mixer and the session board.
-        self.assertNotIn("INPUT ANALYSER", HTML)
-        self.assertNotIn("specBars", HTML)
+        # The quick mix widgets duplicated the mixer and the session board.
         self.assertNotIn("quickGroups", HTML)
         self.assertNotIn("quickScenes", HTML)
+        # The input analyser is a read-only view of the same meter the mapper
+        # consumes, not a second audio analysis pass.
+        self.assertIn("INPUT ANALYSER", HTML)
+        self.assertIn('id="specBars"', HTML)
+        self.assertIn('id="inRms"', HTML)
+        self.assertIn('id="inPeak"', HTML)
+        self.assertIn('id="inCrest"', HTML)
+        spec = JS[JS.index("function updateSpec"):JS.index("function renderLog")]
+        self.assertIn("state.meter.bands", spec)
         self.assertIn("channel group", JS)
         self.assertIn('"channel child"', JS)
         master = CSS[CSS.index(".master {"):CSS.index("}", CSS.index(".master {"))]
         self.assertIn("margin-left: auto", master)
+
+
+class RestoredControlTests(unittest.TestCase):
+    def test_direct_control_targets_all_groups_or_one_bulb(self):
+        for control in (
+            "controlTargetSelect",
+            "controlTarget",
+            "whiteTemp",
+            "whiteTempOut",
+            "wizScene",
+            "wizSceneTag",
+            "wizSpeed",
+            "wizSpeedOut",
+            "applyWizBtn",
+            "enableAllBtn",
+            "enableNoneBtn",
+            "includedCount",
+        ):
+            with self.subTest(control=control):
+                self.assertIn(f'id="{control}"', HTML)
+        for function in ("renderControl", "controlTarget", "controlTargetName", "controlTargetLights"):
+            with self.subTest(function=function):
+                self.assertIn(f"function {function}", JS)
+        control = JS[JS.index("function controlTarget()"):JS.index("function renderControl")]
+        self.assertIn('value === "all"', control)
+        self.assertIn("group:", control)
+        self.assertIn("state.control.target", control)
+        self.assertIn("sendControl(controlTarget()", JS)
+        self.assertIn("function setAllEnabled", JS)
+        self.assertIn("All bulbs included", JS)
+
+    def test_setup_dialog_owns_advanced_look_fields(self):
+        for control in (
+            "setupBtn",
+            "setupEditor",
+            "setupLayout",
+            "setupProfile",
+            "setupTarget",
+            "setupTargetOut",
+            "setupFps",
+            "setupFpsOut",
+            "setupGrid",
+            "setupBlock",
+            "setupCapture",
+            "setupLux",
+            "setupSave",
+            "setupCancel",
+        ):
+            with self.subTest(control=control):
+                self.assertIn(f'id="{control}"', HTML)
+        self.assertIn("function setupEditor", JS)
+        self.assertIn("function saveSetup", JS)
+        save = JS[JS.index("async function saveSetup"):JS.index("function logEditor")]
+        for key in (
+            "layout",
+            "react_profile",
+            "react_target",
+            "lux_target",
+            "sampling_fps",
+            "sampling_grid",
+            "sampling_block",
+            "sampling_capture",
+        ):
+            with self.subTest(key=key):
+                self.assertIn(f"{key}:", save)
+        self.assertIn("snapshot?.layouts", JS)
+        self.assertIn("profiles.map", JS)
+
+    def test_profile_lux_and_sampling_are_read_back(self):
+        self.assertIn("reactHintShort", HTML)
+        self.assertIn("luxReadout", HTML)
+        self.assertIn("samplingTag", HTML)
+        self.assertIn("profile ? `${profile.label} · `", JS)
+        self.assertIn("snapshot.lux", JS)
+        self.assertIn("luxTarget", JS)
+        self.assertIn("String(cfg.layout || \"auto\").toUpperCase()", JS)
+
+    def test_session_log_is_readable(self):
+        for control in ("logBtn", "logEditor", "logView", "logClose"):
+            with self.subTest(control=control):
+                self.assertIn(f'id="{control}"', HTML)
+        self.assertIn("function logEditor", JS)
+        self.assertIn("function renderLog", JS)
+        self.assertIn("session?.log", JS)
+
+    def test_inspector_reports_metered_watts(self):
+        self.assertIn('id="bulbWatts"', HTML)
+        self.assertIn("Number.isFinite(watts)", JS)
+        self.assertIn("${round1(watts)} W", JS)
 
 
 class GroupTests(unittest.TestCase):
@@ -398,11 +493,25 @@ class EqTests(unittest.TestCase):
         self.assertIn('title="Solo the selected band"', HTML)
 
     def test_audio_only_eq_controls_are_gone(self):
-        # Processing mode, output trim and A/B memory did nothing to the
-        # lights; they were audio-console decoration.
-        for gone in ("eqMode", "eqOutput", "eqOutOut", "data-ab", "EQ_MEMORY_KEY"):
+        # Processing mode and output trim did nothing to the lights; they were
+        # audio-console decoration.
+        for gone in ("eqMode", "eqOutput", "eqOutOut"):
             with self.subTest(gone=gone):
                 self.assertNotIn(gone, HTML + JS)
+
+    def test_ab_memory_recalls_the_light_relevant_eq(self):
+        # A/B is a local snapshot of the band plan, scale and adaptive flag —
+        # the same fields the panel already sends to the sync.
+        self.assertIn('data-ab="A"', HTML)
+        self.assertIn('data-ab="B"', HTML)
+        self.assertIn("EQ_MEMORY_KEY", JS)
+        self.assertIn("function storeEqMemory", JS)
+        self.assertIn("function recallEqMemory", JS)
+        memory = JS[JS.index("function storeEqMemory"):JS.index("function recallEqMemory")]
+        for field in ("bands:", "scale:", "adaptive:"):
+            with self.subTest(field=field):
+                self.assertIn(field, memory)
+        self.assertIn("scheduleEqSave(0)", JS)
 
     def test_scale_and_adaptive_q_are_saved(self):
         self.assertIn("react_eq_scale", JS)
@@ -503,9 +612,9 @@ class KeyboardFocusTests(unittest.TestCase):
     def test_browser_tabs_follow_the_tablist_pattern(self):
         self.assertIn('role="tablist"', HTML)
         self.assertIn('aria-label="Browser sections"', HTML)
-        self.assertEqual(HTML.count('role="tab"'), 4)
-        self.assertEqual(HTML.count('role="tabpanel"'), 4)
-        for tab in ("lights", "groups", "scenes", "colors"):
+        self.assertEqual(HTML.count('role="tab"'), 5)
+        self.assertEqual(HTML.count('role="tabpanel"'), 5)
+        for tab in ("lights", "groups", "scenes", "colors", "control"):
             with self.subTest(tab=tab):
                 self.assertIn(f'id="tab-{tab}"', HTML)
                 self.assertIn(f'aria-controls="panel-{tab}"', HTML)
@@ -638,12 +747,16 @@ class ActivityTests(unittest.TestCase):
                 self.assertIn(key, WEBUI)
         self.assertIn('get_property_native("pid")', LUA)
 
-    def test_live_band_levels_feed_the_mapper_not_a_second_analyser(self):
-        self.assertNotIn("function renderSpec", JS)
-        self.assertNotIn("function updateSpec", JS)
+    def test_live_band_levels_feed_the_mapper_and_the_analyser(self):
+        # One meter feeds both the mapper and the read-only input analyser.
         mapper = JS[JS.index("function updateMapper"):JS.index("function updateMeters")]
         self.assertIn("state.meter.bands", mapper)
         self.assertIn("data-map-band", mapper)
+        self.assertIn("function renderSpec", JS)
+        self.assertIn("function updateSpec", JS)
+        spec = JS[JS.index("function updateSpec"):JS.index("function renderLog")]
+        self.assertIn("state.meter.bands", spec)
+        self.assertIn('id="specBars"', HTML)
 
 
 class FlowTests(unittest.TestCase):

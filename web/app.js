@@ -48,6 +48,7 @@
   ];
   const COMP_DEFAULTS = { threshold: -18, punch: 3, attack: 1, release: 55 };
   const GROUP_UI_KEY = "wiz.groups.ui.v1";
+  const EQ_MEMORY_KEY = "wiz.eq.memory.v1";
 
   const esc = (value) =>
     String(value ?? "").replace(/[&<>"']/g, (ch) => ({
@@ -116,8 +117,11 @@
       scheduled: 0,
       dragging: null,
       signature: "",
+      memories: loadJson(EQ_MEMORY_KEY, {}),
+      memory: "",
     },
     comp: { ...COMP_DEFAULTS },
+    control: { temp: 3000, speed: 100, target: "all" },
     meter: { at: 0, active: false, db: null, rms: null, peak: null, bands: [] },
     bulbSolo: new Set(),
     bulbMute: new Set(),
@@ -234,6 +238,32 @@
   function ungrouped() {
     const member = new Set(groups().flatMap((group) => group.ips));
     return lights().filter((light) => !member.has(light.ip));
+  }
+
+  function controlTarget() {
+    const value = state.control.target || "all";
+    if (value === "all") return "all";
+    if (value.startsWith("group:")) return groupByName(value.slice(6)) ? value : "all";
+    return lightByIp(value) ? value : "all";
+  }
+
+  function controlTargetName() {
+    const target = controlTarget();
+    if (target === "all") return "all bulbs";
+    if (target.startsWith("group:")) return target.slice(6);
+    const light = lightByIp(target);
+    return light ? light.name || light.ip : "all bulbs";
+  }
+
+  function controlTargetLights() {
+    const target = controlTarget();
+    if (target === "all") return lights();
+    if (target.startsWith("group:")) {
+      const group = groupByName(target.slice(6));
+      const member = new Set(group ? group.ips : []);
+      return lights().filter((light) => member.has(light.ip));
+    }
+    return lights().filter((light) => light.ip === target);
   }
 
   function groupUi(name) {
@@ -401,6 +431,7 @@
     renderGroupList();
     renderSceneList();
     renderColorList();
+    renderControl();
     renderSessionBoard();
     renderInspector();
     renderLook();
@@ -408,6 +439,8 @@
     renderEqBands();
     renderEqControls();
     renderMapper();
+    renderSpec();
+    renderLog();
     updateTransportPerf();
     paintColors();
     if (!document.hidden) {
@@ -619,6 +652,34 @@
     if (mountHTML($("palette"), html, key)) paintColors($("palette"));
   }
 
+  function renderControl() {
+    const target = controlTarget();
+    state.control.target = target;
+    setText($("controlTarget"), controlTargetName());
+    const targetOptions = [
+      ["all", "All bulbs"],
+      ...groups().map((group) => [`group:${group.name}`, `${group.name} · ${group.ips.length}`]),
+      ...lights().map((light) => [light.ip, light.name ? `${light.name} · ${light.ip}` : light.ip]),
+    ];
+    fillSelect($("controlTargetSelect"), targetOptions, target);
+    const light = controlTargetLights()[0] || null;
+    const reported = light && Number.isFinite(Number(light.temp)) ? Number(light.temp) : null;
+    if (document.activeElement !== $("whiteTemp")) {
+      const temp = clamp(reported ?? state.control.temp, 2200, 6500);
+      state.control.temp = temp;
+      $("whiteTemp").value = String(temp);
+    }
+    setText($("whiteTempOut"), `${Math.round(Number($("whiteTemp").value))} K`);
+    const scenes = state.snapshot?.wiz_scenes || [];
+    fillSelect($("wizScene"), scenes.map((scene) => [scene.id, `${scene.name} (${scene.id})`]), $("wizScene").value || String(scenes[0]?.id ?? ""));
+    const chosen = scenes.find((scene) => String(scene.id) === $("wizScene").value);
+    setText($("wizSceneTag"), chosen ? chosen.name : "—");
+    if (document.activeElement !== $("wizSpeed")) $("wizSpeed").value = String(state.control.speed);
+    setText($("wizSpeedOut"), $("wizSpeed").value);
+    $("applyWizBtn").disabled = !chosen;
+    setText($("includedCount"), `${lights().filter((item) => item.enabled).length} / ${lights().length}`);
+  }
+
   // --------------------------------------------------------------- session
 
   function boardGroups() {
@@ -820,6 +881,7 @@
       $("bulbEnabled").checked = false;
       $("bulbRssi").textContent = "RSSI —";
       $("bulbFw").textContent = "FW —";
+      $("bulbWatts").textContent = "—";
       $("bulbModel").textContent = "—";
       $("bulbZone").innerHTML = '<option>auto</option>';
       $("bulbForget").disabled = true;
@@ -855,6 +917,8 @@
     $("bulbEnabled").checked = Boolean(light.enabled);
     setText($("bulbRssi"), "RSSI —");
     setText($("bulbFw"), `FW ${light.firmware || "—"}`);
+    const watts = Number(light.power);
+    setText($("bulbWatts"), Number.isFinite(watts) ? `${round1(watts)} W` : "—");
     setText($("bulbModel"), light.model || "—");
     const zones = ["auto", ...(state.snapshot?.zones || [])];
     const zone = light.zone || "auto";
@@ -890,15 +954,29 @@
     );
     const reaction = (snapshot.reactions || []).find((item) => item.id === cfg.react);
     setText($("reactTag"), reaction ? reaction.group.toUpperCase() : "—");
-    setText($("reactHintShort"), reaction?.audio ? "audio" : "video");
+    const profile = (reaction?.profiles || []).find((item) => item.id === cfg.react_profile);
+    setText($("reactHintShort"), `${profile ? `${profile.label} · ` : ""}${reaction?.audio ? "audio" : "video"}`);
     if (document.activeElement !== $("strength")) $("strength").value = String(Math.round((Number(cfg.react_amount) || 0) * 100));
     setText($("strengthOut"), String(Math.round((Number(cfg.react_amount) || 0) * 100)));
     setSwitch($("autoLux"), Boolean(cfg.auto_lux));
+    const lux = snapshot.lux || null;
+    const luxValue = Number(lux?.value);
+    const luxTarget = Math.round(Number(cfg.lux_target) || 50);
+    if (!cfg.auto_lux) {
+      setText($("luxReadout"), "off");
+      setAttr($("luxReadout"), "title", `Auto Lux is off; target ${luxTarget} lx`);
+    } else if (!lux || !Number.isFinite(luxValue)) {
+      setText($("luxReadout"), "no sensor");
+      setAttr($("luxReadout"), "title", `No fresh sensor reading; target ${luxTarget} lx`);
+    } else {
+      setText($("luxReadout"), `${luxValue.toFixed(luxValue < 10 ? 1 : 0)} lx${lux.fresh ? "" : " · stale"}`);
+      setAttr($("luxReadout"), "title", `Sensor ${luxValue.toFixed(1)} lx, target ${luxTarget} lx${lux.fresh ? "" : `, stale ${Math.round(Number(lux.age) || 0)} s`}`);
+    }
     fillSelect($("colorMode"), (snapshot.color_modes || []).map((mode) => [mode.id, mode.label]), cfg.react_color_mode);
     setText($("colorModeTag"), String(cfg.react_color_mode || "bands").toUpperCase());
     setSwitch($("whiteLeds"), Boolean(cfg.white_leds));
     fillSelect($("sampling"), SAMPLING_OPTIONS, cfg.sampling || "auto");
-    setText($("samplingTag"), String(cfg.sampling || "auto").toUpperCase());
+    setText($("samplingTag"), `${String(cfg.sampling || "auto").toUpperCase()} · ${String(cfg.layout || "auto").toUpperCase()}`);
     fillSelect($("styleSelect"), (snapshot.styles || []).map((style) => [style, style]), cfg.style);
     setText($("styleTag"), String(cfg.style || "").toUpperCase());
     if (document.activeElement !== $("brightness")) $("brightness").value = String(Math.round(Number(cfg.brightness ?? 100)));
@@ -1293,7 +1371,7 @@
   let dialogReturnFocus = null;
 
   function activeDialog() {
-    return ["groupEditor", "sceneEditor"]
+    return ["groupEditor", "sceneEditor", "setupEditor", "logEditor"]
       .map((id) => $(id))
       .find((node) => node && !node.classList.contains("hidden")) || null;
   }
@@ -1437,6 +1515,53 @@
     renderAll();
   }
 
+  function setupEditor() {
+    const cfg = config();
+    const reaction = (state.snapshot?.reactions || []).find((item) => item.id === cfg.react);
+    fillSelect($("setupLayout"), (state.snapshot?.layouts || ["auto"]).map((layout) => [layout, layout]), cfg.layout || "auto");
+    const profiles = reaction?.profiles || [];
+    fillSelect($("setupProfile"), profiles.map((profile) => [profile.id, profile.label]), cfg.react_profile || "balanced");
+    $("setupProfile").disabled = profiles.length === 0;
+    $("setupTargetField").classList.toggle("hidden", cfg.react !== "equalize");
+    const target = Math.round((Number(cfg.react_target) || 0.45) * 100);
+    $("setupTarget").value = String(target);
+    setText($("setupTargetOut"), String(target));
+    const fps = clamp(Number(cfg.sampling_fps) || 15, 1, 30);
+    $("setupFps").value = String(fps);
+    setText($("setupFpsOut"), String(fps));
+    $("setupGrid").value = String(clamp(Number(cfg.sampling_grid) || 80, 24, 240));
+    $("setupBlock").value = String(clamp(Number(cfg.sampling_block) || 1, 1, 4));
+    $("setupCapture").value = cfg.sampling_capture || "auto";
+    $("setupLux").value = String(clamp(Math.round(Number(cfg.lux_target) || 50), 1, 5000));
+    showDialog("setupEditor");
+    $("setupLayout").focus();
+  }
+
+  async function saveSetup() {
+    const cfg = config();
+    const reaction = (state.snapshot?.reactions || []).find((item) => item.id === cfg.react);
+    const profile = reaction?.profiles?.length ? $("setupProfile").value : cfg.react_profile || "balanced";
+    const data = await action("/api/config", {
+      layout: $("setupLayout").value,
+      react_profile: profile,
+      react_target: clamp(Number($("setupTarget").value) / 100, 0.05, 0.95),
+      lux_target: clamp(Math.round(Number($("setupLux").value) || 50), 1, 5000),
+      sampling_fps: clamp(Math.round(Number($("setupFps").value) || 15), 1, 30),
+      sampling_grid: clamp(Math.round(Number($("setupGrid").value) || 80), 24, 240),
+      sampling_block: clamp(Math.round(Number($("setupBlock").value) || 1), 1, 4),
+      sampling_capture: $("setupCapture").value || "auto",
+    }, "Look setup saved", $("setupSave"));
+    if (!data) return;
+    hideDialog("setupEditor");
+    renderAll();
+  }
+
+  function logEditor() {
+    renderLog(true);
+    showDialog("logEditor");
+    $("logClose").focus();
+  }
+
   // -------------------------------------------------------------------- EQ
 
   function eqBands() {
@@ -1570,6 +1695,11 @@
     const solo = Boolean(band && band.solo);
     $("eqSolo").classList.toggle("on", solo);
     setAttr($("eqSolo"), "aria-pressed", String(solo));
+    document.querySelectorAll("[data-ab]").forEach((button) => {
+      const on = button.dataset.ab === state.eq.memory;
+      button.classList.toggle("on", on);
+      setAttr(button, "aria-pressed", String(on));
+    });
     syncEqKnobs();
     updateEqDetail();
   }
@@ -1723,6 +1853,41 @@
     } finally {
       state.eq.pending = false;
     }
+  }
+
+  function storeEqMemory(slot) {
+    state.eq.memories[slot] = {
+      bands: eqBands().map((band) => ({ ...band, solo: false })),
+      scale: state.eq.scale,
+      adaptive: state.eq.adaptive,
+    };
+    saveJson(EQ_MEMORY_KEY, state.eq.memories);
+    state.eq.memory = slot;
+    toast(`EQ memory ${slot} stored`);
+    renderEqControls();
+  }
+
+  function recallEqMemory(slot) {
+    const memory = state.eq.memories[slot];
+    if (!memory) {
+      storeEqMemory(slot);
+      return;
+    }
+    state.eq.bands = memory.bands.map((band, index) => ({
+      ...band,
+      solo: false,
+      color: band.color || PALETTE[index % PALETTE.length],
+    }));
+    state.eq.scale = clamp(Number(memory.scale) || 100, 0, 200);
+    state.eq.adaptive = memory.adaptive !== false;
+    state.eq.selected = clamp(state.eq.selected, 0, state.eq.bands.length - 1);
+    state.eq.memory = slot;
+    state.eq.bandPlan = "";
+    renderEqBands();
+    renderEqControls();
+    drawEq();
+    scheduleEqSave(0);
+    toast(`EQ memory ${slot} recalled`);
   }
 
   function addBand(freq) {
@@ -2299,6 +2464,53 @@
     });
   }
 
+  // ---------------------------------------------------------- input analyser
+
+  function renderSpec() {
+    const root = $("specBars");
+    if (!root) return;
+    const bands = eqBands();
+    const html = bands.map((band, index) => `<div class="spec-bar" data-c="${esc(band.color || PALETTE[index % PALETTE.length])}">
+      <div class="spec-well"><i data-spec-index="${index}"></i></div>
+      <span>${esc(fmtFreq(band.freq))}</span>
+    </div>`).join("");
+    const key = JSON.stringify(bands.map((band, index) => [band.freq, band.color || PALETTE[index % PALETTE.length]]));
+    if (mountHTML(root, html, key)) {
+      paintColors(root);
+      updateSpec();
+    }
+  }
+
+  function updateSpec() {
+    const levels = state.meter.bands || [];
+    document.querySelectorAll("[data-spec-index]").forEach((bar) => {
+      const index = Number(bar.dataset.specIndex);
+      const level = Number(levels[index]);
+      const height = Number.isFinite(level) ? clamp((level + 60) / 60, 0.02, 1) * 100 : 2;
+      const next = `${height.toFixed(1)}%`;
+      if (bar.style.height !== next) bar.style.height = next;
+    });
+    const meter = state.meter;
+    setText($("inRms"), Number.isFinite(meter.rms) ? minus(meter.rms.toFixed(1)) : "—");
+    setText($("inPeak"), Number.isFinite(meter.peak) ? minus(meter.peak.toFixed(1)) : "—");
+    setText($("inCrest"), Number.isFinite(meter.peak) && Number.isFinite(meter.rms) ? round1(meter.peak - meter.rms) : "—");
+    const res = state.snapshot?.resources || {};
+    setText($("inRate"), Number.isFinite(res.capture_fps) ? `${round1(res.capture_fps)} fps` : "—");
+    setText($("inChannels"), res.capture_w && res.capture_h ? `${res.capture_w}×${res.capture_h}` : "—");
+  }
+
+  function renderLog(force = false) {
+    const view = $("logView");
+    if (!view) return;
+    if (!force && $("logEditor").classList.contains("hidden")) return;
+    const lines = state.snapshot?.session?.log || [];
+    const text = lines.join("\n") || (state.snapshot?.session?.running ? "Starting…" : "No activity yet.");
+    if (view.textContent !== text) {
+      view.textContent = text;
+      view.scrollTop = view.scrollHeight;
+    }
+  }
+
   function updateMeters() {
     const level = Number.isFinite(state.meter.db) ? clamp((state.meter.db + 60) / 60, 0, 1) : 0;
     lights().forEach((light) => {
@@ -2404,7 +2616,9 @@
     const light = lightByIp(ip);
     if (!light) return;
     state.selectedIp = light.ip;
+    state.control.target = light.ip;
     renderBrowserLights();
+    renderControl();
     renderInspector();
     renderChannels();
     renderSessionBoard();
@@ -2491,10 +2705,44 @@
     renderSessionBoard();
   }
 
+  async function setAllEnabled(enabled) {
+    const map = {};
+    for (const light of lights()) map[light.ip] = { enabled };
+    if (!Object.keys(map).length) return;
+    await action("/api/config", { lights: map }, enabled ? "All bulbs included" : "No bulbs included");
+  }
+
   function bindBrowser() {
     on("search", "input", filterLights);
     on("browseBtn", "click", () => setDrawer(!$("browser").classList.contains("open")));
     on("browserClose", "click", () => setDrawer(false));
+    on("controlTargetSelect", "change", () => {
+      state.control.target = $("controlTargetSelect").value || "all";
+      renderControl();
+    });
+    on("whiteTemp", "input", () => {
+      state.control.temp = Number($("whiteTemp").value);
+      setText($("whiteTempOut"), `${Math.round(state.control.temp)} K`);
+    });
+    on("whiteTemp", "change", () => {
+      const temp = clamp(Math.round(Number($("whiteTemp").value) || 3000), 2200, 6500);
+      state.control.temp = temp;
+      sendControl(controlTarget(), { temp }, `White ${temp} K`);
+    });
+    on("wizScene", "change", renderControl);
+    on("wizSpeed", "input", () => {
+      state.control.speed = Number($("wizSpeed").value);
+      setText($("wizSpeedOut"), String(state.control.speed));
+    });
+    on("applyWizBtn", "click", () => {
+      const scene = Number($("wizScene").value);
+      if (!scene) return;
+      const speed = clamp(Math.round(Number($("wizSpeed").value) || 100), 20, 200);
+      const label = $("wizScene").selectedOptions[0]?.textContent || `scene ${scene}`;
+      sendControl(controlTarget(), { scene, speed }, `${label} · speed ${speed}`, $("applyWizBtn"));
+    });
+    on("enableAllBtn", "click", () => setAllEnabled(true));
+    on("enableNoneBtn", "click", () => setAllEnabled(false));
     const tabs = [...document.querySelectorAll(".browser-tabs button")];
     tabs.forEach((button, index) => {
       button.addEventListener("click", () => openBrowserTab(button.dataset.tab));
@@ -2650,6 +2898,11 @@
   }
 
   function bindLook() {
+    on("setupBtn", "click", setupEditor);
+    on("setupCancel", "click", () => hideDialog("setupEditor"));
+    on("setupSave", "click", saveSetup);
+    on("setupTarget", "input", () => setText($("setupTargetOut"), $("setupTarget").value));
+    on("setupFps", "input", () => setText($("setupFpsOut"), $("setupFps").value));
     on("modeSelect", "change", () => patchConfig({ mode: $("modeSelect").value }));
     on("pickMediaBtn", "click", async () => {
       try {
@@ -2812,6 +3065,13 @@
       renderEqControls();
       drawEq();
       scheduleEqSave(60);
+    });
+    document.querySelectorAll("[data-ab]").forEach((button) => {
+      button.addEventListener("click", (event) => {
+        const slot = button.dataset.ab;
+        if (event.shiftKey) storeEqMemory(slot);
+        else recallEqMemory(slot);
+      });
     });
 
     on("eqBands", "click", (event) => {
@@ -3062,8 +3322,8 @@
     if (dialog) {
       if (event.key === "Escape") {
         event.preventDefault();
-        if (!$("groupEditor").classList.contains("hidden")) closeGroupEditor();
-        hideDialog("sceneEditor");
+        if (dialog.id === "groupEditor") closeGroupEditor();
+        else hideDialog(dialog.id);
         return;
       }
       if (event.key === "Tab") {
@@ -3169,6 +3429,7 @@
       updateMeters();
       updateDynamicsReadout();
       updateMapper();
+      updateSpec();
       drawScope();
     } catch (_) {
       /* the next tick retries */
@@ -3194,6 +3455,8 @@
     bindInspector();
     bindMixer();
     bindDevices();
+    on("logBtn", "click", logEditor);
+    on("logClose", "click", () => hideDialog("logEditor"));
 
     // The status square keeps the old hidden crazy trigger: three taps inside
     // three seconds. It is intentionally undocumented in the panel copy.

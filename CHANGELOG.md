@@ -4,6 +4,19 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
 
 ## Unreleased
 
+- **Restored controls:** the panel brings back capabilities that still existed
+  in the backend but had disappeared from the redesign. A fifth **Control** tab
+  targets all bulbs, a group or one bulb for white temperature, WiZ scenes and
+  speed, and includes **Include all** / **Include none**. **Look** gains a
+  **Setup** dialog for layout, reaction profile and target luma, manual sampling
+  and the Auto Lux target, and its reaction hint and sampling tag read the
+  active profile and layout. The EQ regains **A/B** memory for the band plan,
+  scale and adaptive flag, stored locally. The mixer regains a read-only
+  **Input analyser** (RMS, peak, crest and one bar per band) fed by the same
+  meter as the Mapper. **Activity** gains a **Log** dialog for the session log,
+  the Inspector shows metered watts, and Auto Lux shows its live reading next
+  to the target. Quick scenes, quick group mix, signal-path repeats and the
+  fake GR/Ratio/Knee readouts stay removed.
 - **Keyboard and focus:** switches are real buttons, the browser tabs follow the
   tablist pattern with arrow keys, and every control has an accessible name.
   The group and scene dialogs trap focus and return it to their opener, list
@@ -13,13 +26,12 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
 - **Panel clarity:** removed the audio-console leftovers that never reached the
   lights. The browser no longer repeats the chain as **Signal path**, the scenes
   as **Quick scenes** or the faders as **Group mix**; the Lights tab is just the
-  bulb tree plus a one-line note. The mixer drops its **Input analyser** and
-  pins the master to the right. The EQ drops processing mode, output trim and
-  A/B memory, and **Audition** becomes **Solo**. Dynamics drops the fake
-  GR/Ratio/Knee readouts and relabels its knobs **Gate / Punch / Rise / Fall**
-  (config keys unchanged). The transport drops the duplicate mode tag, and Look
-  renames **Audio colors** to **Color mode**. Copy now speaks in levels and
-  colour instead of audio processing.
+  bulb tree plus a one-line note. The EQ drops processing mode and output trim,
+  and **Audition** becomes **Solo**. Dynamics drops the fake GR/Ratio/Knee
+  readouts and relabels its knobs **Gate / Punch / Rise / Fall** (config keys
+  unchanged). The transport drops the duplicate mode tag, and Look renames
+  **Audio colors** to **Color mode**. Copy now speaks in levels and colour
+  instead of audio processing.
 - **Audio:** the threshold knob, its live side-chain ring and the timeline all
   share a **−36…0 dBFS** scale, so the minimum sits at the left end and the
   knob stops at −36 dB. **Low cut** removes the low end (stored as `highpass`)

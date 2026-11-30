@@ -56,6 +56,7 @@
         <button id="tab-groups" data-tab="groups" role="tab" aria-selected="false" aria-controls="panel-groups" tabindex="-1">Groups</button>
         <button id="tab-scenes" data-tab="scenes" role="tab" aria-selected="false" aria-controls="panel-scenes" tabindex="-1">Scenes</button>
         <button id="tab-colors" data-tab="colors" role="tab" aria-selected="false" aria-controls="panel-colors" tabindex="-1">Colors</button>
+        <button id="tab-control" data-tab="control" role="tab" aria-selected="false" aria-controls="panel-control" tabindex="-1">Control</button>
       </div>
       <div class="browser-body">
         <div class="tab-panel active" id="panel-lights" data-panel="lights" role="tabpanel" aria-labelledby="tab-lights" tabindex="0">
@@ -77,6 +78,36 @@
           <div class="tree-group"><span>PALETTE</span><span><span id="colorCount">0</span> · <button class="ghost" id="addColorBtn">+ Add</button></span></div>
           <div id="colorList" class="palette color-grid"></div>
           <div class="rows-note">Saved colors send to the selected bulb, or to every bulb when nothing is selected.</div>
+        </div>
+        <div class="tab-panel" id="panel-control" data-panel="control" role="tabpanel" aria-labelledby="tab-control" tabindex="0">
+          <div class="tree-group"><span>DIRECT CONTROL</span><span id="controlTarget">all bulbs</span></div>
+          <div class="direct-body">
+            <div class="direct-row">
+              <div class="top"><span class="label">TARGET</span></div>
+              <select id="controlTargetSelect" aria-label="Direct control target"></select>
+            </div>
+            <div class="direct-row">
+              <div class="top"><span class="label">WHITE</span><span class="value" id="whiteTempOut">3000 K</span></div>
+              <input class="slider" type="range" id="whiteTemp" min="2200" max="6500" step="100" value="3000" aria-label="White temperature">
+            </div>
+            <div class="direct-row">
+              <div class="top"><span class="label">WI Z SCENE</span><span class="value" id="wizSceneTag"></span></div>
+              <select id="wizScene" aria-label="WiZ scene"></select>
+            </div>
+            <div class="direct-row">
+              <div class="top"><span class="label">SPEED</span><span class="value" id="wizSpeedOut">100</span></div>
+              <input class="slider" type="range" id="wizSpeed" min="20" max="200" step="5" value="100" aria-label="WiZ scene speed">
+            </div>
+            <div class="direct-actions">
+              <button class="ghost" id="applyWizBtn" title="Apply the selected WiZ scene">Apply scene</button>
+            </div>
+            <div class="tree-group"><span>INCLUSION</span><span id="includedCount">0</span></div>
+            <div class="direct-actions">
+              <button class="ghost" id="enableAllBtn" title="Include every known bulb in the sync">Include all</button>
+              <button class="ghost" id="enableNoneBtn" title="Keep every bulb out of the sync">Include none</button>
+            </div>
+            <div class="rows-note">Direct control goes to the target above. WiZ scenes are built into the bulb; speed applies only to a scene.</div>
+          </div>
         </div>
       </div>
       <div class="browser-foot"><span>PANEL NET</span><span id="networkText">127.0.0.1</span></div>
@@ -141,6 +172,7 @@
         <div class="insp-stats">
           <span id="bulbRssi">RSSI —</span>
           <span id="bulbFw">FW —</span>
+          <span id="bulbWatts" title="Metered draw reported by the bulb">—</span>
           <span id="bulbModel">—</span>
         </div>
       </section>
@@ -149,7 +181,7 @@
         <div class="panel-head">
           <span class="label">LOOK</span>
           <span class="sub">reaction · palette</span>
-          <div class="right"><span class="sub" id="reactTag">VIDEO</span></div>
+          <div class="right"><span class="sub" id="reactTag">VIDEO</span><button class="ghost" id="setupBtn" title="Layout, sampling, profile and sensor settings">Setup</button></div>
         </div>
         <div class="look-body">
           <div class="look-row">
@@ -172,7 +204,7 @@
             <input class="slider" type="range" id="strength" min="0" max="100" value="80" aria-label="Reaction strength">
           </div>
           <div class="look-row">
-            <div class="top"><span class="label">AUTO LUX</span><button type="button" class="switch" id="autoLux" role="switch" aria-checked="false" aria-label="Auto Lux"></button></div>
+            <div class="top"><span class="label">AUTO LUX</span><span class="value" id="luxReadout">—</span><button type="button" class="switch" id="autoLux" role="switch" aria-checked="false" aria-label="Auto Lux"></button></div>
           </div>
           <div class="look-row">
             <div class="top"><span class="label">COLOR MODE</span><span class="value" id="colorModeTag">BANDS</span></div>
@@ -214,7 +246,7 @@
         <div class="panel-head">
           <span class="label">ACTIVITY</span>
           <span class="sub">60 s</span>
-          <div class="right"><span class="sub" id="activityNote">idle</span></div>
+          <div class="right"><span class="sub" id="activityNote">idle</span><button class="ghost" id="logBtn" title="Show the session log">Log</button></div>
         </div>
         <div class="spark"><canvas id="perfCanvas" role="img" aria-label="Activity chart: CPU, RAM and UDP over 60 seconds"></canvas></div>
         <div class="legend">
@@ -278,6 +310,13 @@
             <div class="eg-block">
               <div class="eg-row"><span class="eg-label">Scale</span><b id="eqScaleOut">100%</b></div>
               <input class="slider" type="range" id="eqScale" min="0" max="200" step="5" value="100" aria-label="Band gain scale">
+            </div>
+            <div class="eg-block">
+              <span class="eg-label">Memory</span>
+              <div class="eg-ab">
+                <button type="button" data-ab="A" title="Recall memory A · Shift-click to store">A</button>
+                <button type="button" data-ab="B" title="Recall memory B · Shift-click to store">B</button>
+              </div>
             </div>
             <div class="eg-block">
               <span class="eg-label">Options</span>
@@ -365,6 +404,18 @@
     </div>
     <div class="channels">
       <div class="channel-list" id="channelList"></div>
+      <div class="input-block">
+        <div class="input-head">
+          <span class="label">INPUT ANALYSER</span>
+          <div class="input-stats">
+            <span><b id="inRms">—</b> RMS</span>
+            <span><b id="inPeak">—</b> PEAK</span>
+            <span><b id="inCrest">—</b> CREST</span>
+          </div>
+        </div>
+        <div class="spec" id="specBars"></div>
+        <div class="input-foot"><span id="inRate">—</span><span id="inChannels">—</span><span>input</span></div>
+      </div>
       <div class="channel master">
         <div class="ch-head">
           <span class="ch-name">Master</span>
@@ -412,6 +463,40 @@
     <div class="actions">
       <button class="ghost" id="sceneCancel">Cancel</button>
       <button class="ghost" id="sceneSave">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="group-editor hidden" id="setupEditor" role="dialog" aria-modal="true" aria-labelledby="setupEditorTitle">
+  <div class="sheet wide-sheet">
+    <h3 id="setupEditorTitle">Look setup</h3>
+    <p class="hint">Layout, sampling, reaction profile and sensor target. These apply to the sync, not just the panel; manual sampling is used when the Look panel is set to <b>Manual</b>.</p>
+    <div class="setup-grid">
+      <label class="field"><span>Layout</span><select id="setupLayout" aria-label="Zone layout"></select></label>
+      <label class="field"><span>Reaction profile</span><select id="setupProfile" aria-label="Reaction profile"></select></label>
+    </div>
+    <label class="field" id="setupTargetField"><span>Target luma <b id="setupTargetOut">45</b></span><input class="slider" type="range" id="setupTarget" min="5" max="95" step="1" value="45" aria-label="Target luma"></label>
+    <div class="setup-grid">
+      <label class="field"><span>Read fps <b id="setupFpsOut">15</b></span><input class="slider" type="range" id="setupFps" min="1" max="30" step="1" value="15" aria-label="Read frames per second"></label>
+      <label class="field"><span>Sample columns</span><input type="number" id="setupGrid" min="24" max="240" step="8" value="80" aria-label="Sample columns"></label>
+      <label class="field"><span>Block average</span><select id="setupBlock" aria-label="Block average"><option value="1">1×1 — pixel</option><option value="2">2×2</option><option value="3">3×3</option><option value="4">4×4 — softest</option></select></label>
+      <label class="field"><span>Frame</span><select id="setupCapture" aria-label="Capture frame"><option value="auto">Auto</option><option value="scaled">Scaled</option><option value="source">Full</option></select></label>
+    </div>
+    <label class="field"><span>Auto Lux target <b>lx</b></span><input type="number" id="setupLux" min="1" max="5000" step="1" value="50" aria-label="Auto Lux target in lux"></label>
+    <div class="actions">
+      <button class="ghost" id="setupCancel">Cancel</button>
+      <button class="ghost" id="setupSave">Save</button>
+    </div>
+  </div>
+</div>
+
+<div class="group-editor hidden" id="logEditor" role="dialog" aria-modal="true" aria-labelledby="logEditorTitle">
+  <div class="sheet wide-sheet">
+    <h3 id="logEditorTitle">Session log</h3>
+    <p class="hint">The last 80 lines from the sync process, newest last.</p>
+    <pre class="log-view" id="logView" aria-live="polite"></pre>
+    <div class="actions">
+      <button class="ghost" id="logClose">Close</button>
     </div>
   </div>
 </div>
