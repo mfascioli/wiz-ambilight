@@ -118,15 +118,14 @@ class TypographyTests(unittest.TestCase):
 
 class ShellTests(unittest.TestCase):
     def test_app_is_a_transport_workspace_device_chain_and_mixer(self):
-        self.assertIn("grid-template-rows: 52px minmax(0, 1fr) 220px 74px 198px", CSS)
+        self.assertIn("grid-template-rows: 52px minmax(0, 1fr) 220px 198px", CSS)
         self.assertIn("grid-template-columns: 248px minmax(0, 1fr) 300px", CSS)
-        for node in ('class="transport"', 'class="workspace"', 'class="devices"', 'class="manual panel"', 'class="mixer panel"'):
+        for node in ('class="transport"', 'class="workspace"', 'class="devices"', 'class="mixer panel"'):
             with self.subTest(node=node):
                 self.assertIn(node, HTML)
         self.assertLess(HTML.index('class="transport"'), HTML.index('class="workspace"'))
         self.assertLess(HTML.index('</main>'), HTML.index('class="devices"'))
-        self.assertLess(HTML.index('class="devices"'), HTML.index('class="manual panel"'))
-        self.assertLess(HTML.index('class="manual panel"'), HTML.index('class="mixer panel"'))
+        self.assertLess(HTML.index('class="devices"'), HTML.index('class="mixer panel"'))
 
     def test_device_chain_is_horizontal_at_the_base(self):
         devices = CSS[CSS.index(".devices {"):CSS.index(".device {")]
@@ -273,7 +272,6 @@ class RestoredControlTests(unittest.TestCase):
     def test_direct_control_targets_all_groups_or_one_bulb(self):
         for control in (
             "controlTargetSelect",
-            "controlTarget",
             "manualPower",
             "manualColor",
             "manualHex",
@@ -281,7 +279,6 @@ class RestoredControlTests(unittest.TestCase):
             "whiteTemp",
             "whiteTempOut",
             "wizScene",
-            "wizSceneTag",
             "wizSpeed",
             "wizSpeedOut",
             "applyWizBtn",
@@ -302,15 +299,19 @@ class RestoredControlTests(unittest.TestCase):
         self.assertIn("function setAllEnabled", JS)
         self.assertIn("All bulbs included", JS)
 
-    def test_manual_strip_owns_direct_color_and_power(self):
-        # The Inspector shows the selected bulb's state; the Manual strip is
-        # the only place that sends colour and power, so the two panels do not
-        # repeat the same controls.
+    def test_inspector_owns_direct_color_and_power(self):
+        # The separate Manual strip is gone: the bulb panel keeps the selected
+        # bulb's state and owns the direct controls, so nothing is repeated.
+        self.assertNotIn('class="manual panel"', HTML)
         self.assertNotIn('id="bulbColorInput"', HTML)
         self.assertNotIn('id="bulbPower"', HTML)
         self.assertIn('id="bulbPowerState"', HTML)
         self.assertIn('id="manualColor"', HTML)
         self.assertIn('id="manualPower"', HTML)
+        panel = HTML[HTML.index('id="bulbPanel"'):HTML.index('class="panel look-panel"')]
+        for control in ("controlTargetSelect", "manualColor", "whiteTemp", "wizScene", "enableAllBtn"):
+            with self.subTest(control=control):
+                self.assertIn(f'id="{control}"', panel)
 
     def test_setup_dialog_owns_advanced_look_fields(self):
         for control in (
@@ -722,7 +723,7 @@ class ResponsiveTests(unittest.TestCase):
         self.assertIn(".look-panel { min-height: 0; }", block)
         # A short viewport compacts the Look rows so its body still fits.
         self.assertIn("@media (min-width: 1600px) and (max-height: 1000px)", CSS)
-        self.assertIn("grid-template-rows: 197px minmax(0, 1fr)", CSS)
+        self.assertIn("grid-template-rows: auto minmax(0, 1fr)", CSS)
         self.assertIn(".look-row { padding: 4px 0; }", CSS)
 
     def test_mid_width_turns_the_browser_into_a_drawer(self):

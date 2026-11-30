@@ -3,7 +3,7 @@
 The local panel is an Ableton-inspired control surface: one dense rack on a
 dark neutral field, amber for values, teal for the live signal path, and
 square corners throughout. It borrows the grammar of a DAW — transport bar,
-browser, session board, device rack, manual strip, inspector and mixer — so the
+browser, session board, device rack, inspector and mixer — so the
 whole sync reads as one instrument. This file records that language and the
 layout rules;
 the product documentation lives in the [README](../README.md). The distilled
@@ -51,7 +51,7 @@ and what is actually lit (inspector and mixer).
 
 ## Layout
 
-The app is a five-row grid, then a three-column workspace:
+The app is a four-row grid, then a three-column workspace:
 
 - **Row 1 — transport** (`52px`): brand and status square, **Browse**, sync
   state, stop/start, the media name, live CPU/RAM/UDP figures, the version and
@@ -60,8 +60,7 @@ The app is a five-row grid, then a three-column workspace:
   inspector.
 - **Row 3 — device chain** (`220px`): the fixed **EQ → COMP → MAPPER** chain in
   one horizontal band across the full width, like Ableton's Device View.
-- **Row 4 — manual** (`74px`): direct control of the target bulbs.
-- **Row 5 — mixer** (`198px`): group and bulb channel strips and the master
+- **Row 4 — mixer** (`198px`): group and bulb channel strips and the master
   fader, pinned to the right like a DAW master.
 
 The workspace is `248px | 1fr | 300px`. The centre column is the **Session**
@@ -85,11 +84,12 @@ panel and stops the sync it started.
 
 Four tabs — **Lights**, **Groups**, **Scenes** and **Colors** — share one
 search field (`Search lights, groups, scenes`), the scan action and an online
-count. Direct control lives in the **Manual** strip above the mixer, not in a
-browser tab: it targets all bulbs, a group or one bulb and sends colour, power,
-white temperature, WiZ scenes and their speed, plus **Include all** / **Include
-none** for sync membership. Selecting a bulb in the browser or the session board
-retargets the Manual strip and the Inspector to that bulb.
+count. Direct control lives in the Inspector's bulb panel, not in a browser tab:
+its **TARGET** select starts on the selected bulb and widens to a group or all
+bulbs, sending colour, power, white temperature, WiZ scenes and their speed,
+plus **All** / **None** for sync membership. Selecting a bulb in the browser or
+the session board retargets both the Inspector and its direct controls to that
+bulb.
 **Groups** is where the user creates, names, colours and fills groups; there is
 no Room concept. A group is a named set of IPs, stored separately from
 `group_colors` and `group_dims`. The editor is a modal sheet with a name, a
@@ -197,13 +197,16 @@ lamps and colours elsewhere.
 
 The right column holds three panels:
 
-- **Inspector** — the selected bulb: swatch and name, its on/off state, dimming,
-  colour (chip and hex, read-only), zone, a group select that moves the bulb,
-  sync inclusion, **Forget**, and RSSI / firmware / model. Colour and power are
-  changed in the Manual strip, not here, so the two panels do not repeat the
-  same controls. Power and metered watts
-  live here as readouts, never on a browser row; a bulb that does not report
-  metering shows `On` with no number, and no draw is invented.
+- **Inspector** — the selected bulb and the direct controls: swatch and name,
+  its on/off state, a **TARGET** select that widens from the selected bulb to a
+  group or all bulbs, dimming, a colour picker with the saved-colour swatches,
+  white temperature, the WiZ scene and speed with **Apply**, zone, a group
+  select that moves the bulb, sync inclusion with **All** / **None**,
+  **Forget**, and RSSI / firmware / watts / model. The power lamp follows the
+  whole target; the colour and hex follow its first lit bulb. This is the only
+  place direct control lives, so it is visible without opening a tab. Metered
+  watts live here as readouts, never on a browser row; a bulb that does not
+  report metering shows `On` with no number, and no draw is invented.
 - **Look** — source mode (`Attach` / `Launch`), the video path and picker, the
   reaction select with a one-line hint, strength, **Auto Lux**, **Color mode**
   (mode select plus the swatches that mode uses), **White LEDs**,
@@ -221,17 +224,6 @@ the full height on the left, Inspector and Activity stack on the right. Look
 then fits every control without an internal scrollbar at 1280×900, 1440×900,
 1536×864 and 1920×1080. On shorter or narrower desktops the three panels stack
 and the column scrolls as one surface.
-
-### Manual
-
-A single strip between the device chain and the mixer, in the same workflow
-order as the rest of the panel: group or designate the bulbs, shape the Look,
-set EQ and Dynamics, then override by hand. It carries the target select, a
-power button, a colour picker with the saved-colour swatches, the white
-temperature slider, the WiZ scene and speed, **Apply scene**, and **Include
-all** / **Include none**. The power lamp follows the whole target; the colour
-and hex readout follow its first lit bulb. It is the only place direct control
-lives, so it is visible without opening a tab.
 
 ### Mixer
 
@@ -278,8 +270,8 @@ a row or re-rendering the EQ therefore never drops focus to `body`.
   rows pair up two per line and tighten so the same controls still fit.
 - Below `1000px` of viewport height the fixed bands, inspector rows and Look
   rows compact so every zone stays on screen, including on a 1080p monitor
-  after browser chrome. Below `820px` the bands, Manual strip and Look controls
-  compact again for a 1366×768 laptop.
+  after browser chrome. Below `820px` the bands and Look controls compact again
+  for a 1366×768 laptop.
 - At **≤1320px** the Dynamics and Mapper header subtitles hide so their device
   tools fit; the chain keeps its three columns. A bypassed device also hides
   its subtitle, because the `BYPASSED` tag takes its place.

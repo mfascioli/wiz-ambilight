@@ -130,8 +130,8 @@ control and scripting — are in [`docs/cli.md`](docs/cli.md).
 
 The panel is the normal interface. It scans the LAN, lists every bulb it finds,
 and fits the whole session on one screen — transport, browser, session board,
-device rack, manual strip, inspector and mixer — filling a 1920×1080 display
-without page scrolling:
+device rack, inspector and mixer — filling a 1920×1080 display without page
+scrolling:
 
 | Area | What it does |
 | --- | --- |
@@ -141,17 +141,16 @@ without page scrolling:
 | **EQ** | The parametric device: 2–16 bands, draggable numbered nodes, wheel/Alt-drag Q, Shift fine, double-click to add or mute, **Detect active bands**, **Adapt Q**, **Solo**, **Scale** and local **A/B** memory. Bypass keeps the plan and runs every filter through `anull`. |
 | **Dynamics** | The light-drive gate: a scrolling transfer timeline, a red drive curtain, a draggable gate line, and Gate/Punch/Rise/Fall knobs. It shapes the bulbs only and never touches mpv's audio. |
 | **Mapper** | A read-only **bands → bulbs** grid showing the spread, explicit lamp assignments and solo overrides. |
-| **Inspector** | The selected bulb: state, dimming, colour, zone, a group select that moves it, sync inclusion, **Forget**, RSSI/firmware/model, plus metered draw. |
+| **Inspector** | The selected bulb and its direct controls: state, a **Target** select for the selected bulb, a group or all bulbs, dimming, colour and saved swatches, white temperature, a WiZ scene and its speed, zone, a group select that moves it, sync inclusion with **All** / **None**, **Forget**, RSSI/firmware/model and metered draw. |
 | **Look** | Source mode and video path, **Reaction** (Video / Audio groups), strength, **Auto Lux**, **Color mode**, **White LEDs**, capture/fade preset, style, **Brightness**, **Vibrance**, **Dry Run** and the attach **Install Lua script** action. **Setup** holds layout, reaction profile/target, manual sampling and the Auto Lux target. |
-| **Manual** | The direct-control strip above the mixer: target all bulbs, a group or one bulb, then power, colour, saved-colour swatches, white temperature, a WiZ scene and its speed, or sync inclusion with **Include all** / **Include none**. |
 | **Mixer** | One channel per group and per bulb, plus the master fader pinned right. Group level multiplies the bulb level (`bulb.dim × group.dim / 100`); mute/solo gate the sends. A read-only input analyser mirrors the same band meter as the Mapper and adds RMS/peak/crest. |
 | **Activity** | Live CPU, RAM and WiZ UDP chart for mpv and the panel, plus the video and capture resolution, read fps and process count; **Log** opens the session log. |
 
 The header shows the status square, the demo and version badges, and **Quit**,
 which stops the sync and closes the panel.
 
-![The panel in demo mode: a transport bar, a browser with Lights/Groups/Scenes/Colors tabs, the session board, the horizontal EQ → Dynamics → Mapper device chain, the Inspector, Look and Activity on the right, the manual strip, and the mixer along the bottom](docs/gui.png)
-<sub>Demo mode: three named bulbs in user groups, the EQ → Dynamics → Mapper rack, the session board, the inspector, the manual strip and the mixer with group trim channels.</sub>
+![The panel in demo mode: a transport bar, a browser with Lights/Groups/Scenes/Colors tabs, the session board, the horizontal EQ → Dynamics → Mapper device chain, the Inspector, Look and Activity on the right, and the mixer along the bottom](docs/gui.png)
+<sub>Demo mode: three named bulbs in user groups, the EQ → Dynamics → Mapper rack, the session board, the inspector with its direct controls, and the mixer with group trim channels.</sub>
 
 The visual language and the layout rules are documented in
 [`docs/design.md`](docs/design.md).

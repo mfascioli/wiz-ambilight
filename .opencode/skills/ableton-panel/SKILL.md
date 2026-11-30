@@ -33,21 +33,20 @@ If a restyle breaks one of these, the restyle is wrong.
 
 ## Layout
 
-Five rows in `.app`:
+Four rows in `.app`:
 
 | Row | Height | Content |
 | --- | --- | --- |
 | Transport | `52px` | brand, sync state, transport, live figures |
 | Workspace | `minmax(0, 1fr)` | browser `248px` · session `1fr` · inspector `300px` (`620px` at ≥1181px wide) |
 | Device chain | `220px` | EQ, Dynamics and Mapper in one horizontal band |
-| Manual | `74px` | target, power, colour, white temperature, WiZ scene and speed |
 | Mixer | `198px` | group and bulb strips, analyser, master |
 
 The device chain is a sibling of `.workspace`, not part of the centre column.
 It runs left to right like Ableton's Device View and scrolls horizontally when
-it does not fit. The session board takes the whole centre height. The **Manual**
-strip sits between the chain and the mixer, so direct control is visible without
-a browser tab; the browser keeps four tabs (Lights, Groups, Scenes, Colors).
+it does not fit. The session board takes the whole centre height. Direct control
+lives in the Inspector's bulb panel, so it is visible without a browser tab; the
+browser keeps four tabs (Lights, Groups, Scenes, Colors).
 
 The shell fills a **1920×1080** display: `max-width: 1920px`, `100dvh`, and
 `body` does not scroll at desktop. Only the browser and session scroll
@@ -55,9 +54,9 @@ internally on a wide screen. From **1181×740** up the inspector is a two-column
 bank: Look takes the full height on the left, Inspector and Activity stack on
 the right, so every Look control is visible with no internal scroll. From
 `940px` tall the Look rows stay full width; below that they pair two per line.
-Below `1000px` of viewport height a query compacts the fixed bands, the Manual
-strip, inspector rows and Look rows so every zone stays on screen, and below
-`820px` it compacts again for a 1366×768 laptop.
+Below `1000px` of viewport height a query compacts the fixed bands, inspector
+rows and Look rows so every zone stays on screen, and below `820px` it compacts
+again for a 1366×768 laptop.
 
 At `≤1180px` the browser becomes a drawer and the chain keeps its horizontal
 layout with a scroll. At `≤720px` the app stacks vertically, but the chain stays

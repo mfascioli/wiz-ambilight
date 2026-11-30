@@ -121,7 +121,7 @@
       memory: "",
     },
     comp: { ...COMP_DEFAULTS },
-    control: { temp: 3000, speed: 100, target: "all" },
+    control: { temp: 3000, speed: 100, target: "" },
     meter: { at: 0, active: false, db: null, rms: null, peak: null, bands: [] },
     bulbSolo: new Set(),
     bulbMute: new Set(),
@@ -241,7 +241,7 @@
   }
 
   function controlTarget() {
-    const value = state.control.target || "all";
+    const value = state.control.target || state.selectedIp || "all";
     if (value === "all") return "all";
     if (value.startsWith("group:")) return groupByName(value.slice(6)) ? value : "all";
     return lightByIp(value) ? value : "all";
@@ -645,8 +645,10 @@
     mountHTML(root, html, JSON.stringify(colors.map((item) => [item.hex, item.brightness])));
     const manual = $("manualColors");
     if (manual) {
-      const quick = colors.slice(0, 8).map((item) => `<button type="button" class="manual-swatch" data-manual-color="${esc(item.hex)}" data-c="${hex(item.hex, "#888")}" aria-label="Send ${esc(item.hex)} to the manual target" title="${esc(item.hex)}"></button>`).join("");
+      const quick = colors.slice(0, 8).map((item) => `<button type="button" class="manual-swatch" data-manual-color="${esc(item.hex)}" data-c="${hex(item.hex, "#888")}" aria-label="Send ${esc(item.hex)} to the selected target" title="${esc(item.hex)}"></button>`).join("");
       if (mountHTML(manual, quick, JSON.stringify(colors.map((item) => item.hex)))) paintColors(manual);
+      const swatchRow = $("manualSwatchRow");
+      if (swatchRow) swatchRow.classList.toggle("hidden", colors.length === 0);
     }
     renderPalette();
     paintColors(root);
@@ -663,7 +665,6 @@
   function renderControl() {
     const target = controlTarget();
     state.control.target = target;
-    setText($("controlTarget"), controlTargetName());
     const targetOptions = [
       ["all", "All bulbs"],
       ...groups().map((group) => [`group:${group.name}`, `${group.name} · ${group.ips.length}`]),
@@ -681,13 +682,13 @@
     const scenes = state.snapshot?.wiz_scenes || [];
     fillSelect($("wizScene"), scenes.map((scene) => [scene.id, `${scene.name} (${scene.id})`]), $("wizScene").value || String(scenes[0]?.id ?? ""));
     const chosen = scenes.find((scene) => String(scene.id) === $("wizScene").value);
-    setText($("wizSceneTag"), chosen ? chosen.name : "—");
     if (document.activeElement !== $("wizSpeed")) $("wizSpeed").value = String(state.control.speed);
     setText($("wizSpeedOut"), $("wizSpeed").value);
     $("applyWizBtn").disabled = !chosen;
     setText($("includedCount"), `${lights().filter((item) => item.enabled).length} / ${lights().length} included`);
-    // The manual strip mirrors the chosen target: its first lit bulb supplies
-    // the swatch and the picker, while the power lamp follows the whole target.
+    // The Inspector's direct controls mirror the chosen target: its first lit
+    // bulb supplies the swatch and the picker, while the power lamp follows the
+    // whole target.
     const targetLights = controlTargetLights();
     const anyOn = targetLights.some((item) => item.state);
     const lead = targetLights.find((item) => item.state) || targetLights[0] || null;
@@ -919,8 +920,6 @@
       $("bulbMeta").textContent = "scan the network to begin";
       $("bulbOnline").textContent = "offline";
       setColor($("bulbSwatch"), "#4a4a4d");
-      setColor($("bulbChip"), "#4a4a4d");
-      $("bulbHex").textContent = "—";
       $("bulbDim").value = "62";
       $("bulbDimOut").value = "62";
       $("bulbPowerState").textContent = "Off";
@@ -944,8 +943,6 @@
     setText($("bulbName"), light.name || light.ip);
     setText($("bulbMeta"), `${light.ip} · ${light.zone || "auto"} · ${(light.model || "bulb").split("_")[0]}`);
     setColor($("bulbSwatch"), color);
-    setColor($("bulbChip"), color);
-    setText($("bulbHex"), color);
     if (document.activeElement !== $("bulbDim")) {
       $("bulbDim").value = String(baseDim(light));
       $("bulbDimOut").value = String(baseDim(light));

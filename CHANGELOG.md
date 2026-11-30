@@ -5,23 +5,22 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
 ## Unreleased
 
 - **Restored controls:** the panel brings back capabilities that still existed
-  in the backend but had disappeared from the redesign. A **Manual** strip above
-  the mixer targets all bulbs, a group or one bulb for colour, power, white
-  temperature, WiZ scenes and speed, and includes **Include all** / **Include
-  none**, so direct control is visible without opening a tab. **Look** gains a
-  **Setup** dialog for layout, reaction profile and target luma, manual sampling
-  and the Auto Lux target, and its reaction hint and sampling tag read the
-  active profile and layout. The EQ regains **A/B** memory for the band plan,
-  scale and adaptive flag, stored locally. The mixer regains a read-only
-  **Input analyser** (RMS, peak, crest and one bar per band) fed by the same
-  meter as the Mapper. **Activity** gains a **Log** dialog for the session log,
-  the Inspector shows metered watts, and Auto Lux shows its live reading next
-  to the target. The Inspector keeps the selected bulb's colour and power as
-  readouts, while the Manual strip owns the controls, so the two panels no
-  longer repeat the same picker and power button. Mixer strips are narrower,
-  with the fader and meter closer together, so the light channels take less
-  width. Quick scenes, quick group mix, signal-path repeats and the
-  fake GR/Ratio/Knee readouts stay removed.
+  in the backend but had disappeared from the redesign. The **Inspector**'s bulb
+  panel owns direct control: a **Target** select starts on the selected bulb and
+  widens to a group or all bulbs for colour, power, white temperature, WiZ scenes
+  and speed, with **All** / **None** for sync inclusion, so it is visible without
+  opening a tab. **Look** gains a **Setup** dialog for layout, reaction profile
+  and target luma, manual sampling and the Auto Lux target, and its reaction hint
+  and sampling tag read the active profile and layout. The EQ regains **A/B**
+  memory for the band plan, scale and adaptive flag, stored locally. The mixer
+  regains a read-only **Input analyser** (RMS, peak, crest and one bar per band)
+  fed by the same meter as the Mapper. **Activity** gains a **Log** dialog for
+  the session log, the Inspector shows metered watts, and Auto Lux shows its live
+  reading next to the target. Colour and power live only in the bulb panel, so
+  the Inspector no longer repeats the same picker and power button in a second
+  strip. Mixer strips are narrower, with the fader and meter closer together, so
+  the light channels take less width. Quick scenes, quick group mix, signal-path
+  repeats and the fake GR/Ratio/Knee readouts stay removed.
 - **Keyboard and focus:** switches are real buttons, the browser tabs follow the
   tablist pattern with arrow keys, and every control has an accessible name.
   The group and scene dialogs trap focus and return it to their opener, list

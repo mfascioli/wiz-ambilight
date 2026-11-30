@@ -99,11 +99,13 @@
     </main>
 
     <aside class="inspector">
-      <section class="panel bulb-panel">
+      <section class="panel bulb-panel" id="bulbPanel">
         <div class="panel-head">
           <span class="label">INSPECTOR</span>
-          <span class="sub">selected bulb</span>
-          <div class="right"><span class="sub" id="bulbOnline">offline</span></div>
+          <div class="right">
+            <span class="sub" id="includedCount">0 / 0 included</span>
+            <span class="sub" id="bulbOnline">offline</span>
+          </div>
         </div>
         <div class="bulb-head">
           <span class="bulb-swatch" id="bulbSwatch" data-c="#ff9227"></span>
@@ -114,15 +116,36 @@
           <span class="bulb-state" id="bulbPowerState">Off</span>
         </div>
         <div class="insp-row">
+          <span class="label">TARGET</span>
+          <select class="group-select" id="controlTargetSelect" aria-label="Direct control target"></select>
+          <button class="power" id="manualPower" aria-pressed="false" title="Power the selected target" aria-label="Selected target power"><i></i></button>
+        </div>
+        <div class="insp-row">
           <span class="label">DIMMING</span>
           <input class="slider" type="range" id="bulbDim" min="10" max="100" value="62" aria-label="Bulb dimming">
           <output id="bulbDimOut">62</output>
         </div>
         <div class="insp-row">
           <span class="label">COLOR</span>
-          <span class="color-chip" id="bulbChip" data-c="#ff9227"></span>
-          <span class="hex" id="bulbHex">#ff9227</span>
+          <input type="color" id="manualColor" value="#ff9227" aria-label="Target color" class="color-input">
+          <span class="hex" id="manualHex">#ff9227</span>
           <button class="ghost" id="identify">Identify</button>
+        </div>
+        <div class="insp-row swatches" id="manualSwatchRow">
+          <span class="label">SAVED</span>
+          <div class="manual-swatches" id="manualColors" aria-label="Saved colors"></div>
+        </div>
+        <div class="insp-row">
+          <span class="label">WHITE</span>
+          <input class="slider" type="range" id="whiteTemp" min="2200" max="6500" step="100" value="3000" aria-label="White temperature">
+          <span class="value" id="whiteTempOut">3000 K</span>
+        </div>
+        <div class="insp-row">
+          <span class="label">WIZ</span>
+          <select class="group-select" id="wizScene" aria-label="WiZ scene"></select>
+          <input class="slider speed" type="range" id="wizSpeed" min="20" max="200" step="5" value="100" aria-label="WiZ scene speed">
+          <span class="value" id="wizSpeedOut">100</span>
+          <button class="ghost" id="applyWizBtn" title="Apply the selected WiZ scene">Apply</button>
         </div>
         <div class="insp-row">
           <span class="label">ZONE</span>
@@ -135,7 +158,9 @@
         </div>
         <div class="insp-row">
           <span class="label">SYNC</span>
-          <label class="check"><input type="checkbox" id="bulbEnabled"> Included in the sync</label>
+          <label class="check"><input type="checkbox" id="bulbEnabled"> Included</label>
+          <button class="ghost" id="enableAllBtn" title="Include every known bulb in the sync">All</button>
+          <button class="ghost" id="enableNoneBtn" title="Keep every bulb out of the sync">None</button>
           <button class="ghost danger" id="bulbForget">Forget</button>
         </div>
         <div class="insp-stats">
@@ -362,48 +387,6 @@
         </div>
       </article>
     </div>
-
-  <section class="manual panel" id="manualPanel" aria-labelledby="manualTitle">
-    <div class="panel-head">
-      <span class="label" id="manualTitle">MANUAL</span>
-      <span class="sub">direct color · power · white · WiZ scene</span>
-      <span class="sub target" id="controlTarget">all bulbs</span>
-      <div class="right"><span class="sub" id="includedCount">0 / 0 included</span></div>
-    </div>
-    <div class="manual-body">
-      <label class="manual-field">
-        <span class="label">TARGET</span>
-        <select id="controlTargetSelect" aria-label="Direct control target"></select>
-      </label>
-      <button class="power" id="manualPower" aria-pressed="false" title="Power the selected target" aria-label="Selected target power"><i></i></button>
-      <label class="manual-field">
-        <span class="label">COLOR</span>
-        <input type="color" id="manualColor" value="#ff9227" aria-label="Target color" class="color-input">
-        <span class="hex" id="manualHex">#ff9227</span>
-      </label>
-      <div class="manual-swatches palette" id="manualColors" aria-label="Saved colors"></div>
-      <label class="manual-field grow">
-        <span class="label">WHITE</span>
-        <input class="slider" type="range" id="whiteTemp" min="2200" max="6500" step="100" value="3000" aria-label="White temperature">
-        <span class="value" id="whiteTempOut">3000 K</span>
-      </label>
-      <label class="manual-field">
-        <span class="label">WIZ SCENE</span>
-        <select id="wizScene" aria-label="WiZ scene"></select>
-        <span class="sub" id="wizSceneTag"></span>
-      </label>
-      <label class="manual-field">
-        <span class="label">SPEED</span>
-        <input class="slider" type="range" id="wizSpeed" min="20" max="200" step="5" value="100" aria-label="WiZ scene speed">
-        <span class="value" id="wizSpeedOut">100</span>
-      </label>
-      <button class="ghost" id="applyWizBtn" title="Apply the selected WiZ scene">Apply scene</button>
-      <div class="manual-include">
-        <button class="ghost" id="enableAllBtn" title="Include every known bulb in the sync">Include all</button>
-        <button class="ghost" id="enableNoneBtn" title="Keep every bulb out of the sync">Include none</button>
-      </div>
-    </div>
-  </section>
 
   <footer class="mixer panel">
     <div class="panel-head">

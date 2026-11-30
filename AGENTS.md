@@ -89,10 +89,10 @@ third-party assets.
   switches are buttons, browser tabs follow the tablist pattern, dialogs trap
   focus and restore it, and a closed mobile drawer is `inert`. The browser has
   **Lights**, **Groups**, **Scenes** and **Colors** tabs behind one search field.
-  Direct control is the **Manual** strip between the device chain and the mixer:
-  it targets all bulbs, a group or one bulb for colour, power, white
-  temperature, WiZ scenes and sync inclusion, and holds **Include all** /
-  **Include none**. Zones are explained by the preview on each bulb row, never
+  Direct control lives in the Inspector's bulb panel: the **TARGET** select
+  widens it from the selected bulb to a group or all bulbs for colour, power,
+  white temperature, WiZ scenes and sync inclusion, and the sync row holds
+  **All** / **None**. Zones are explained by the preview on each bulb row, never
   only with the raw name; do not add a separate Zone map column. Each bulb row
   also has
   identify, inclusion and a two-step **Forget** action; forgetting removes the
@@ -104,15 +104,14 @@ third-party assets.
   document the gesture.
 - **Panel layout.** The workspace puts the **Session** board in the centre; the
   fixed **EQ → COMP → MAPPER** chain is a full-width horizontal band at the base
-  of the screen, above the **Manual** strip and the mixer, and scrolls sideways
-  when it does not fit. The inspector holds **Inspector**, **Look** and
-  **Activity**; on desktop widths and heights it becomes a two-column bank so
-  Look never scrolls. **Look** keeps the common reaction controls inline and
-  moves layout, reaction profile and target, manual sampling and the Auto Lux
-  target into a **Setup** dialog, so the Look body still fits at 1280×900,
-  1440×900 and 1920×1080 without an internal scroll. **Manual** sits above the
-  mixer and owns direct control: target, power, colour, white temperature, WiZ
-  scene and speed, **Apply scene**, **Include all** / **Include none**.
+  of the screen, above the mixer, and scrolls sideways when it does not fit. The
+  inspector holds **Inspector**, **Look** and **Activity**; on desktop widths and
+  heights it becomes a two-column bank so Look never scrolls. **Look** keeps the
+  common reaction controls inline and moves layout, reaction profile and target,
+  manual sampling and the Auto Lux target into a **Setup** dialog, so the Look
+  body still fits at 1280×900, 1440×900 and 1920×1080 without an internal
+  scroll. The Inspector's bulb panel owns direct control: target, power, colour,
+  white temperature, WiZ scene and speed, **Apply**, **All** / **None**.
   **Activity** opens the session log in a
   **Log** dialog. Mixer strips stay narrow (`84px` per bulb, `96px` per group
   and for the master) so a few bulbs do not spread across the footer. The
@@ -169,9 +168,9 @@ third-party assets.
   restarts the sync. Direct control multiplies the bulb dim by the group trim:
   `bulb.dim × group.dim / 100`. The panel derives the untrimmed base first so a
   retrim never compounds. Group mute/solo and bulb mute gate every direct-control
-  send, including group-dim sends. Power is available in the Manual strip, the
-  mixer strip and the browser row; the Inspector reports the selected bulb's
-  state instead of repeating the control, and that is where metered watts go too
+  send, including group-dim sends. Power is available in the Inspector's target
+  row, the mixer strip and the browser row; the bulb head reports the selected
+  bulb's state, and that is where metered watts go too
   (`pc` from `getPilot`, then `getPower` on older metering firmware, following
   cB-Sigma/wiz). Bulbs without metering show `On` with no number; never invent a
   draw or claim a reading for a model that did not answer.
