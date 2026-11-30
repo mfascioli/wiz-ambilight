@@ -152,6 +152,23 @@ class NormalizeTests(unittest.TestCase):
         )
         self.assertEqual(config["react_auto"], "off")
         self.assertEqual(config["react_active_bands"], False)
+        self.assertEqual(config["react_eq_enabled"], True)
+        self.assertEqual(config["react_eq_scale"], 100.0)
+        self.assertEqual(config["react_eq_adaptive"], True)
+        self.assertEqual(config["react_comp_enabled"], True)
+        off = webui.normalize_config(
+            {
+                "react_eq_enabled": False,
+                "react_eq_scale": 500,
+                "react_eq_adaptive": False,
+                "react_comp_enabled": False,
+            },
+            m,
+        )
+        self.assertFalse(off["react_eq_enabled"])
+        self.assertEqual(off["react_eq_scale"], m.EQ_SCALE_MAX)
+        self.assertFalse(off["react_eq_adaptive"])
+        self.assertFalse(off["react_comp_enabled"])
         self.assertEqual(config["react_color_mode"], "bands")
         self.assertEqual(config["react_color_a"], m.DEFAULT_AUDIO_COLOR_A)
         self.assertEqual(config["react_color_b"], m.DEFAULT_AUDIO_COLOR_B)
@@ -213,7 +230,7 @@ class NormalizeTests(unittest.TestCase):
                     webui.normalize_config({"react": reaction}, m)["react"], reaction
                 )
 
-    def test_rooms_and_saved_colors_are_normalized(self):
+    def test_groups_and_saved_colors_are_normalized(self):
         config = webui.normalize_config(
             {
                 "lights": {"10.0.0.1": {}, "10.0.0.2": {}},
@@ -237,6 +254,20 @@ class NormalizeTests(unittest.TestCase):
             m,
         )
         self.assertEqual(config["groups"], {"Desk": ["10.0.0.1"]})
+        self.assertEqual(config["group_colors"], {"Desk": m.GROUP_COLOR_PALETTE[0]})
+        self.assertEqual(config["group_dims"], {"Desk": 100})
+        decorated = webui.normalize_config(
+            {
+                "lights": {"10.0.0.1": {}, "10.0.0.2": {}},
+                "groups": {"Desk": ["10.0.0.1"], "Wall": ["10.0.0.2"]},
+                "group_colors": {"Desk": "#ABCDEF", "Wall": "nope"},
+                "group_dims": {"Desk": 42, "Wall": 900},
+            },
+            m,
+        )
+        self.assertEqual(decorated["group_colors"]["Desk"], "#abcdef")
+        self.assertEqual(decorated["group_colors"]["Wall"], m.GROUP_COLOR_PALETTE[1])
+        self.assertEqual(decorated["group_dims"], {"Desk": 42, "Wall": 100})
         self.assertEqual(
             config["colors"],
             [
@@ -358,6 +389,20 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--zones") + 1], "left,right")
         self.assertEqual(argv[argv.index("--sampling") + 1], "auto")
 
+    def test_device_power_flags(self):
+        base = make_config(lights={"10.0.0.1": {"enabled": True}})
+        argv, _ips, _zones = webui.build_command(base, m, demo=True)
+        self.assertNotIn("--no-react-eq", argv)
+        self.assertNotIn("--no-react-comp", argv)
+        off = make_config(
+            lights={"10.0.0.1": {"enabled": True}},
+            react_eq_enabled=False,
+            react_comp_enabled=False,
+        )
+        argv, _ips, _zones = webui.build_command(off, m, demo=True)
+        self.assertIn("--no-react-eq", argv)
+        self.assertIn("--no-react-comp", argv)
+
     def test_white_leds_flag(self):
         config = make_config(
             white_leds=True,
@@ -432,6 +477,8 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--lux-target") + 1], "35")
         self.assertEqual(argv[argv.index("--react-profile") + 1], "strong")
         self.assertEqual(argv[argv.index("--react-eq-bands") + 1], "8")
+        self.assertEqual(argv[argv.index("--react-eq-scale") + 1], "100")
+        self.assertNotIn("--no-react-eq-adaptive", argv)
         passed_eq = json.loads(argv[argv.index("--react-eq") + 1])
         self.assertEqual(len(passed_eq), 8)
         by_freq = {band["freq"]: band for band in passed_eq}
@@ -482,6 +529,25 @@ class CommandTests(unittest.TestCase):
                 ("highpass", 24, False),
             ],
         )
+
+    def test_eq_scale_adaptive_and_enabled_reach_the_sync(self):
+        config = make_config(
+            react="vu",
+            react_eq_bands=2,
+            react_eq_scale=150,
+            react_eq_adaptive=False,
+            react_eq=[
+                {"freq": 100, "gain": 6, "enabled": False},
+                {"freq": 2000, "gain": 3},
+            ],
+        )
+        config["lights"] = {"10.0.0.1": {"enabled": True}}
+        argv, _ips, _zones = webui.build_command(config, m)
+        self.assertEqual(argv[argv.index("--react-eq-scale") + 1], "150")
+        self.assertIn("--no-react-eq-adaptive", argv)
+        passed = json.loads(argv[argv.index("--react-eq") + 1])
+        self.assertFalse(passed[0]["enabled"])
+        self.assertTrue(passed[1]["enabled"])
 
     def test_auto_lux_is_opt_in(self):
         config = make_config()
@@ -882,7 +948,7 @@ class DemoPanelTests(unittest.TestCase):
         self.assertEqual(panel.config["lights"]["192.0.2.11"]["zone"], "left")
         self.assertFalse(Path(os.environ["WIZ_AMBILIGHT_GUI_CONFIG"]).exists())
 
-    def test_delete_light_removes_row_and_room_membership(self):
+    def test_delete_light_removes_row_and_group_membership(self):
         panel = webui.Panel(m, demo=True)
         first, second, _third = sorted(panel.config["lights"])[:3]
         panel.set_group({"name": "Desk", "ips": [first, second]})
@@ -891,9 +957,13 @@ class DemoPanelTests(unittest.TestCase):
         self.assertNotIn(first, ips)
         self.assertNotIn(first, panel.live)
         self.assertEqual(panel.config["groups"], {"Desk": [second]})
+        self.assertEqual(set(panel.config["group_colors"]), {"Desk"})
+        self.assertEqual(set(panel.config["group_dims"]), {"Desk"})
         self.assertEqual(len(ips), len(webui.DEMO_LIGHTS) - 1)
         panel.delete_light(second)
         self.assertEqual(panel.config["groups"], {})
+        self.assertEqual(panel.config["group_colors"], {})
+        self.assertEqual(panel.config["group_dims"], {})
         with self.assertRaises(ValueError):
             panel.delete_light(first)
 
@@ -939,11 +1009,13 @@ class DemoPanelTests(unittest.TestCase):
         self.assertFalse(rows[first]["state"])
         self.assertNotEqual(rows[second]["state"], False)
 
-    def test_rooms_target_their_lights(self):
+    def test_groups_target_their_lights(self):
         panel = webui.Panel(m, demo=True)
         first, second, third = sorted(panel.config["lights"])[:3]
         panel.set_group({"name": "Desk", "ips": [first, second, "8.8.8.8"]})
         self.assertEqual(panel.config["groups"], {"Desk": [first, second]})
+        self.assertEqual(panel.config["group_dims"]["Desk"], 100)
+        self.assertIn("Desk", panel.config["group_colors"])
 
         panel.control("all", {"power": True})
         snapshot = panel.control("group:Desk", {"power": False})
@@ -952,15 +1024,24 @@ class DemoPanelTests(unittest.TestCase):
         self.assertFalse(rows[second]["state"])
         self.assertTrue(rows[third]["state"])
 
+        panel.set_group({"name": "Desk", "dim": 40, "color": "#ABCDEF"})
+        self.assertEqual(panel.config["group_dims"]["Desk"], 40)
+        self.assertEqual(panel.config["group_colors"]["Desk"], "#abcdef")
+
         panel.set_group({"name": "Office", "previous": "Desk", "ips": [first]})
         self.assertEqual(panel.config["groups"], {"Office": [first]})
+        self.assertEqual(panel.config["group_dims"]["Office"], 40)
+        self.assertEqual(panel.config["group_colors"]["Office"], "#abcdef")
 
         panel.set_group({"name": "Office", "delete": True})
         self.assertEqual(panel.config["groups"], {})
+        self.assertEqual(panel.config["group_dims"], {})
         with self.assertRaises(ValueError):
             panel.control("group:Office", {"power": True})
         with self.assertRaises(ValueError):
             panel.set_group({"name": "Empty", "ips": []})
+        with self.assertRaises(ValueError):
+            panel.set_group({"name": "Bad", "ips": [first], "color": "red"})
 
     def test_saved_colors_store_hex_and_brightness(self):
         panel = webui.Panel(m, demo=True)
@@ -1021,6 +1102,21 @@ class DemoPanelTests(unittest.TestCase):
         self.assertEqual(panel.snapshot()["scenes"], [])
         with self.assertRaises(ValueError):
             panel.delete_scene("Movie night")
+
+    def test_scene_can_target_one_group(self):
+        panel = webui.Panel(m, demo=True)
+        first, second, third = sorted(panel.config["lights"])[:3]
+        panel.set_group({"name": "Desk", "ips": [first, second]})
+        panel.control("all", {"hex": "#00ff00", "brightness": 70})
+        panel.save_scene("Movie night")
+        panel.control("all", {"hex": "#0000ff"})
+        snapshot = panel.apply_scene("Movie night", "group:Desk")
+        rows = {row["ip"]: row for row in snapshot["lights"]}
+        self.assertEqual(rows[first]["hex"], "#00ff00")
+        self.assertEqual(rows[second]["hex"], "#00ff00")
+        self.assertEqual(rows[third]["hex"], "#0000ff")
+        with self.assertRaises(ValueError):
+            panel.apply_scene("Movie night", "group:Nope")
 
     def test_scene_needs_a_name(self):
         panel = webui.Panel(m, demo=True)
@@ -1444,7 +1540,7 @@ class HttpTests(unittest.TestCase):
         caught.exception.close()
         self.assertEqual(caught.exception.code, 400)
 
-    def test_room_and_color_endpoints(self):
+    def test_group_and_color_endpoints(self):
         ips = sorted(self.panel.config["lights"])[:2]
         with self.request(
             "/api/group",

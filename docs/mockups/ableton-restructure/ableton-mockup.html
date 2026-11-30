@@ -1,0 +1,3587 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wiz Ambilight — Ableton restructure mockup</title>
+<style>
+@font-face {
+  font-family: "Merriweather";
+  src: url("fonts/Merriweather-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+:root {
+  --bg: #09090a;
+  --app: #0d0d0e;
+  --panel: #141415;
+  --panel-2: #1a1a1c;
+  --panel-3: #202023;
+  --well: #0f0f10;
+  --line: #262628;
+  --line-2: #333336;
+  --text: #e9e7e2;
+  --muted: #a8a49d;
+  --dim: #7d7a74;
+  --amber: #fcbe11;
+  --teal: #2dd4bf;
+  --red: #ff6b5e;
+  --blue: #38bdf8;
+  --green: #8fcf7a;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --ui: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --display: "Merriweather", Georgia, serif;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 11px/1.35 var(--ui);
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focus-visible {
+  outline: 1px solid var(--teal);
+  outline-offset: 1px;
+}
+.hidden { display: none !important; }
+.label {
+  font: 600 8px/1 var(--mono);
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.sub { font: 8px/1 var(--mono); color: var(--dim); }
+
+.app {
+  height: 100vh;
+  min-height: 960px;
+  display: grid;
+  grid-template-rows: 52px minmax(0, 1fr) 198px;
+  gap: 6px;
+  padding: 6px 10px 10px;
+  max-width: 1640px;
+  margin: 0 auto;
+}
+
+/* ---------------------------------------------------------------- transport */
+.transport {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 10px;
+  background: linear-gradient(#1b1b1d, #141415);
+  border: 1px solid var(--line);
+  min-width: 0;
+}
+.brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.logo {
+  width: 28px; height: 28px;
+  display: grid; place-items: center;
+  border: 1px solid var(--line-2);
+  background: #101011;
+  color: var(--amber);
+  font: 700 14px/1 var(--display);
+}
+.brand b { display: block; font: 700 13px/1.1 var(--display); letter-spacing: .01em; }
+.brand small { display: block; margin-top: 2px; font: 7.5px/1 var(--mono); letter-spacing: .12em; color: var(--dim); text-transform: uppercase; }
+.sync-state { display: flex; align-items: center; gap: 7px; padding: 4px 8px; border: 1px solid var(--line); background: #101011; }
+.sync-state i { width: 7px; height: 7px; background: var(--dim); }
+.sync-state.live i { background: var(--teal); box-shadow: 0 0 6px rgba(45,212,191,.65); }
+.sync-state b { font: 600 8.5px/1 var(--mono); letter-spacing: .12em; color: var(--muted); }
+.sync-state.live b { color: var(--text); }
+.sync-state small { font: 7.5px/1 var(--mono); color: var(--dim); }
+.transport-mid { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+.tbtn {
+  width: 26px; height: 26px;
+  display: grid; place-items: center;
+  border: 1px solid var(--line-2);
+  background: #171719;
+  color: var(--muted);
+  font: 10px/1 var(--mono);
+}
+.tbtn:hover { border-color: #4a4a4d; color: var(--text); }
+.tbtn.play.active { background: #2a2105; border-color: var(--amber); color: var(--amber); }
+.media {
+  display: flex; align-items: baseline; gap: 8px;
+  min-width: 0; margin-left: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  background: #101011;
+}
+.media .name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 9px/1.2 var(--mono); color: var(--text);
+}
+.media .mode { font: 7.5px/1 var(--mono); color: var(--teal); letter-spacing: .1em; }
+.perf { display: flex; gap: 12px; }
+.perf div { display: grid; gap: 2px; min-width: 42px; }
+.perf b { font: 9px/1 var(--mono); color: var(--text); font-weight: 500; }
+.quit {
+  border: 1px solid var(--line-2);
+  background: transparent;
+  color: var(--muted);
+  padding: 5px 8px;
+  font: 7.5px/1 var(--mono);
+  letter-spacing: .12em;
+}
+.quit:hover { border-color: var(--red); color: var(--red); }
+.mock-badge {
+  padding: 3px 6px;
+  border: 1px solid #3a2f0a;
+  background: #1d1805;
+  color: var(--amber);
+  font: 7px/1 var(--mono);
+  letter-spacing: .14em;
+}
+/* ----------------------------------------------------------------- layout */
+.workspace {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr) 300px;
+  gap: 6px;
+  min-height: 0;
+}
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.panel-head {
+  display: flex; align-items: center; gap: 8px;
+  height: 26px; padding: 0 8px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--line);
+  flex: 0 0 auto;
+}
+.panel-head .right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.ghost {
+  border: 1px solid var(--line-2);
+  background: transparent;
+  color: var(--muted);
+  padding: 3px 7px;
+  font: 7.5px/1 var(--mono);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.ghost:hover { border-color: #4c4c50; color: var(--text); }
+.ghost.amber { border-color: #4a3a08; color: var(--amber); }
+.ghost.amber:hover { border-color: var(--amber); }
+
+/* ---------------------------------------------------------------- browser */
+.browser { min-width: 0; }
+.search { padding: 6px; border-bottom: 1px solid var(--line); flex: 0 0 auto; }
+.search input {
+  width: 100%; height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--line-2);
+  background: var(--well);
+  color: var(--text);
+  font: 9px/1 var(--mono);
+}
+.search input::placeholder { color: #5d5a55; }
+.browser-tabs { display: flex; gap: 1px; background: var(--line); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
+.browser-tabs button {
+  flex: 1; height: 22px;
+  border: 0; background: var(--panel-2);
+  color: var(--dim);
+  font: 7.5px/1 var(--mono);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.browser-tabs button.active { background: #242018; color: var(--amber); box-shadow: inset 0 -1px 0 var(--amber); }
+.browser-body { flex: 1; min-height: 0; overflow: auto; }
+.tab-panel { display: none; }
+.tab-panel.active { display: block; }
+.tree-group {
+  display: flex; justify-content: space-between;
+  padding: 7px 9px 4px;
+  font: 7px/1 var(--mono);
+  letter-spacing: .13em;
+  color: var(--dim);
+}
+.light-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto auto;
+  align-items: center; gap: 6px;
+  min-height: 34px;
+  padding: 3px 8px;
+  border: 0; border-bottom: 1px solid #1c1c1e;
+  background: transparent;
+  text-align: left;
+}
+.light-row:hover { background: #19191b; }
+.light-row.selected { background: #211d10; box-shadow: inset 2px 0 0 var(--amber); }
+.light-row .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); box-shadow: 0 0 6px color-mix(in srgb, var(--c) 55%, transparent); }
+.light-row .name { display: block; font: 9.5px/1.2 var(--ui); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.light-row .meta { display: block; margin-top: 2px; font: 7px/1 var(--mono); color: var(--dim); letter-spacing: .04em; }
+.light-row .mini-meter { width: 4px; height: 18px; background: #0c0c0d; display: flex; align-items: flex-end; }
+.light-row .mini-meter i { width: 100%; height: 0%; background: var(--teal); opacity: .8; }
+.light-row.nested { padding-left: 22px; }
+.group-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 10px 8px minmax(0, 1fr) auto auto;
+  align-items: center; gap: 6px;
+  min-height: 28px;
+  padding: 3px 8px;
+  border: 0; border-bottom: 1px solid #1c1c1e;
+  background: #151517;
+  box-shadow: inset 2px 0 0 var(--c);
+  text-align: left;
+  font: 8.5px/1 var(--mono);
+  color: var(--muted);
+}
+.group-row:hover { background: #1a1a1d; }
+.group-row .fold { color: var(--dim); font-size: 7px; }
+.group-row .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+.group-row .gname { color: var(--text); letter-spacing: .04em; }
+.group-row .gcount { color: var(--dim); font-size: 6.5px; }
+.group-row .gval { color: var(--amber); font-size: 7.5px; }
+.group-card {
+  margin: 6px 8px;
+  padding: 6px 7px 7px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--c);
+  background: var(--well);
+}
+.group-card.collapsed .gc-members, .group-card.collapsed .gc-btns, .group-card.collapsed .gc-slider { display: none; }
+.gc-head { display: flex; align-items: center; gap: 5px; min-height: 18px; }
+.gc-head .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex: 0 0 auto; }
+.gc-head .gc-name { font: 9.5px/1 var(--ui); color: var(--text); }
+.gc-head .sub { font: 6px/1 var(--mono); color: var(--dim); }
+.gc-head .gc-val { margin-left: auto; color: var(--amber); font: 8px/1 var(--mono); }
+.gc-fold {
+  width: 13px; height: 14px; padding: 0;
+  border: 1px solid var(--line-2); background: #101011;
+  color: var(--muted); font: 7px/1 var(--mono);
+}
+.gc-slider { width: 100%; margin: 5px 0 3px; }
+.gc-members { display: flex; flex-wrap: wrap; gap: 4px; }
+.gc-members button {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 5px;
+  border: 1px solid var(--line); background: var(--panel);
+  color: var(--muted); font: 7px/1 var(--mono);
+}
+.gc-members button:hover { border-color: #4b4b4e; color: var(--text); }
+.gc-members i { width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+.gc-btns { display: flex; gap: 4px; margin-top: 5px; }
+.gc-btns button {
+  padding: 3px 7px;
+  border: 1px solid var(--line-2); background: #101011;
+  color: var(--dim); font: 6.5px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase;
+}
+.gc-btns button.on { border-color: var(--amber); background: #2a2105; color: var(--amber); }
+.route-list { padding: 2px 8px 6px; }
+.route-stage {
+  display: flex; align-items: center; gap: 7px;
+  padding: 5px 0;
+  border-bottom: 1px solid #1c1c1e;
+  font: 7.5px/1 var(--mono); color: var(--muted);
+}
+.route-stage b { color: var(--text); font-weight: 500; }
+.route-stage span { margin-left: auto; color: var(--dim); }
+.route-stage i { width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+.quick-scenes { padding: 1px 8px 4px; }
+.quick-scene {
+  display: flex; align-items: center; gap: 6px;
+  width: 100%; height: 21px; padding: 0 3px;
+  border: 0; border-bottom: 1px solid #1c1c1e;
+  background: transparent;
+  color: var(--muted); font: 7.5px/1 var(--mono);
+  text-align: left;
+}
+.quick-scene:hover { color: var(--text); background: #17171a; }
+.quick-scene.playing { color: var(--amber); }
+.quick-scene .dots { margin-left: auto; display: flex; gap: 3px; }
+.quick-scene .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--c); opacity: .28; }
+.quick-scene .dots i.on { opacity: 1; box-shadow: 0 0 4px var(--c); }
+.quick-groups { padding: 1px 8px 5px; }
+.quick-group {
+  display: grid;
+  grid-template-columns: 7px 30px minmax(0, 1fr) 18px 13px 13px;
+  align-items: center; gap: 4px;
+  height: 25px;
+  border-bottom: 1px solid #1c1c1e;
+  font: 7px/1 var(--mono); color: var(--muted);
+}
+.quick-group .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+.quick-group .qg-name { color: var(--text); }
+.quick-group .qg-val { color: var(--amber); text-align: right; }
+.quick-group input[type="range"] {
+  -webkit-appearance: none; appearance: none;
+  width: 100%; height: 10px; margin: 0;
+  background: transparent;
+}
+.quick-group input[type="range"]::-webkit-slider-runnable-track { height: 3px; background: #2b2b2e; }
+.quick-group input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 7px; height: 10px; margin-top: -3.5px;
+  border: 0; background: var(--amber);
+}
+.quick-group input[type="range"]::-moz-range-track { height: 3px; background: #2b2b2e; }
+.quick-group input[type="range"]::-moz-range-thumb { width: 7px; height: 10px; border: 0; background: var(--amber); }
+.quick-group button {
+  width: 13px; height: 13px; padding: 0;
+  border: 1px solid var(--line-2); background: #101011;
+  color: var(--dim); font: 6px/1 var(--mono);
+}
+.quick-group button.on { border-color: var(--amber); background: #2a2105; color: var(--amber); }
+.rows-note { padding: 8px 9px; color: var(--dim); font: 8px/1.5 var(--mono); }
+.room-chip {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 4px 8px;
+  padding: 6px 7px;
+  border: 1px solid var(--line);
+  background: var(--well);
+  font: 8.5px/1 var(--mono);
+  color: var(--muted);
+}
+.browser-foot {
+  display: flex; justify-content: space-between; gap: 6px;
+  padding: 5px 8px;
+  border-top: 1px solid var(--line);
+  font: 7px/1 var(--mono);
+  color: var(--dim);
+  letter-spacing: .05em;
+  flex: 0 0 auto;
+}
+
+/* ---------------------------------------------------------------- session */
+.center { display: grid; grid-template-rows: 156px minmax(0, 1fr); gap: 6px; min-height: 0; }
+.session { min-width: 0; }
+.scene-board {
+  flex: 1;
+  display: grid;
+  gap: 1px;
+  background: #202022;
+  padding: 1px;
+  min-height: 0;
+  overflow: auto;
+}
+.scene-cell {
+  display: flex; align-items: center;
+  min-height: 20px;
+  padding: 0 6px;
+  background: var(--panel);
+  font: 7.5px/1 var(--mono);
+  color: var(--dim);
+  letter-spacing: .05em;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.scene-cell.head { background: var(--panel-2); color: var(--muted); }
+.scene-cell.corner { background: var(--panel-2); color: var(--dim); letter-spacing: .12em; }
+.scene-cell.group-head {
+  background: #1a1a1d;
+  box-shadow: inset 0 -2px 0 var(--c);
+  color: var(--muted);
+  letter-spacing: .11em;
+  text-transform: uppercase;
+}
+.scene-cell.group-col { background: var(--panel-2); color: var(--c); font-size: 6px; cursor: pointer; }
+.scene-cell.group-col::before { content: "◉"; margin-right: 3px; font-size: 6px; }
+.scene-cell.name { color: var(--muted); cursor: pointer; }
+.scene-cell.name:hover { color: var(--amber); }
+.scene-cell.name.playing { color: var(--amber); box-shadow: inset 2px 0 0 var(--amber); background: #1d190d; }
+.scene-cell.name .play { color: var(--amber); margin-right: 4px; font-size: 7px; }
+.clip {
+  min-height: 18px;
+  margin: 1px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-left: 2px solid var(--c);
+  background: color-mix(in srgb, var(--c) 14%, #141415);
+  color: color-mix(in srgb, var(--c) 55%, #9a9791);
+  font: 6.5px/1 var(--mono);
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.clip:hover { border-color: #4b4b4e; color: var(--text); }
+.clip.playing { border-color: var(--amber); background: color-mix(in srgb, var(--c) 28%, #141415); color: var(--text); }
+.clip.muted { opacity: .28; }
+.clip.group-clip {
+  border-left-color: var(--c);
+  background: color-mix(in srgb, var(--c) 9%, #141415);
+  color: var(--muted);
+  font-size: 6px;
+  letter-spacing: .04em;
+}
+.clip.group-clip.playing { border-color: var(--amber); color: var(--text); }
+.hidden { display: none !important; }
+/* ----------------------------------------------------------------- devices */
+.devices {
+  display: grid;
+  grid-template-rows: 238px minmax(0, 1fr) 90px;
+  gap: 6px;
+  min-height: 0;
+}
+.device {
+  position: relative;
+  display: flex; flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  min-height: 0;
+}
+.device::before {
+  content: "";
+  position: absolute; left: -1px; top: -1px; bottom: -1px;
+  width: 2px;
+  background: var(--teal);
+  opacity: .55;
+}
+.device.mapper::before { background: var(--dim); opacity: .5; }
+.device.off::before { background: #3a3a3d; opacity: .6; }
+.dev-head {
+  display: flex; align-items: center; gap: 8px;
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 8px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.dev-index {
+  font: 600 7px/1 var(--mono);
+  letter-spacing: .1em;
+  color: var(--teal);
+  padding: 2px 3px;
+  border: 1px solid #1d3d39;
+  background: #0e1b1a;
+}
+.device.off .dev-index { color: var(--dim); border-color: var(--line-2); background: #141415; }
+.dev-title { font: 600 10px/1 var(--mono); letter-spacing: .14em; color: var(--text); }
+.dev-sub { font: 7.5px/1 var(--mono); color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dev-tools { margin-left: auto; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dev-tools label, .dev-tools .tool { display: flex; align-items: center; gap: 4px; font: 7px/1 var(--mono); color: var(--dim); white-space: nowrap; }
+.dev-tools select {
+  height: 17px; padding: 0 3px;
+  border: 1px solid var(--line-2);
+  background: #101011;
+  color: var(--muted);
+  font: 7px/1 var(--mono);
+}
+.dev-tools .assign { color: var(--muted); }
+.power {
+  width: 15px; height: 15px;
+  display: grid; place-items: center;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  background: #101011;
+}
+.power i { width: 6px; height: 6px; background: #3a3a3d; }
+.power.on i { background: var(--teal); box-shadow: 0 0 5px rgba(45,212,191,.65); }
+.power:hover { border-color: #4d4d51; }
+.power.static { cursor: default; }
+.bypass-tag {
+  display: none;
+  padding: 2px 4px;
+  border: 1px solid #1d3d39;
+  color: var(--teal);
+  font: 6.5px/1 var(--mono);
+  letter-spacing: .12em;
+}
+.device.off .bypass-tag { display: inline-block; }
+.dev-bypassed { opacity: .42; }
+.device.off .dev-head { background: #171718; }
+
+/* EQ · Eight-style: knobs | graph + band strip | globals */
+.eq-main {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) 98px;
+  min-height: 0;
+  border-bottom: 1px solid var(--line);
+}
+.eq-controls {
+  display: grid;
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  padding: 4px 5px 3px;
+  border-right: 1px solid var(--line);
+  background: #131315;
+}
+.eq-knob {
+  position: relative;
+  display: grid; justify-items: center; align-content: center; gap: 1px;
+  padding: 1px 0;
+  cursor: ns-resize; touch-action: none; user-select: none;
+}
+.eq-knob:focus-visible { outline: 1px solid var(--teal); outline-offset: 1px; }
+.eq-knob.disabled { cursor: not-allowed; opacity: .32; }
+.eq-knob .dial {
+  position: relative;
+  width: 30px; height: 30px;
+  border-radius: 50%;
+  background: conic-gradient(from 225deg,
+    var(--amber) 0 calc(var(--turn) * 270deg),
+    #2b2b2e calc(var(--turn) * 270deg) 270deg,
+    transparent 270deg 360deg);
+}
+.eq-knob .dial::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--panel-3); }
+.eq-knob .needle {
+  position: absolute; left: 50%; top: 4px;
+  width: 1px; height: 12px;
+  background: var(--text);
+  transform-origin: 50% 11px;
+  transform: translateX(-.5px) rotate(calc(-135deg + var(--turn) * 270deg));
+  z-index: 2; opacity: .85;
+}
+.eq-knob output { font: 8px/1 var(--mono); color: var(--amber); cursor: text; }
+.eq-knob.disabled output { color: var(--dim); }
+.eq-knob span { font: 5.8px/1 var(--mono); letter-spacing: .12em; color: var(--dim); }
+.eq-num-input {
+  position: absolute;
+  left: 2px; right: 2px; top: 50%;
+  transform: translateY(-50%);
+  height: 16px; padding: 0 3px; z-index: 6;
+  border: 1px solid var(--amber);
+  background: #0a0a0b;
+  color: var(--text);
+  font: 9px/1 var(--mono);
+  text-align: center;
+}
+.eq-global {
+  display: flex; flex-direction: column; gap: 4px;
+  min-height: 0; overflow: hidden;
+  padding: 5px 6px 4px;
+  border-left: 1px solid var(--line);
+  background: #131315;
+}
+.eg-block { display: grid; gap: 2px; }
+.eg-label { font: 5.8px/1 var(--mono); letter-spacing: .11em; color: var(--dim); text-transform: uppercase; }
+.eg-row { display: flex; justify-content: space-between; align-items: center; gap: 3px; }
+.eg-row b { font: 6.5px/1 var(--mono); color: var(--amber); font-weight: 500; }
+.eq-global select {
+  width: 100%; height: 16px; padding: 0 2px;
+  border: 1px solid var(--line-2); background: #101011;
+  color: var(--muted); font: 6.5px/1 var(--mono);
+}
+.eg-ab, .eg-toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+.eg-ab button, .eg-toggle {
+  height: 16px; padding: 0 2px;
+  border: 1px solid var(--line-2); background: #101011;
+  color: var(--dim); font: 6px/1 var(--mono); letter-spacing: .05em;
+}
+.eg-ab button.on, .eg-toggle.on { border-color: #4a3a08; background: #2a2105; color: var(--amber); }
+.eq-global .slider { width: 100%; height: 3px; margin: 1px 0; }
+.eg-foot { margin-top: auto; padding-top: 3px; border-top: 1px solid #1f1f22; font: 5.5px/1.3 var(--mono); color: var(--dim); text-align: center; }
+.eq-right { display: grid; grid-template-rows: minmax(0, 1fr) 46px; min-height: 0; }
+.eq-graph { position: relative; min-height: 0; overflow: hidden; background: var(--well); border-bottom: 1px solid #1c1c1e; }
+.eq-graph canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; cursor: crosshair; }
+.eq-bands { display: flex; gap: 2px; padding: 3px 4px; overflow-x: auto; min-height: 0; }
+.eq-band {
+  flex: 1 1 0; min-width: 52px;
+  display: grid;
+  grid-template-columns: 16px 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 4px;
+  border: 1px solid var(--line-2);
+  background: #101011;
+  cursor: pointer; user-select: none;
+}
+.eq-band.selected { border-color: #5d4a0b; background: #191509; }
+.eq-band.off { opacity: .42; }
+.eq-band .band-power {
+  width: 15px; height: 15px; padding: 0;
+  border: 1px solid var(--line-2); background: #0c0c0d;
+  color: var(--dim); font: 7px/1 var(--mono);
+}
+.eq-band .band-power.on { border-color: #4a3a08; background: #2a2105; color: var(--amber); }
+.eq-band .type-btn {
+  width: 16px; height: 14px; padding: 0;
+  display: grid; place-items: center;
+  border: 0; background: transparent; color: var(--muted);
+}
+.eq-band.off .type-btn { color: var(--dim); }
+.eq-band .type-btn svg { width: 16px; height: 12px; display: block; }
+.eq-band .read { display: grid; gap: 1px; min-width: 0; }
+.eq-band .freq { font: 7px/1 var(--mono); color: var(--muted); overflow: hidden; white-space: nowrap; }
+.eq-band.selected .freq { color: var(--text); }
+.eq-band .gain { font: 6px/1 var(--mono); color: var(--amber); overflow: hidden; white-space: nowrap; }
+.eq-band.off .gain { color: var(--dim); }
+.eq-band .slope-btn {
+  display: none;
+  width: 18px; height: 14px; padding: 0;
+  border: 1px solid var(--line-2); background: #0c0c0d;
+  color: var(--dim); font: 5.5px/1 var(--mono);
+}
+.eq-band.cut .slope-btn { display: block; }
+.eq-band .slope-btn:hover { color: var(--amber); border-color: #4a3a08; }
+.hidden { display: none !important; }
+
+/* custom vertical fader: value grows upward, cap rides the value */
+.vf {
+  position: relative;
+  width: 16px; height: 100%;
+  flex: 0 0 auto;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+}
+.vf:focus-visible { outline: 1px solid var(--teal); outline-offset: 2px; }
+.vf-body { position: absolute; inset: 5px 0; }
+.vf-track { position: absolute; top: 0; bottom: 0; left: 50%; width: 3px; margin-left: -1.5px; background: #2e2e31; }
+.vf-fill { position: absolute; left: 50%; bottom: 0; width: 3px; margin-left: -1.5px; height: var(--pos, 50%); background: color-mix(in srgb, var(--amber) 42%, transparent); }
+.vf-cap { position: absolute; left: 50%; bottom: var(--pos, 50%); width: 12px; height: 6px; margin-left: -6px; margin-bottom: -3px; background: var(--amber); box-shadow: 0 0 0 1px #0007; }
+.vf:hover .vf-cap, .vf:focus-visible .vf-cap { background: #ffd24a; }
+.vf.mix { width: 18px; }
+.vf.mix .vf-track { width: 4px; margin-left: -2px; }
+.vf.mix .vf-cap { width: 16px; height: 8px; margin-left: -8px; margin-bottom: -4px; }
+.vf.bipolar .vf-track::after {
+  content: "";
+  position: absolute; left: -3px; right: -3px; top: 50%;
+  height: 1px; background: #505055;
+}
+.vf.bipolar .vf-fill { background: color-mix(in srgb, var(--amber) 55%, transparent); }
+.vf.disabled { opacity: .4; pointer-events: none; }
+.band-detail {
+  display: flex; align-items: center; gap: 12px;
+  height: 25px; padding: 0 8px;
+  font: 7.5px/1 var(--mono); color: var(--dim);
+  white-space: nowrap; overflow: hidden;
+}
+.band-detail b { color: var(--text); font-weight: 500; }
+.band-detail .sel { color: var(--amber); }
+
+/* COMP */
+.comp-main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 238px; min-height: 0; }
+.scope { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border-right: 1px solid var(--line); }
+.scope-head {
+  display: flex; align-items: center; gap: 10px;
+  height: 22px; padding: 0 8px;
+  border-bottom: 1px solid #1c1c1e;
+  font: 7px/1 var(--mono); color: var(--dim);
+}
+.scope-head .db { color: var(--text); font-size: 9px; }
+.scope-head .light { margin-left: auto; color: var(--amber); }
+.scope-head .win { color: var(--dim); }
+.scope-body { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--well); }
+.scope-body canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.knobs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 3px 6px; padding: 4px 9px 2px; align-content: start; }
+.knob { display: grid; justify-items: center; gap: 3px; padding: 2px 0; cursor: ns-resize; touch-action: none; user-select: none; }
+.knob .dial {
+  position: relative;
+  width: 46px; height: 46px;
+  border-radius: 50%;
+  background: conic-gradient(from 225deg,
+    var(--amber) 0 calc(var(--turn) * 270deg),
+    #2b2b2e calc(var(--turn) * 270deg) 270deg,
+    transparent 270deg 360deg);
+}
+.knob .dial::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: var(--panel-3); }
+.knob .needle {
+  position: absolute; left: 50%; top: 6px;
+  width: 1px; height: 17px;
+  background: var(--text);
+  transform-origin: 50% 17px;
+  transform: translateX(-.5px) rotate(calc(-135deg + var(--turn) * 270deg));
+  z-index: 2; opacity: .85;
+}
+.knob .live { position: absolute; inset: -4px; border-radius: 50%; transform: rotate(var(--live-angle, 0deg)); pointer-events: none; }
+.knob .live::after { content: ""; position: absolute; left: calc(50% - 1.5px); top: -1px; width: 3px; height: 3px; border-radius: 50%; background: var(--text); }
+.knob output { font: 8.5px/1 var(--mono); color: var(--amber); }
+.knob span { font: 6px/1 var(--mono); letter-spacing: .11em; color: var(--dim); }
+.comp-stats {
+  grid-column: 1 / -1;
+  display: flex; justify-content: space-between; gap: 4px;
+  padding: 3px 1px;
+  border-top: 1px solid #1c1c1e;
+  border-bottom: 1px solid #1c1c1e;
+  font: 5.8px/1 var(--mono); color: var(--dim);
+}
+.comp-stats b { color: var(--text); font-weight: 500; }
+.comp-note {
+  grid-column: 1 / -1;
+  padding: 2px 1px 0;
+  color: var(--dim);
+  font: 5.8px/1.25 var(--mono);
+}
+
+/* MAPPER */
+.mapper { min-height: 0; }
+.map-main { flex: 1; min-height: 0; padding: 3px 6px 5px; overflow: hidden; }
+.map-grid { display: grid; grid-auto-rows: minmax(0, 1fr); gap: 1px; background: #202022; height: 100%; min-height: 0; }
+.map-cell {
+  position: relative;
+  display: flex; align-items: center; justify-content: center;
+  min-height: 0;
+  padding: 0 2px;
+  background: var(--panel);
+  font: 7px/1 var(--mono);
+  color: var(--dim);
+  overflow: hidden;
+}
+.map-cell.corner { background: var(--panel-2); justify-content: flex-start; font-size: 6px; letter-spacing: .08em; }
+.map-cell.freq { background: var(--panel-2); color: var(--muted); font-size: 7px; }
+.map-cell.freq small { margin-right: 3px; color: var(--dim); font-size: 6px; }
+.map-cell.name { background: var(--panel-2); justify-content: flex-start; gap: 5px; font-size: 7.5px; color: var(--muted); }
+.map-cell.name .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c); flex: 0 0 auto; }
+.map-cell.name .count { margin-left: auto; color: var(--dim); font-size: 6.5px; }
+.map-cell.hit { background: color-mix(in srgb, var(--c) 9%, #141415); }
+.map-cell.hit::after {
+  content: "";
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--c) 55%, transparent);
+  opacity: calc(.42 + var(--a, .1) * .58);
+}
+.map-cell.hit.auto { background: color-mix(in srgb, var(--c) 6%, #141415); }
+.map-cell.hit.auto::after { background: transparent; border: 1px solid var(--c); box-shadow: none; }
+/* --------------------------------------------------------------- inspector */
+.inspector {
+  display: grid;
+  grid-template-rows: 196px minmax(0, 1fr) 178px;
+  gap: 6px;
+  min-height: 0;
+}
+.bulb-head { display: flex; align-items: center; gap: 8px; padding: 8px; }
+.bulb-swatch {
+  width: 26px; height: 26px; flex: 0 0 auto;
+  background: var(--c);
+  box-shadow: inset 0 0 0 1px #0008;
+}
+.bulb-id { min-width: 0; flex: 1; }
+.bulb-id b { display: block; font: 10px/1.2 var(--ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bulb-id small { display: block; margin-top: 2px; font: 7px/1 var(--mono); color: var(--dim); }
+.insp-row {
+  display: flex; align-items: center; gap: 7px;
+  padding: 5px 8px;
+  border-top: 1px solid #1c1c1e;
+  font: 7.5px/1 var(--mono); color: var(--dim);
+}
+.insp-row .label { flex: 0 0 auto; }
+.insp-row input[type="range"] { flex: 1; min-width: 0; }
+.insp-row output { width: 22px; text-align: right; color: var(--amber); }
+.insp-row .color-chip { width: 18px; height: 14px; background: var(--c); border: 1px solid #0008; }
+.insp-row .hex { color: var(--muted); }
+.insp-row .ghost { margin-left: auto; }
+.insp-stats {
+  display: flex; justify-content: space-between; gap: 5px;
+  padding: 5px 8px 7px;
+  border-top: 1px solid #1c1c1e;
+  font: 6.5px/1 var(--mono); color: var(--dim);
+}
+.group-chip { display: inline-flex; align-items: center; gap: 5px; font: 8px/1 var(--mono); color: var(--muted); }
+.group-chip i { width: 6px; height: 6px; border-radius: 50%; background: var(--c); flex: 0 0 auto; }
+.look-body { flex: 1; min-height: 0; overflow: auto; padding: 0 8px 6px; }
+.look-row { padding: 6px 0; border-bottom: 1px solid #1c1c1e; }
+.look-row:last-child { border-bottom: 0; }
+.look-row .top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 4px; }
+.look-row select {
+  width: 100%; height: 22px;
+  padding: 0 4px;
+  border: 1px solid var(--line-2);
+  background: var(--well);
+  color: var(--text);
+  font: 8px/1 var(--mono);
+}
+.look-row input[type="range"] { width: 100%; }
+.look-row .value { color: var(--amber); font: 8px/1 var(--mono); }
+.look-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 6px 0; border-bottom: 1px solid #1c1c1e; }
+.look-cols .look-row { padding: 0; border: 0; }
+.look-cols .top { margin-bottom: 2px; }
+.look-cols .value { font-size: 7.5px; }
+
+/* shared custom slider: thin track, rectangular amber cap, no native fill */
+input[type="range"].slider {
+  appearance: none; -webkit-appearance: none;
+  width: 100%; height: 16px;
+  margin: 0;
+  background: transparent;
+}
+input[type="range"].slider::-webkit-slider-runnable-track { height: 3px; background: #2b2b2e; }
+input[type="range"].slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px; height: 8px;
+  margin-top: -2.5px;
+  border: 0;
+  background: var(--amber);
+}
+input[type="range"].slider::-moz-range-track { height: 3px; background: #2b2b2e; }
+input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border: 0; background: var(--amber); }
+.switch { width: 24px; height: 12px; position: relative; display: inline-block; background: #2a2a2d; border: 1px solid #3a3a3d; cursor: pointer; flex: 0 0 auto; }
+.switch::after { content: ""; position: absolute; top: 1px; left: 1px; width: 8px; height: 8px; background: #7a7772; transition: left .12s, background .12s; }
+.switch.on { background: #2a2105; border-color: #5d4a0b; }
+.switch.on::after { left: 13px; background: var(--amber); }
+.palette { display: flex; gap: 3px; }
+.palette i { width: 15px; height: 15px; background: var(--c); border: 1px solid #0009; }
+.palette i.active { outline: 1px solid var(--amber); outline-offset: 1px; }
+.perf-panel { min-height: 0; }
+.spark { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--well); border-bottom: 1px solid var(--line); }
+.spark canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.legend { display: flex; justify-content: space-between; gap: 6px; padding: 5px 8px; font: 6.5px/1 var(--mono); color: var(--dim); }
+.legend i { display: inline-block; width: 6px; height: 6px; margin-right: 3px; vertical-align: middle; background: var(--c); }
+.legend b { color: var(--text); font-weight: 500; }
+
+/* ----------------------------------------------------------------- mixer */
+.mixer { min-width: 0; }
+.shortcuts { font: 6.5px/1 var(--mono); color: var(--dim); letter-spacing: .03em; }
+.channels { flex: 1; display: flex; gap: 1px; background: #202022; min-height: 0; overflow-x: auto; scrollbar-width: none; }
+.channels::-webkit-scrollbar { height: 0; }
+.channel {
+  width: 152px; flex: 0 0 152px;
+  display: flex; flex-direction: column;
+  padding: 4px 6px;
+  background: var(--panel);
+  min-height: 0;
+}
+.channel.selected { background: #17150f; box-shadow: inset 0 2px 0 var(--amber); }
+.channel.group {
+  width: 136px; flex: 0 0 136px;
+  background: #131315;
+  box-shadow: inset 2px 0 0 var(--c);
+}
+.channel.group.collapsed { width: 116px; flex-basis: 116px; }
+.channel.group.off { opacity: .55; }
+.channel.group .group-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c); flex: 0 0 auto; }
+.channel.group .ch-name { color: var(--text); }
+.channel.group .ch-zone { color: var(--dim); }
+.channel .collapse {
+  width: 13px; height: 15px; padding: 0;
+  border: 1px solid var(--line-2); background: #101011;
+  color: var(--muted); font: 7px/1 var(--mono);
+}
+.channel.child .ch-zone { color: var(--dim); }
+.channel.child { box-shadow: inset 1px 0 0 #1f1f22; }
+.ch-head { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.ch-name { flex: 1; min-width: 0; font: 9px/1.2 var(--ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-zone { margin-top: 1px; font: 6.5px/1 var(--mono); color: var(--dim); letter-spacing: .1em; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fader-row { flex: 1; min-height: 0; display: flex; justify-content: center; align-items: stretch; gap: 6px; padding: 4px 0; }
+.meter { width: 6px; background: #0c0c0d; border: 1px solid #222; display: flex; align-items: flex-end; }
+.meter i { width: 100%; height: 0%; background: linear-gradient(to top, #2dd4bf, #fcbe11 72%, #ff6b5e); }
+.ch-val { text-align: center; font: 8px/1 var(--mono); color: var(--amber); }
+.ch-btns { display: flex; gap: 3px; justify-content: center; margin-top: 3px; }
+.ch-btns button {
+  width: 19px; height: 15px; padding: 0;
+  border: 1px solid var(--line-2);
+  background: #101011;
+  color: var(--dim);
+  font: 6px/1 var(--mono);
+}
+.ch-btns button.on { border-color: var(--amber); background: #2a2105; color: var(--amber); }
+.ch-btns button.swatch { background: var(--c); border-color: #0008; }
+.input-block {
+  flex: 1; min-width: 0;
+  display: flex; flex-direction: column;
+  padding: 5px 10px 4px;
+  background: var(--panel);
+  border-left: 1px solid var(--line);
+}
+.input-head { display: flex; align-items: center; gap: 10px; height: 16px; }
+.input-stats { margin-left: auto; display: flex; gap: 14px; font: 6.5px/1 var(--mono); color: var(--dim); }
+.input-stats b { color: var(--text); font-weight: 500; }
+.spec { flex: 1; min-height: 0; display: flex; align-items: stretch; gap: 4px; padding: 5px 0 2px; }
+.spec-bar { flex: 1; min-width: 0; display: grid; grid-template-rows: minmax(0, 1fr) 11px; gap: 3px; }
+.spec-well { position: relative; background: #0c0c0d; border-top: 1px solid #1e1e20; display: flex; align-items: flex-end; }
+.spec-well i { display: block; width: 100%; height: 10%; opacity: .9; background: linear-gradient(to top, color-mix(in srgb, var(--c) 40%, #141415), var(--c)); }
+.spec-bar span { text-align: center; font: 6.5px/1 var(--mono); color: var(--dim); overflow: hidden; white-space: nowrap; }
+.input-foot { display: flex; gap: 10px; height: 13px; padding-top: 3px; border-top: 1px solid #1c1c1e; font: 6.5px/1 var(--mono); color: var(--dim); }
+.master { flex: 0 0 142px; width: 142px; border-left: 1px solid var(--line); }
+
+/* -------------------------------------------------------------- responsive */
+#browseBtn { display: none; }
+.browser-close { display: none; }
+@media (max-width: 1180px) {
+  .app { height: auto; min-height: 100vh; grid-template-rows: 52px auto auto; }
+  .workspace { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; }
+  .browser {
+    position: fixed; top: 0; bottom: 0; left: 0; width: 272px; z-index: 30;
+    transform: translateX(-105%);
+    transition: transform .18s ease;
+    box-shadow: 18px 0 40px #000a;
+  }
+  .browser.open { transform: none; }
+  #browseBtn { display: grid; }
+  .center { grid-template-rows: 156px auto; }
+  .devices { grid-template-rows: 240px 260px 96px; }
+  .inspector { grid-template-rows: auto auto 196px; }
+  .mixer { min-height: 200px; }
+}
+@media (max-width: 720px) {
+  body { background: var(--app); }
+  .app { display: block; padding: 0; }
+  .transport { flex-wrap: wrap; height: auto; padding: 7px 8px; gap: 7px; border-left: 0; border-right: 0; }
+  .brand small { display: none; }
+  .perf { display: none; }
+  .mock-badge, .quit { display: none; }
+  .browser-close { display: grid; }
+  .sync-state { margin-left: auto; order: 2; }
+  .transport-mid { order: 3; flex-basis: 100%; }
+  .media { flex: 1; }
+  .media .name { font-size: 8px; }
+  .workspace { display: block; }
+  .center { display: block; }
+  .session { margin: 6px 0; height: 156px; }
+  .devices { display: block; }
+  .device { margin: 6px 0; }
+  .eq-device { min-height: 0; }
+  .eq-main { grid-template-columns: 66px minmax(0, 1fr); grid-template-rows: minmax(190px, 1fr) auto; }
+  .eq-controls { grid-column: 1; grid-row: 1; padding: 3px; }
+  .eq-right { grid-column: 2; grid-row: 1; grid-template-rows: minmax(0, 1fr) 44px; }
+  .eq-global { grid-column: 1 / -1; grid-row: 2; flex-direction: row; align-items: stretch; gap: 6px; padding: 4px 6px; border-left: 0; border-top: 1px solid var(--line); overflow-x: auto; }
+  .eq-global .eg-block { flex: 0 0 78px; }
+  .eq-global .eg-foot { display: none; }
+  .eq-band { flex: 0 0 54px; }
+  .eq-bands { overflow-x: auto; scrollbar-width: none; }
+  .eq-bands::-webkit-scrollbar { height: 0; }
+  .dev-head { gap: 5px; padding: 0 6px; }
+  .dev-sub { display: none; }
+  .band-detail .sub { display: none; }
+  .dev-tools { gap: 6px; overflow: hidden; }
+  .dev-tools .assign { display: none; }
+  .dev-tools .check { display: none; }
+  .comp-device { min-height: 330px; }
+  .comp-main { grid-template-columns: 1fr; }
+  .scope { min-height: 168px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .knobs { padding: 8px 6px 6px; }
+  .comp-note { padding: 4px 6px 0; }
+  .mapper { min-height: 112px; }
+  .map-main { overflow-x: auto; overflow-y: hidden; }
+  .map-grid { height: 72px; min-width: 560px; grid-auto-rows: 18px; }
+  .inspector { display: block; }
+  .inspector .panel { margin: 6px 0; }
+  .bulb-panel { min-height: 0; }
+  .look-panel { min-height: 330px; }
+  .perf-panel { min-height: 200px; }
+  .mixer { margin-top: 6px; border-left: 0; border-right: 0; }
+  .channels { min-height: 164px; }
+  .channel { width: 96px; flex: 0 0 96px; min-width: 0; }
+  .channel.group { width: 108px; flex: 0 0 108px; }
+  .channel.group.collapsed { width: 108px; flex-basis: 108px; }
+  .master { width: 96px; flex: 0 0 96px; min-width: 0; }
+  .input-block { display: none; }
+  .shortcuts { display: none; }
+}
+
+.ghost.on {
+  border-color: #5d4a0b;
+  background: #2a2105;
+  color: var(--amber);
+}
+.check {
+  display: flex; align-items: center; gap: 4px;
+  font: 7px/1 var(--mono);
+  color: var(--dim);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.check input { width: 10px; height: 10px; margin: 0; accent-color: var(--teal); }
+.channel-list { display: contents; }
+#driveVal { color: var(--teal); }
+#driveVal.warm { color: var(--amber); }
+#driveVal.hot { color: var(--red); }
+.tbtn.active { background: #2a2105; border-color: var(--amber); color: var(--amber); }
+.legend span { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="transport">
+    <div class="brand">
+      <span class="logo">W</span>
+      <div><b>WIZ AMBILIGHT</b><small>ableton restructure · v1.12</small></div>
+    </div>
+    <button class="ghost" id="browseBtn" title="Browse lights">BROWSE</button>
+    <div class="sync-state live" id="syncState">
+      <i></i><b id="syncLabel">SYNC LIVE</b><small id="syncMeta">attach · 3 bulbs</small>
+    </div>
+    <div class="transport-mid">
+      <button class="tbtn" id="stopBtn" title="Stop sync">■</button>
+      <button class="tbtn play active" id="playBtn" title="Start sync">▶</button>
+      <div class="media">
+        <span class="mode">ATTACH</span>
+        <span class="name" id="mediaName">The Thing (1982) · 1080p · scene: Chorus</span>
+      </div>
+    </div>
+    <div class="perf">
+      <div><span class="label">CPU</span><b id="cpuVal">8%</b></div>
+      <div><span class="label">RAM</span><b id="ramVal">486 MB</b></div>
+      <div><span class="label">UDP</span><b id="udpVal">14 KB/s</b></div>
+    </div>
+    <span class="mock-badge">MOCKUP</span>
+    <button class="quit">QUIT</button>
+  </header>
+
+  <div class="workspace">
+    <aside class="browser panel" id="browser">
+      <div class="panel-head">
+        <span class="label">BROWSER</span>
+        <span class="sub" id="browserCount">3 / 3 online</span>
+        <div class="right">
+          <button class="ghost" id="scanBtn" title="Scan the panel network">Scan</button>
+          <button class="ghost browser-close" id="browserClose" title="Close browser">×</button>
+        </div>
+      </div>
+      <div class="search">
+        <input id="search" type="search" placeholder="Search lights, rooms, scenes" autocomplete="off">
+      </div>
+      <div class="browser-tabs">
+        <button class="active" data-tab="lights">Lights</button>
+        <button data-tab="rooms">Groups</button>
+        <button data-tab="scenes">Scenes</button>
+        <button data-tab="colors">Colors</button>
+      </div>
+      <div class="browser-body">
+        <div class="tab-panel active" data-panel="lights">
+          <div class="tree-group"><span>GROUPS / LIGHTS</span><span id="enabledCount">3</span></div>
+          <div id="lightList"></div>
+          <div class="tree-group"><span>DISABLED</span><span>0</span></div>
+          <div class="rows-note">Group lights by instrument, then ride the group fader or any single bulb. Select a bulb to inspect it.</div>
+          <div class="tree-group"><span>SIGNAL PATH</span><span>3 stages</span></div>
+          <div class="route-list">
+            <div class="route-stage"><b>01 · EQ</b><span>8 bands</span><i style="--c:#fcbe11"></i></div>
+            <div class="route-stage"><b>02 · Dynamics</b><span>light drive</span><i style="--c:#d9a90f"></i></div>
+            <div class="route-stage"><b>03 · Mapper</b><span>8 → 3 bulbs</span><i style="--c:#2dd4bf"></i></div>
+          </div>
+          <div class="tree-group"><span>QUICK SCENES</span><span>4</span></div>
+          <div id="quickScenes" class="quick-scenes"></div>
+          <div class="tree-group"><span>GROUP MIX</span><span id="quickGroupCount">2</span></div>
+          <div id="quickGroups" class="quick-groups"></div>
+        </div>
+        <div class="tab-panel" data-panel="rooms">
+          <div class="tree-group"><span>GROUPS</span><span id="groupCount">2</span></div>
+          <div id="groupList"></div>
+          <div class="rows-note">Group faders trim every bulb in the group. Child faders stay independent, so group and instrument levels stack.</div>
+        </div>
+        <div class="tab-panel" data-panel="scenes">
+          <div class="tree-group"><span>SCENES</span><span>4</span></div>
+          <div id="sceneList"></div>
+        </div>
+        <div class="tab-panel" data-panel="colors">
+          <div class="tree-group"><span>PALETTE</span><span>8</span></div>
+          <div id="colorList" class="palette" style="padding:8px;flex-wrap:wrap;gap:6px"></div>
+          <div class="rows-note">One colour per EQ band. Click a swatch to pick it.</div>
+        </div>
+      </div>
+      <div class="browser-foot"><span>PANEL NET</span><span>192.168.1.0/24</span></div>
+    </aside>
+
+    <main class="center">
+      <section class="session panel">
+        <div class="panel-head">
+          <span class="label">SESSION</span>
+          <span class="sub">scenes × groups × bulbs</span>
+          <div class="right">
+            <span class="sub" id="sceneStatus">no scene playing</span>
+            <button class="ghost" id="stopScenes" title="Stop all scene clips">■ Stop</button>
+            <button class="ghost">Capture scene</button>
+          </div>
+        </div>
+        <div class="scene-board" id="sceneBoard"></div>
+      </section>
+
+      <div class="devices">
+        <article class="device eq-device" id="eqDevice">
+          <header class="dev-head">
+            <button class="power on" id="eqPower" aria-pressed="true" title="Bypass the parametric EQ"><i></i></button>
+            <span class="dev-index">01</span>
+            <span class="dev-title">EQ</span>
+            <span class="dev-sub">parametric · eight bands</span>
+            <span class="bypass-tag">BYPASSED</span>
+            <div class="dev-tools">
+              <span class="tool">Bands
+                <button class="ghost" data-count="2">2</button>
+                <button class="ghost" data-count="4">4</button>
+                <button class="ghost on" data-count="8">8</button>
+                <button class="ghost" data-count="16">16</button>
+              </span>
+              <label class="check"><input type="checkbox" id="eqDetect"> Detect active bands</label>
+              <span class="assign" id="eqAssign">8 bands · 8 active</span>
+            </div>
+          </header>
+          <div class="eq-main dev-body">
+            <div class="eq-controls">
+              <div class="eq-knob" data-eqknob="freq" data-log="1" data-min="20" data-max="20000" tabindex="0" role="slider" aria-label="Band frequency" title="Drag vertically · double-click the value to type · double-click the dial to reset">
+                <div class="dial"><span class="needle"></span></div>
+                <output id="eqFreqOut">247</output><span>FREQ</span>
+              </div>
+              <div class="eq-knob" data-eqknob="gain" data-min="-18" data-max="18" data-step="0.1" tabindex="0" role="slider" aria-label="Band gain" title="Drag vertically · double-click the value to type · double-click the dial to reset">
+                <div class="dial"><span class="needle"></span></div>
+                <output id="eqGainOut">+0.0</output><span>GAIN</span>
+              </div>
+              <div class="eq-knob" data-eqknob="q" data-min="0.1" data-max="18" data-step="0.01" tabindex="0" role="slider" aria-label="Band Q" title="Drag vertically · double-click the value to type · double-click the dial to reset">
+                <div class="dial"><span class="needle"></span></div>
+                <output id="eqQOut">1.40</output><span>Q</span>
+              </div>
+            </div>
+            <div class="eq-right">
+              <div class="eq-graph"><canvas id="eqCanvas" aria-label="EQ response, drag a band node to edit"></canvas></div>
+              <div class="eq-bands" id="eqBands"></div>
+            </div>
+            <div class="eq-global">
+              <div class="eg-block">
+                <span class="eg-label">Processing</span>
+                <select id="eqMode" aria-label="Processing mode">
+                  <option selected>Stereo</option>
+                  <option>L / R</option>
+                  <option>Mid / Side</option>
+                </select>
+              </div>
+              <div class="eg-block">
+                <span class="eg-label">Memory</span>
+                <div class="eg-ab">
+                  <button type="button" class="on" data-ab="A" title="Recall memory A">A</button>
+                  <button type="button" data-ab="B" title="Recall memory B">B</button>
+                </div>
+              </div>
+              <div class="eg-block">
+                <span class="eg-label">Options</span>
+                <div class="eg-toggles">
+                  <button type="button" class="eg-toggle on" id="eqAdaptive" aria-pressed="true" title="Adaptive Q">Adapt Q</button>
+                  <button type="button" class="eg-toggle" id="eqAudition" aria-pressed="false" title="Audition selected band">Audition</button>
+                </div>
+              </div>
+              <div class="eg-block">
+                <div class="eg-row"><span class="eg-label">Scale</span><b id="eqScaleOut">100%</b></div>
+                <input class="slider" type="range" id="eqScale" min="0" max="200" step="5" value="100" aria-label="EQ gain scale">
+              </div>
+              <div class="eg-block">
+                <div class="eg-row"><span class="eg-label">Output</span><b id="eqOutOut">0.0 dB</b></div>
+                <input class="slider" type="range" id="eqOutput" min="-12" max="12" step="0.5" value="0" aria-label="EQ output gain">
+              </div>
+              <div class="eg-foot" id="eqModeTag">STEREO · A</div>
+            </div>
+          </div>
+          <div class="band-detail dev-body" id="bandDetail">
+            <span class="label">BAND <b class="sel" id="detailIndex">1</b></span>
+            <span>Shape <b id="detailShape">Low cut</b></span>
+            <span>Freq <b id="detailFreq">246.5 Hz</b></span>
+            <span>Q <b id="detailQ">1.2</b></span>
+            <span>Slope <b id="detailSlope">24</b></span>
+            <span>Gain <b id="detailGain">+11.0 dB</b></span>
+            <span>State <b id="detailLamp">On</b></span>
+            <span class="sub">Drag node · wheel / Alt-drag = Q · Shift = fine · dbl-click adds or mutes</span>
+          </div>
+        </article>
+
+        <article class="device comp-device" id="compDevice">
+          <header class="dev-head">
+            <button class="power on" id="compPower" aria-pressed="true" title="Bypass the gate and punch curve"><i></i></button>
+            <span class="dev-index">02</span>
+            <span class="dev-title">DYNAMICS</span>
+            <span class="dev-sub">gate + envelope · light drive</span>
+            <span class="bypass-tag">BYPASSED</span>
+            <div class="dev-tools">
+              <label class="tool">Preset
+                <select id="compPreset"><option>Custom</option><option>SSL bus</option><option>API 2500</option><option>Hybrid</option></select>
+              </label>
+              <label class="tool">Auto
+                <select id="compAuto"><option>Off</option><option>SSL</option><option>API 2500</option><option selected>Hybrid</option></select>
+              </label>
+            </div>
+          </header>
+          <div class="comp-main dev-body">
+            <div class="scope">
+              <div class="scope-head">
+                <span class="db" id="dbVal">−18.0 dB</span>
+                <span>INPUT</span>
+                <span class="light" id="driveVal">LIGHT 42 %</span>
+                <span class="win">transfer · live</span>
+              </div>
+              <div class="scope-body"><canvas id="dynCanvas"></canvas></div>
+            </div>
+            <div class="knobs" id="knobs">
+              <div class="knob" data-knob="threshold" data-min="-36" data-max="0" data-value="-18">
+                <div class="dial"><span class="needle"></span><span class="live"></span></div>
+                <output>−18 dB</output><span>THRESHOLD</span>
+              </div>
+              <div class="knob" data-knob="punch" data-min="1" data-max="4" data-step="0.1" data-value="3">
+                <div class="dial"><span class="needle"></span></div>
+                <output>3.0×</output><span>PUNCH</span>
+              </div>
+              <div class="knob" data-knob="attack" data-min="0" data-max="200" data-value="1">
+                <div class="dial"><span class="needle"></span></div>
+                <output>1 ms</output><span>ATTACK</span>
+              </div>
+              <div class="knob" data-knob="release" data-min="20" data-max="1000" data-value="55">
+                <div class="dial"><span class="needle"></span></div>
+                <output>55 ms</output><span>RELEASE</span>
+              </div>
+              <div class="comp-stats">
+                <span>GR <b id="grVal">3.2 dB</b></span>
+                <span>RATIO <b>3:1</b></span>
+                <span>KNEE <b>6 dB</b></span>
+              </div>
+              <div class="comp-note">Shapes the light drive only. mpv's audio is never compressed.</div>
+            </div>
+          </div>
+        </article>
+
+        <article class="device mapper" id="mapperDevice">
+          <header class="dev-head">
+            <span class="power static on" title="Read-only readout"><i></i></span>
+            <span class="dev-index">03</span>
+            <span class="dev-title">MAPPER</span>
+            <span class="dev-sub">bands → bulbs</span>
+            <div class="dev-tools">
+              <span class="assign" id="mapAssign">8 bands · 3 bulbs · auto</span>
+              <span class="sub">READ ONLY</span>
+            </div>
+          </header>
+          <div class="map-main dev-body">
+            <div class="map-grid" id="mapGrid"></div>
+          </div>
+        </article>
+      </div>
+    </main>
+
+    <aside class="inspector">
+      <section class="panel bulb-panel">
+        <div class="panel-head">
+          <span class="label">INSPECTOR</span>
+          <span class="sub">selected bulb</span>
+          <div class="right"><span class="sub" id="bulbOnline">online</span></div>
+        </div>
+        <div class="bulb-head">
+          <span class="bulb-swatch" id="bulbSwatch" style="--c:#ff9227"></span>
+          <div class="bulb-id">
+            <b id="bulbName">Derechhh</b>
+            <small id="bulbMeta">192.168.1.5 · right · ESP24</small>
+          </div>
+          <button class="power on" id="bulbPower" aria-pressed="true" title="Bulb power"><i></i></button>
+        </div>
+        <div class="insp-row">
+          <span class="label">DIMMING</span>
+          <input class="slider" type="range" id="bulbDim" min="10" max="100" value="62">
+          <output id="bulbDimOut">62</output>
+        </div>
+        <div class="insp-row">
+          <span class="label">COLOR</span>
+          <span class="color-chip" id="bulbChip" style="--c:#ff9227"></span>
+          <span class="hex" id="bulbHex">#ff9227</span>
+          <button class="ghost" id="identify">Identify</button>
+        </div>
+        <div class="insp-row">
+          <span class="label">GROUP</span>
+          <span class="group-chip" id="bulbGroup"><i style="--c:#ff9227"></i>Front · 100%</span>
+          <button class="ghost" id="groupJump" title="Open the group in the browser">Groups</button>
+        </div>
+        <div class="insp-stats">
+          <span id="bulbRssi">RSSI −52</span>
+          <span id="bulbFw">FW 1.38.0</span>
+          <span id="bulbModel">ESP24_SHRGBC</span>
+        </div>
+      </section>
+
+      <section class="panel look-panel">
+        <div class="panel-head">
+          <span class="label">LOOK</span>
+          <span class="sub">reaction · palette</span>
+          <div class="right"><span class="sub">audio</span></div>
+        </div>
+        <div class="look-body">
+          <div class="look-row">
+            <div class="top"><span class="label">REACTION</span><span class="value" id="reactTag">AUDIO</span></div>
+            <select id="reactionSelect">
+              <option selected>VU — EQ meter</option>
+              <option>Beat — pulse</option>
+              <option>Color — follow picture</option>
+              <option>Cut — flash</option>
+              <option>Equalize — hold luma</option>
+              <option>Duotone — two colours</option>
+            </select>
+          </div>
+          <div class="look-row">
+            <div class="top"><span class="label">STRENGTH</span><span class="value" id="strengthOut">100</span></div>
+            <input class="slider" type="range" id="strength" min="0" max="100" value="100">
+          </div>
+          <div class="look-row">
+            <div class="top"><span class="label">AUTO LUX</span><span class="switch" id="autoLux" role="switch" aria-checked="false"></span></div>
+          </div>
+          <div class="look-row">
+            <div class="top"><span class="label">AUDIO COLORS</span><span class="value" id="colorModeTag">BANDS</span></div>
+            <select id="colorMode">
+              <option selected>Bands — one per EQ band</option>
+              <option>Spectrum — fixed hue</option>
+              <option>Rainbow — rotating hue</option>
+              <option>Range — low to high</option>
+              <option>Level — soft to loud</option>
+              <option>Single — one colour</option>
+            </select>
+            <div class="palette" id="palette" style="margin-top:5px"></div>
+          </div>
+          <div class="look-row">
+            <div class="top"><span class="label">WHITE LEDS</span><span class="switch on" id="whiteLeds" role="switch" aria-checked="true"></span></div>
+          </div>
+          <div class="look-row">
+            <div class="top"><span class="label">SAMPLING</span><span class="value" id="samplingTag">30 FPS</span></div>
+            <select id="sampling">
+              <option selected>Quality — 240 grid · 30 fps</option>
+              <option>Balanced — 160 grid · 20 fps</option>
+              <option>Fast — 80 grid · 10 fps</option>
+            </select>
+          </div>
+          <div class="look-cols">
+            <div class="look-row">
+              <div class="top"><span class="label">BRIGHTNESS</span><span class="value" id="brightnessVal">46</span></div>
+              <input class="slider" type="range" id="brightness" min="0" max="100" value="46" aria-label="Brightness">
+            </div>
+            <div class="look-row">
+              <div class="top"><span class="label">VIBRANCE</span><span class="value" id="vibranceVal">2.0×</span></div>
+              <input class="slider" type="range" id="vibrance" min="10" max="40" value="20" aria-label="Vibrance">
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel perf-panel">
+        <div class="panel-head">
+          <span class="label">ACTIVITY</span>
+          <span class="sub">60 s</span>
+          <div class="right"><span class="sub" id="activityNote">idle</span></div>
+        </div>
+        <div class="spark"><canvas id="perfCanvas"></canvas></div>
+        <div class="legend">
+          <span style="--c:#e08c82"><i></i><b id="perfMpv">9%</b> mpv</span>
+          <span style="--c:#9fcf9f"><i></i><b id="perfPanel">4%</b> panel</span>
+          <span style="--c:#fcbe11"><i></i><b id="perfRam">482</b> MB</span>
+          <span style="--c:#b9a0d8"><i></i><b id="perfUdp">12</b> KB/s</span>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <footer class="mixer panel">
+    <div class="panel-head">
+      <span class="label">MIXER</span>
+      <span class="sub">group trim × bulb dim · stack both</span>
+      <div class="right">
+        <span class="shortcuts">SPACE start/stop · 1–3 select bulb · ESC close browser</span>
+        <button class="ghost">+ Add bulb</button>
+      </div>
+    </div>
+    <div class="channels">
+      <div class="channel-list" id="channelList"></div>
+      <div class="input-block">
+        <div class="input-head">
+          <span class="label">INPUT ANALYSER</span>
+          <span class="sub">astats · 30 Hz</span>
+          <span class="input-stats">
+            <span><b id="inRms">−26.5</b> RMS</span>
+            <span><b id="inPeak">−22.4</b> PEAK</span>
+            <span><b id="inCrest">9.1</b> CREST</span>
+            <span><b id="inZcr">0.17</b> ZCR</span>
+          </span>
+        </div>
+        <div class="spec" id="specBars"></div>
+        <div class="input-foot"><span>48 kHz</span><span>stereo</span><span>EQ → COMP → MAPPER</span><span>transparent</span></div>
+      </div>
+      <div class="channel master">
+        <div class="ch-head">
+          <span class="ch-name">Master</span>
+          <button class="power on" id="masterPower" aria-pressed="true"><i></i></button>
+        </div>
+        <div class="ch-zone">brightness · all bulbs</div>
+        <div class="fader-row">
+          <div class="meter"><i id="masterMeter"></i></div>
+          <div class="vf mix" id="masterFader" role="slider" aria-orientation="vertical" tabindex="0" aria-label="Master brightness" data-min="10" data-max="100" data-step="1" data-value="46" data-reset="46" aria-valuemin="10" aria-valuemax="100" aria-valuenow="46"><div class="vf-body"><div class="vf-track"></div><div class="vf-fill"></div><div class="vf-cap"></div></div></div>
+        </div>
+        <div class="ch-val" id="masterVal">46</div>
+        <div class="ch-btns">
+          <button class="on">ALL</button>
+          <button>W</button>
+          <button class="swatch" style="--c:#ffffff"></button>
+        </div>
+      </div>
+    </div>
+  </footer>
+</div>
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const MINUS = "\u2212";
+
+  const BULBS = [
+    { name: "Derechhh", ip: "192.168.1.5", zone: "right", color: "#ff9227", on: true, dim: 62, fw: "1.38.0", model: "ESP24_SHRGBC", rssi: -52, solo: false, mute: false },
+    { name: "Izq", ip: "192.168.1.7", zone: "left", color: "#38bdf8", on: true, dim: 48, fw: "1.38.0", model: "ESP24_SHRGBC", rssi: -61, solo: false, mute: false },
+    { name: "Pasillo", ip: "192.168.1.39", zone: "t2", color: "#2dd4bf", on: true, dim: 70, fw: "1.38.0", model: "ESP24_SHRGBC", rssi: -58, solo: false, mute: false },
+  ];
+  const SCENES = ["Intro", "Verse", "Chorus", "Outro"];
+  const GROUPS = [
+    { name: "Front", color: "#ff9227", members: [0, 1], dim: 100, on: true, solo: false, mute: false, collapsed: false },
+    { name: "Hall", color: "#2dd4bf", members: [2], dim: 100, on: true, solo: false, mute: false, collapsed: false },
+  ];
+  const groupOf = (index) => GROUPS.findIndex((group) => group.members.includes(index));
+  const groupAt = (index) => GROUPS[groupOf(index)] || null;
+  function groupAudible(index) {
+    const group = GROUPS[index];
+    if (!group || !group.on || group.mute) return false;
+    return !GROUPS.some((item) => item.solo) || group.solo;
+  }
+  function effectiveDim(index) {
+    const group = groupAt(index);
+    return Math.round(BULBS[index].dim * (group ? group.dim : 100) / 100);
+  }
+  function bulbEnabled(index) {
+    return BULBS[index].on && (!groupAt(index) || groupAudible(groupOf(index)));
+  }
+  const PALETTE = ["#ff5a3c", "#fcbe11", "#7ad66b", "#38bdf8", "#a78bfa", "#f472b6", "#2dd4bf", "#fb923c"];
+  const SPEC_FREQS = Array.from({ length: 16 }, (_, index) => Number((32 * Math.pow(500, index / 15)).toFixed(1)));
+  const PLAN8 = [
+    { freq: 32, type: "highpass", slope: 24, gain: 0, q: 1.4, enabled: true },
+    { freq: 96, type: "lowshelf", slope: 24, gain: 2, q: 1.2, enabled: true },
+    { freq: 220, type: "bell", slope: 24, gain: 1, q: 1.4, enabled: true },
+    { freq: 459, type: "bell", slope: 24, gain: 0, q: 1.4, enabled: true },
+    { freq: 1115, type: "bell", slope: 24, gain: -1, q: 1.4, enabled: true },
+    { freq: 2710, type: "bell", slope: 24, gain: 1, q: 1.4, enabled: true },
+    { freq: 6585, type: "highshelf", slope: 24, gain: 3, q: 1.2, enabled: true },
+    { freq: 16000, type: "lowpass", slope: 24, gain: 0, q: 1.4, enabled: true },
+  ];
+  const PLAN2 = [
+    { freq: 246.5, type: "highpass", slope: 24, gain: 11, q: 1.2, enabled: true },
+    { freq: 1549.2, type: "lowpass", slope: 24, gain: -1.5, q: 2.6, enabled: true },
+  ];
+  const TYPE_LABEL = { highpass: "Low cut", lowshelf: "Low shelf", bell: "Bell", notch: "Notch", highshelf: "High shelf", lowpass: "High cut", bandpass: "Band pass", flat: "Flat" };
+  const TYPE_SHORT = { highpass: "LO CUT", lowshelf: "LO SHLF", bell: "BELL", notch: "NOTCH", highshelf: "HI SHLF", lowpass: "HI CUT", bandpass: "BAND", flat: "FLAT" };
+  const EQ_TYPES = ["highpass", "lowshelf", "bell", "notch", "highshelf", "lowpass"];
+  const EQ_GAIN_TYPES = new Set(["bell", "lowshelf", "highshelf"]);
+  const EQ_CUT_TYPES = new Set(["highpass", "lowpass"]);
+  const EQ_ICONS = {
+    highpass: '<path d="M2 13 L6 9 Q10 2 22 2"/>',
+    lowpass: '<path d="M2 2 Q14 2 18 9 L22 13"/>',
+    lowshelf: '<path d="M2 4 L7 4 Q12 4 13 9 L22 9"/>',
+    highshelf: '<path d="M2 9 L11 9 Q12 4 17 4 L22 4"/>',
+    bell: '<path d="M2 11 Q8 3 12 3 Q16 3 22 11"/>',
+    notch: '<path d="M2 4 L8 4 Q11 4 12 12 Q13 4 16 4 L22 4"/>',
+  };
+
+  const state = {
+    running: true,
+    selected: 0,
+    playingScene: 2,
+    groupScene: GROUPS.map(() => 2),
+    eqOn: true,
+    compOn: true,
+    bandCount: 8,
+    selectedBand: 3,
+    bands: [],
+    eqScale: 100,
+    eqOutput: 0,
+    eqAdaptive: true,
+    eqAudition: false,
+    eqMode: "Stereo",
+    eqMemory: "A",
+    eqMemA: null,
+    eqMemB: null,
+    eqPlot: null,
+    eqTime: 0,
+    threshold: -18,
+    punch: 3,
+    attack: 1,
+    release: 55,
+    level: -18,
+    drive: 0,
+    master: 46,
+  };
+
+  function minus(value) {
+    return String(value).replace("-", MINUS);
+  }
+  function shortFreq(freq) {
+    const f = Number(freq) || 0;
+    if (f >= 1000) {
+      const k = f / 1000;
+      return (k >= 10 ? Math.round(k) : k.toFixed(k >= 2 ? 0 : 1)) + "k";
+    }
+    return String(Math.round(f));
+  }
+  function fmtFreq(freq) {
+    const f = Number(freq) || 0;
+    return f >= 1000 ? (f / 1000).toFixed(f >= 10000 ? 0 : 1) + " kHz" : Math.round(f) + " Hz";
+  }
+  function bandPlan(count) {
+    if (count === 2) return PLAN2.map((band) => ({ ...band }));
+    if (count === 8) return PLAN8.map((band) => ({ ...band }));
+    const gains = [0, 2, 1, 0, -1, 1, 3, 2, 0, -1, 1, 2, 0, -1, 1, 0];
+    return Array.from({ length: count }, (_, index) => {
+      const freq = 32 * Math.pow(16000 / 32, index / (count - 1));
+      return {
+        freq: Number(freq.toFixed(2)),
+        type: index === 0 ? "highpass" : index === count - 1 ? "lowpass" : "bell",
+        slope: 24,
+        gain: gains[index] ?? 0,
+        q: 1.4,
+        enabled: true,
+      };
+    });
+  }
+
+  // --------------------------------------------------------- vertical faders
+  function vfMarkup(options) {
+    const { min, max, step, value, reset, label, bipolar = false, mix = false, dim = null, groupDim = null } = options;
+    const classes = "vf" + (bipolar ? " bipolar" : "") + (mix ? " mix" : "");
+    const extra = (dim === null ? "" : ` data-dim="${dim}"`) + (groupDim === null ? "" : ` data-gdim="${groupDim}"`);
+    return `<div class="${classes}" role="slider" aria-orientation="vertical" tabindex="0" aria-label="${label}" data-min="${min}" data-max="${max}" data-step="${step}" data-value="${value}" data-reset="${reset ?? value}"${extra} aria-valuemin="${min}" aria-valuemax="${max}" aria-valuenow="${value}"><div class="vf-body"><div class="vf-track"></div><div class="vf-fill"></div><div class="vf-cap"></div></div></div>`;
+  }
+  function vfPaint(vf) {
+    const min = Number(vf.dataset.min);
+    const max = Number(vf.dataset.max);
+    const value = Number(vf.dataset.value);
+    const pos = max === min ? 0 : Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
+    vf.style.setProperty("--pos", `${pos.toFixed(3)}%`);
+    vf.setAttribute("aria-valuenow", String(value));
+    const fill = vf.querySelector(".vf-fill");
+    if (!fill) return;
+    if (vf.classList.contains("bipolar")) {
+      fill.style.bottom = `${Math.min(pos, 50).toFixed(3)}%`;
+      fill.style.height = `${Math.abs(pos - 50).toFixed(3)}%`;
+    } else {
+      fill.style.bottom = "0%";
+      fill.style.height = `${pos.toFixed(3)}%`;
+    }
+  }
+  function vfSet(vf, next, emit = true) {
+    const min = Number(vf.dataset.min);
+    const max = Number(vf.dataset.max);
+    const step = Number(vf.dataset.step) || 1;
+    let value = min + Math.round((Number(next) - min) / step) * step;
+    value = Math.max(min, Math.min(max, Number(value.toFixed(6))));
+    vf.dataset.value = String(value);
+    vf.value = value;
+    vfPaint(vf);
+    if (emit) vf.dispatchEvent(new Event("input", { bubbles: true }));
+    return value;
+  }
+  function vfFromPointer(vf, clientY) {
+    const body = vf.querySelector(".vf-body") || vf;
+    const rect = body.getBoundingClientRect();
+    if (!rect.height) return Number(vf.dataset.value);
+    const min = Number(vf.dataset.min);
+    const max = Number(vf.dataset.max);
+    const ratio = 1 - (clientY - rect.top) / rect.height;
+    return min + Math.max(0, Math.min(1, ratio)) * (max - min);
+  }
+  function vfInit(root) {
+    root.querySelectorAll(".vf").forEach((vf) => {
+      vf.value = Number(vf.dataset.value);
+      vfPaint(vf);
+    });
+  }
+
+  // The same curve the panel draws: filter shape plus the band's lamp gain.
+  function bandAllowsGain(band) {
+    return EQ_GAIN_TYPES.has(band.type || "bell");
+  }
+  function effectiveQ(band) {
+    const q = Math.max(0.1, Number(band.q) || 1.4);
+    if (!state.eqAdaptive) return q;
+    const gain = bandAllowsGain(band) ? Math.abs(Number(band.gain) || 0) : 0;
+    return q * (1 + gain / 14);
+  }
+  function bandGain(freq, band) {
+    if (band.enabled === false) return 0;
+    const centre = Math.max(20, Number(band.freq) || 1000);
+    const kind = band.type || "bell";
+    const scale = Math.max(0, Number(state.eqScale)) / 100;
+    const gain = bandAllowsGain(band) ? (Number(band.gain) || 0) * scale : 0;
+    const q = effectiveQ(band);
+    const octaves = Math.log2(freq / centre);
+    const sigma = Math.max(0.045, 0.5 / q);
+    if (kind === "lowpass") {
+      const order = Math.max(1, Number(band.slope || 24) / 6);
+      return -24 * (1 - 1 / (1 + Math.pow(freq / centre, order)));
+    }
+    if (kind === "highpass") {
+      const order = Math.max(1, Number(band.slope || 24) / 6);
+      return -24 * (1 - 1 / (1 + Math.pow(centre / freq, order)));
+    }
+    if (kind === "lowshelf") {
+      const order = Math.max(1, Number(band.slope || 24) / 12);
+      return gain / (1 + Math.pow(freq / centre, order));
+    }
+    if (kind === "highshelf") {
+      const order = Math.max(1, Number(band.slope || 24) / 12);
+      return gain / (1 + Math.pow(centre / freq, order));
+    }
+    if (kind === "notch") return -24 * Math.exp(-0.5 * Math.pow(octaves / sigma, 2));
+    if (kind === "flat") return 0;
+    if (kind === "bandpass") {
+      const order = Math.max(1, Number(band.slope || 24) / 6);
+      const edge = Math.pow(2, 0.5 / q);
+      const low = centre / edge;
+      const high = centre * edge;
+      const below = 1 / (1 + Math.pow(low / freq, order));
+      const above = 1 / (1 + Math.pow(freq / high, order));
+      return -24 * (1 - below * above);
+    }
+    return gain * Math.exp(-0.5 * Math.pow(octaves / sigma, 2));
+  }
+  function curveGain(freq, bands) {
+    let total = 0;
+    for (const band of bands) total += bandGain(freq, band);
+    return Math.max(-18, Math.min(18, total));
+  }
+
+  // ------------------------------------------------------------------ browser
+  function statusText(bulb) {
+    const group = groupAt(BULBS.indexOf(bulb));
+    return `${bulb.ip} · ${bulb.zone || "auto"}${group ? ` · ${group.name}` : ""} · ${bulb.on ? "on" : "off"}`;
+  }
+  function renderLights() {
+    const root = $("lightList");
+    root.replaceChildren();
+    GROUPS.forEach((group, groupIndex) => {
+      const head = document.createElement("button");
+      head.className = "group-row";
+      head.dataset.group = String(groupIndex);
+      head.style.setProperty("--c", group.color);
+      head.setAttribute("aria-expanded", String(!group.collapsed));
+      head.innerHTML = `
+        <span class="fold">${group.collapsed ? "▸" : "▾"}</span>
+        <span class="dot"></span>
+        <span class="gname">${group.name}</span>
+        <span class="gcount">${group.members.length}</span>
+        <span class="gval">${group.dim}</span>`;
+      head.title = `${group.name} group · click to ${group.collapsed ? "expand" : "collapse"}`;
+      root.append(head);
+      if (group.collapsed) return;
+      group.members.forEach((index) => {
+        const bulb = BULBS[index];
+        const row = document.createElement("div");
+        row.className = "light-row nested" + (index === state.selected ? " selected" : "");
+        row.dataset.index = String(index);
+        row.tabIndex = 0;
+        row.setAttribute("role", "button");
+        row.innerHTML = `
+          <span class="dot" style="--c:${bulb.color}"></span>
+          <span><span class="name">${bulb.name}</span><span class="meta">${statusText(bulb)}</span></span>
+          <span class="mini-meter"><i data-meter="${index}"></i></span>
+          <button class="power ${bulb.on ? "on" : ""}" data-power="${index}" aria-label="Power ${bulb.name}" aria-pressed="${bulb.on}"><i></i></button>`;
+        root.append(row);
+      });
+    });
+    $("enabledCount").textContent = String(BULBS.filter((bulb) => bulb.on).length);
+    $("browserCount").textContent = `${BULBS.filter((bulb) => bulb.on).length} / ${BULBS.length} online`;
+    renderGroups();
+    filterLights();
+  }
+  function filterLights() {
+    const q = ($("search").value || "").trim().toLowerCase();
+    document.querySelectorAll(".group-row").forEach((head) => {
+      const group = GROUPS[Number(head.dataset.group)];
+      const match = !q || group.members.some((index) => {
+        const bulb = BULBS[index];
+        return `${bulb.name} ${bulb.ip} ${bulb.zone} ${group.name}`.toLowerCase().includes(q);
+      });
+      head.classList.toggle("hidden", !match);
+    });
+    document.querySelectorAll(".light-row").forEach((row) => {
+      const bulb = BULBS[Number(row.dataset.index)];
+      const group = groupAt(Number(row.dataset.index));
+      const hay = `${bulb.name} ${bulb.ip} ${bulb.zone} ${group ? group.name : ""}`.toLowerCase();
+      row.classList.toggle("hidden", Boolean(q) && !hay.includes(q));
+    });
+  }
+  function renderGroups() {
+    const root = $("groupList");
+    if (!root) return;
+    root.replaceChildren();
+    GROUPS.forEach((group, groupIndex) => {
+      const card = document.createElement("div");
+      card.className = "group-card" + (group.collapsed ? " collapsed" : "");
+      card.dataset.group = String(groupIndex);
+      card.style.setProperty("--c", group.color);
+      card.innerHTML = `
+        <div class="gc-head">
+          <button class="gc-fold" data-bgfold="${groupIndex}" aria-expanded="${!group.collapsed}" title="Collapse group">${group.collapsed ? "▸" : "▾"}</button>
+          <span class="dot"></span>
+          <span class="gc-name">${group.name}</span>
+          <span class="sub">${group.members.length} ${group.members.length === 1 ? "bulb" : "bulbs"}</span>
+          <span class="gc-val" data-bgval="${groupIndex}">${group.dim}</span>
+          <button class="power ${group.on ? "on" : ""}" data-bgpower="${groupIndex}" aria-label="Power ${group.name}" aria-pressed="${group.on}"><i></i></button>
+        </div>
+        <input class="slider gc-slider" type="range" min="0" max="100" value="${group.dim}" data-bgdim="${groupIndex}" aria-label="${group.name} group brightness">
+        <div class="gc-members">
+          ${group.members.map((index) => `<button data-bgselect="${index}"><i style="--c:${BULBS[index].color}"></i>${BULBS[index].name}</button>`).join("")}
+        </div>
+        <div class="gc-btns">
+          <button data-bgsolo="${groupIndex}" class="${group.solo ? "on" : ""}" aria-pressed="${group.solo}">Solo</button>
+          <button data-bgmute="${groupIndex}" class="${group.mute ? "on" : ""}" aria-pressed="${group.mute}">Mute</button>
+        </div>`;
+      root.append(card);
+    });
+    $("groupCount").textContent = String(GROUPS.length);
+    renderQuickGroups();
+  }
+  function renderQuickGroups() {
+    const root = $("quickGroups");
+    if (!root) return;
+    root.replaceChildren();
+    GROUPS.forEach((group, groupIndex) => {
+      const row = document.createElement("div");
+      row.className = "quick-group";
+      row.style.setProperty("--c", group.color);
+      row.innerHTML = `
+        <span class="dot"></span>
+        <span class="qg-name">${group.name}</span>
+        <input type="range" min="0" max="100" value="${group.dim}" data-qgdim="${groupIndex}" aria-label="${group.name} group brightness">
+        <span class="qg-val" data-qgval="${groupIndex}">${group.dim}</span>
+        <button class="${group.solo ? "on" : ""}" data-qgsolo="${groupIndex}" aria-pressed="${group.solo}" title="Solo ${group.name}">S</button>
+        <button class="${group.mute ? "on" : ""}" data-qgmute="${groupIndex}" aria-pressed="${group.mute}" title="Mute ${group.name}">M</button>`;
+      root.append(row);
+    });
+    $("quickGroupCount").textContent = String(GROUPS.length);
+  }
+  function syncGroupDim(groupIndex, value, source) {
+    GROUPS[groupIndex].dim = Number(value);
+    const quickValue = document.querySelector(`[data-qgval="${groupIndex}"]`);
+    if (quickValue) quickValue.textContent = value;
+    const quickFader = document.querySelector(`[data-qgdim="${groupIndex}"]`);
+    if (quickFader && quickFader !== source) quickFader.value = value;
+    const cardValue = document.querySelector(`[data-bgval="${groupIndex}"]`);
+    if (cardValue) cardValue.textContent = value;
+    const cardFader = document.querySelector(`[data-bgdim="${groupIndex}"]`);
+    if (cardFader && cardFader !== source) cardFader.value = value;
+    const mixerValue = document.querySelector(`[data-gval="${groupIndex}"]`);
+    if (mixerValue) mixerValue.textContent = value;
+    const mixerFader = document.querySelector(`.channel.group [data-gdim="${groupIndex}"]`);
+    if (mixerFader) vfSet(mixerFader, Number(value), false);
+    refreshGroupChip();
+  }
+  function refreshGroupChip() {
+    const group = groupAt(state.selected);
+    if (!group) return;
+    $("bulbGroup").innerHTML = `<i style="--c:${group.color}"></i>${group.name} · ${group.dim}%`;
+    $("bulbGroup").style.setProperty("--c", group.color);
+  }
+  function selectBulb(index) {
+    state.selected = index;
+    const bulb = BULBS[index];
+    $("bulbName").textContent = bulb.name;
+    $("bulbMeta").textContent = `${bulb.ip} · ${bulb.zone || "auto"} · ${bulb.model.split("_")[0]}`;
+    $("bulbSwatch").style.setProperty("--c", bulb.color);
+    $("bulbChip").style.setProperty("--c", bulb.color);
+    $("bulbHex").textContent = bulb.color;
+    $("bulbDim").value = String(bulb.dim);
+    $("bulbDimOut").textContent = String(bulb.dim);
+    $("bulbRssi").textContent = `RSSI ${minus(bulb.rssi)}`;
+    $("bulbFw").textContent = `FW ${bulb.fw}`;
+    $("bulbModel").textContent = bulb.model;
+    $("bulbPower").classList.toggle("on", bulb.on);
+    $("bulbPower").setAttribute("aria-pressed", String(bulb.on));
+    $("bulbOnline").textContent = bulb.on ? "online" : "standby";
+    const group = groupAt(index);
+    if (group) {
+      $("bulbGroup").innerHTML = `<i style="--c:${group.color}"></i>${group.name} · ${group.dim}%`;
+      $("bulbGroup").style.setProperty("--c", group.color);
+    }
+    renderLights();
+    renderChannels();
+  }
+
+  // -------------------------------------------------------------------- scenes
+  function sceneCell(className, text) {
+    const cell = document.createElement("div");
+    cell.className = `scene-cell ${className}`;
+    cell.textContent = text;
+    return cell;
+  }
+  function renderScenes() {
+    const board = $("sceneBoard");
+    const columns = GROUPS.reduce((total, group) => total + 1 + group.members.length, 0);
+    board.style.gridTemplateColumns = `86px repeat(${columns}, minmax(0, 1fr))`;
+    board.replaceChildren();
+    const corner = sceneCell("corner", "SCENE");
+    corner.style.gridRow = "span 2";
+    board.append(corner);
+    GROUPS.forEach((group) => {
+      const head = sceneCell("group-head", `${group.name} · ${group.members.length}`);
+      head.style.gridColumn = `span ${1 + group.members.length}`;
+      head.style.setProperty("--c", group.color);
+      board.append(head);
+    });
+    GROUPS.forEach((group, groupIndex) => {
+      const groupCell = sceneCell("group-col", "GRP");
+      groupCell.dataset.group = String(groupIndex);
+      groupCell.style.setProperty("--c", group.color);
+      groupCell.title = `${group.name} group clips`;
+      board.append(groupCell);
+      group.members.forEach((index) => {
+        const bulb = BULBS[index];
+        const head = sceneCell("head", bulb.name);
+        head.style.setProperty("--c", bulb.color);
+        board.append(head);
+      });
+    });
+    SCENES.forEach((name, row) => {
+      const allPlaying = row === state.playingScene;
+      const label = sceneCell("name" + (allPlaying ? " playing" : ""), `${allPlaying ? "▶ " : ""}${name}`);
+      label.dataset.scene = String(row);
+      board.append(label);
+      GROUPS.forEach((group, groupIndex) => {
+        const groupPlaying = state.groupScene[groupIndex] === row;
+        const groupClip = document.createElement("button");
+        groupClip.className = "clip group-clip" + (groupPlaying ? " playing" : "");
+        groupClip.dataset.groupScene = String(groupIndex);
+        groupClip.dataset.scene = String(row);
+        groupClip.style.setProperty("--c", group.color);
+        groupClip.textContent = groupPlaying ? `▶ ${group.name}` : group.name;
+        groupClip.title = `${group.name} group → ${name}`;
+        board.append(groupClip);
+        group.members.forEach((index) => {
+          const bulb = BULBS[index];
+          const playing = state.groupScene[groupIndex] === row;
+          const clip = document.createElement("button");
+          clip.className = "clip" + (playing ? " playing" : "") + (bulb.mute || !bulb.on ? " muted" : "");
+          clip.dataset.scene = String(row);
+          clip.dataset.bulbScene = String(index);
+          clip.style.setProperty("--c", bulb.color);
+          clip.textContent = playing ? `▶ ${name}` : name;
+          clip.title = `${name} → ${bulb.name}`;
+          board.append(clip);
+        });
+      });
+    });
+    const active = state.groupScene.filter((value) => value >= 0);
+    const same = active.length > 0 && state.groupScene.every((value) => value === state.groupScene[0]);
+    $("sceneStatus").textContent = active.length === 0
+      ? "no scene playing"
+      : same
+        ? `${SCENES[state.groupScene[0]]} · ${state.running ? "playing" : "armed"}`
+        : `${GROUPS.map((group, index) => `${group.name} ${SCENES[state.groupScene[index]] ?? "—"}`).join(" · ")} · ${state.running ? "playing" : "armed"}`;
+    renderQuickScenes();
+    updateMedia();
+  }
+  function renderSceneList() {
+    const root = $("sceneList");
+    root.replaceChildren();
+    SCENES.forEach((name, index) => {
+      const row = document.createElement("button");
+      row.className = "room-chip";
+      row.dataset.scene = String(index);
+      row.style.width = "calc(100% - 16px)";
+      const groups = GROUPS.filter((group, groupIndex) => state.groupScene[groupIndex] === index).map((group) => group.name);
+      row.innerHTML = `<span>${groups.length ? "▶ " : ""}${name}</span><span class="sub">${groups.length ? groups.join(" · ") : `${BULBS.length} bulbs`}</span>`;
+      root.append(row);
+    });
+  }
+  function renderQuickScenes() {
+    const root = $("quickScenes");
+    if (!root) return;
+    root.replaceChildren();
+    SCENES.forEach((name, index) => {
+      const row = document.createElement("button");
+      row.className = "quick-scene" + (state.playingScene === index ? " playing" : "");
+      row.dataset.quickScene = String(index);
+      row.title = `${name} · launch every group`;
+      const dots = GROUPS.map((group, groupIndex) =>
+        `<i class="${state.groupScene[groupIndex] === index ? "on" : ""}" style="--c:${group.color}" title="${group.name}"></i>`).join("");
+      row.innerHTML = `<span>${state.playingScene === index ? "▶ " : ""}${name}</span><span class="dots">${dots}</span>`;
+      root.append(row);
+    });
+  }
+  function applyScene(index) {
+    state.playingScene = index;
+    state.groupScene = GROUPS.map(() => index);
+    renderScenes();
+    renderSceneList();
+  }
+  function applyGroupScene(groupIndex, index) {
+    state.groupScene[groupIndex] = index;
+    const all = state.groupScene.every((value) => value === state.groupScene[0]);
+    state.playingScene = all ? state.groupScene[0] : -1;
+    renderScenes();
+    renderSceneList();
+  }
+  function updateMedia() {
+    const name = state.playingScene >= 0 ? SCENES[state.playingScene] : null;
+    const groups = state.playingScene < 0
+      ? GROUPS.map((group, index) => `${group.name} ${SCENES[state.groupScene[index]] ?? "—"}`).join(" · ")
+      : null;
+    $("mediaName").textContent = state.running
+      ? `The Thing (1982) · 1080p · ${name ? `scene: ${name}` : groups ? `groups: ${groups}` : "no scene"}`
+      : "No media · attach mode";
+  }
+
+  // -------------------------------------------------------------------- mixer
+  function channelStrip(index) {
+    const bulb = BULBS[index];
+    const group = groupAt(index);
+    const channel = document.createElement("div");
+    channel.className = "channel child" + (index === state.selected ? " selected" : "") + (bulbEnabled(index) ? "" : " off");
+    channel.dataset.index = String(index);
+    channel.tabIndex = 0;
+    channel.innerHTML = `
+      <div class="ch-head">
+        <span style="width:6px;height:6px;border-radius:50%;background:${bulb.color};flex:0 0 auto"></span>
+        <span class="ch-name">${bulb.name}</span>
+        <button class="power ${bulb.on ? "on" : ""}" data-power="${index}" aria-label="Power ${bulb.name}" aria-pressed="${bulb.on}"><i></i></button>
+      </div>
+      <div class="ch-zone">${group ? group.name + " · " : ""}${bulb.zone || "auto"} · ${bulb.ip}</div>
+      <div class="fader-row">
+        <div class="meter"><i data-meter="${index}"></i></div>
+        ${vfMarkup({ min: 10, max: 100, step: 1, value: bulb.dim, reset: 62, label: `${bulb.name} dimming`, mix: true, dim: index })}
+      </div>
+      <div class="ch-val" data-val="${index}">${bulb.dim}</div>
+      <div class="ch-btns">
+        <button class="${bulb.solo ? "on" : ""}" data-solo="${index}" aria-pressed="${bulb.solo}">S</button>
+        <button class="${bulb.mute ? "on" : ""}" data-mute="${index}" aria-pressed="${bulb.mute}">M</button>
+        <button class="swatch" style="--c:${bulb.color}" title="${bulb.color}"></button>
+      </div>`;
+    return channel;
+  }
+  function groupStrip(groupIndex) {
+    const group = GROUPS[groupIndex];
+    const strip = document.createElement("div");
+    strip.className = "channel group" + (group.collapsed ? " collapsed" : "") + (groupAudible(groupIndex) ? "" : " off");
+    strip.dataset.group = String(groupIndex);
+    strip.style.setProperty("--c", group.color);
+    strip.innerHTML = `
+      <div class="ch-head">
+        <button class="collapse" data-gcollapse="${groupIndex}" aria-expanded="${!group.collapsed}" title="${group.collapsed ? "Expand" : "Collapse"} ${group.name}">${group.collapsed ? "▸" : "▾"}</button>
+        <span class="group-dot"></span>
+        <span class="ch-name">${group.name}</span>
+        <button class="power ${group.on ? "on" : ""}" data-gpower="${groupIndex}" aria-label="Power ${group.name}" aria-pressed="${group.on}"><i></i></button>
+      </div>
+      <div class="ch-zone">group · ${group.members.length} ${group.members.length === 1 ? "bulb" : "bulbs"}</div>
+      <div class="fader-row">
+        <div class="meter"><i data-gmeter="${groupIndex}"></i></div>
+        ${vfMarkup({ min: 0, max: 100, step: 1, value: group.dim, reset: 100, label: `${group.name} group brightness`, mix: true, groupDim: groupIndex })}
+      </div>
+      <div class="ch-val" data-gval="${groupIndex}">${group.dim}</div>
+      <div class="ch-btns">
+        <button class="${group.solo ? "on" : ""}" data-gsolo="${groupIndex}" aria-pressed="${group.solo}">S</button>
+        <button class="${group.mute ? "on" : ""}" data-gmute="${groupIndex}" aria-pressed="${group.mute}">M</button>
+        <button class="swatch" style="--c:${group.color}" title="${group.color}"></button>
+      </div>`;
+    return strip;
+  }
+  function renderChannels() {
+    const root = $("channelList");
+    root.replaceChildren();
+    GROUPS.forEach((group, groupIndex) => {
+      root.append(groupStrip(groupIndex));
+      if (!group.collapsed) group.members.forEach((index) => root.append(channelStrip(index)));
+    });
+    vfInit(root);
+  }
+  function renderPalette() {
+    const pet = $("palette");
+    pet.replaceChildren();
+    PALETTE.forEach((color) => {
+      const chip = document.createElement("i");
+      chip.style.setProperty("--c", color);
+      chip.title = color;
+      pet.append(chip);
+    });
+    const list = $("colorList");
+    list.replaceChildren();
+    PALETTE.forEach((color) => {
+      const chip = document.createElement("i");
+      chip.style.setProperty("--c", color);
+      chip.title = color;
+      chip.style.width = "26px";
+      chip.style.height = "26px";
+      list.append(chip);
+    });
+  }
+
+  // ----------------------------------------------------------------------- EQ
+  function bandGainText(band) {
+    if (!bandAllowsGain(band)) return "—";
+    const gain = Number(band.gain) || 0;
+    return `${gain >= 0 ? "+" : minus("")}${minus(gain.toFixed(1))}`;
+  }
+  function bandNodeGain(band) {
+    if (band.type === "highpass" || band.type === "lowpass") return bandGain(band.freq, band);
+    if (!bandAllowsGain(band)) return 0;
+    return (Number(band.gain) || 0) * (Math.max(0, Number(state.eqScale)) / 100);
+  }
+  function bandFreqByX(x) {
+    const plot = state.eqPlot;
+    if (!plot) return 1000;
+    const ratio = Math.max(0, Math.min(1, (x - plot.left) / Math.max(1, plot.right - plot.left)));
+    return 20 * Math.pow(1000, ratio);
+  }
+  function bandGainByY(y) {
+    const plot = state.eqPlot;
+    if (!plot) return 0;
+    const ratio = (y - plot.top) / Math.max(1, plot.bottom - plot.top);
+    return (0.5 - ratio) * 36;
+  }
+  function syncBandDom(index) {
+    const el = document.querySelector(`.eq-band[data-index="${index}"]`);
+    const band = state.bands[index];
+    if (!el || !band) return;
+    const on = band.enabled !== false;
+    el.classList.toggle("selected", index === state.selectedBand);
+    el.classList.toggle("off", !on);
+    el.classList.toggle("cut", EQ_CUT_TYPES.has(band.type));
+    const power = el.querySelector(".band-power");
+    power.classList.toggle("on", on);
+    power.setAttribute("aria-pressed", String(on));
+    power.title = `${on ? "Disable" : "Enable"} band ${index + 1}`;
+    el.querySelector(".freq").textContent = shortFreq(band.freq);
+    el.querySelector(".gain").textContent = bandGainText(band);
+    el.querySelector(".type-btn").innerHTML = `<svg viewBox="0 0 24 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${EQ_ICONS[band.type] || EQ_ICONS.bell}</svg>`;
+    el.querySelector(".type-btn").title = `${TYPE_LABEL[band.type] || "Bell"} · click to change`;
+    const slope = el.querySelector(".slope-btn");
+    if (slope) {
+      slope.textContent = `${band.slope}`;
+      slope.title = `Slope ${band.slope} dB/oct · click to change`;
+    }
+  }
+  function updateDetail() {
+    const band = state.bands[state.selectedBand] || state.bands[0];
+    if (!band) return;
+    $("detailIndex").textContent = String(state.selectedBand + 1);
+    $("detailShape").textContent = TYPE_LABEL[band.type] || "Bell";
+    $("detailFreq").textContent = fmtFreq(band.freq);
+    $("detailQ").textContent = Number(band.q).toFixed(2).replace(/0$/, "");
+    $("detailSlope").textContent = EQ_CUT_TYPES.has(band.type) ? String(band.slope) : "—";
+    $("detailGain").textContent = bandAllowsGain(band) ? `${bandGainText(band)} dB` : "—";
+    $("detailLamp").textContent = band.enabled === false ? "Off" : "On";
+    $("eqModeTag").textContent = `${String(state.eqMode).toUpperCase()} · ${state.eqMemory}`;
+    eqSyncKnobs();
+  }
+  function eqSyncKnobs() {
+    const band = state.bands[state.selectedBand] || state.bands[0];
+    if (!band) return;
+    document.querySelectorAll(".eq-knob").forEach((knob) => {
+      const key = knob.dataset.eqknob;
+      const min = Number(knob.dataset.min);
+      const max = Number(knob.dataset.max);
+      const disabled = (key === "gain" && !bandAllowsGain(band)) || (key === "q" && EQ_CUT_TYPES.has(band.type));
+      knob.classList.toggle("disabled", disabled);
+      knob.setAttribute("aria-disabled", String(disabled));
+      const value = Number(band[key]) || min;
+      const turn = key === "freq"
+        ? Math.log(Math.max(min, value) / min) / Math.log(max / min)
+        : (value - min) / (max - min);
+      knob.style.setProperty("--turn", String(Math.max(0, Math.min(1, turn))));
+      knob.setAttribute("aria-valuenow", String(value));
+    });
+    $("eqFreqOut").textContent = shortFreq(band.freq);
+    $("eqGainOut").textContent = bandAllowsGain(band) ? `${band.gain >= 0 ? "+" : minus("")}${minus(Number(band.gain).toFixed(1))}` : "—";
+    $("eqQOut").textContent = EQ_CUT_TYPES.has(band.type) ? "—" : Number(band.q).toFixed(2).replace(/0$/, "");
+  }
+  function renderEqBands() {
+    const host = $("eqBands");
+    host.replaceChildren();
+    state.bands.forEach((band, index) => {
+      const column = document.createElement("div");
+      column.className = "eq-band";
+      column.dataset.index = String(index);
+      column.tabIndex = 0;
+      column.setAttribute("role", "button");
+      column.innerHTML = `
+        <button class="band-power" aria-label="Power band ${index + 1}" aria-pressed="true">${index + 1}</button>
+        <button class="type-btn" aria-label="Filter type band ${index + 1}"><svg viewBox="0 0 24 15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></svg></button>
+        <span class="read"><span class="freq"></span><span class="gain"></span></span>
+        <button class="slope-btn" aria-label="Slope band ${index + 1}">24</button>`;
+      host.append(column);
+      syncBandDom(index);
+    });
+    $("eqAssign").textContent = `${state.bands.length} bands · ${state.bands.filter((band) => band.enabled !== false).length} active`;
+    eqSyncKnobs();
+  }
+  function renderEq() {
+    state.bands = bandPlan(state.bandCount);
+    state.selectedBand = Math.min(state.selectedBand, state.bands.length - 1);
+    state.eqMemA = null;
+    state.eqMemB = null;
+    renderEqBands();
+    updateDetail();
+    drawEq();
+    renderMapper();
+    renderSpec();
+  }
+  function drawEq() {
+    const canvas = $("eqCanvas");
+    if (!canvas) return;
+    const host = canvas.parentElement;
+    const w = host.clientWidth;
+    const h = host.clientHeight;
+    if (!w || !h) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const plot = { left: 26, right: w - 8, top: 7, bottom: h - 15 };
+    const xFor = (freq) => plot.left + (Math.log(Math.max(20, Math.min(20000, freq)) / 20) / Math.log(20000 / 20)) * (plot.right - plot.left);
+    const yFor = (gain) => (plot.top + plot.bottom) / 2 - (Math.max(-18, Math.min(18, gain)) / 18) * ((plot.bottom - plot.top) / 2);
+    const freqFor = (x) => 20 * Math.pow(1000, Math.max(0, Math.min(1, (x - plot.left) / Math.max(1, plot.right - plot.left))));
+    state.eqPlot = {
+      left: plot.left, right: plot.right, top: plot.top, bottom: plot.bottom, w, h,
+      xFor, yFor, freqFor,
+    };
+
+    // Real-time analyser fill behind the grid.
+    const running = state.running && state.eqOn;
+    const energy = running ? 0.46 + state.drive * 0.5 : 0.035;
+    const t = performance.now() / 1000;
+    const spec = [];
+    const columns = 120;
+    for (let step = 0; step <= columns; step += 1) {
+      const pos = step / columns;
+      const freq = 20 * Math.pow(1000, pos);
+      const x = xFor(freq);
+      const low = Math.exp(-Math.pow((pos - 0.2) / 0.26, 2));
+      const presence = Math.exp(-Math.pow((pos - 0.62) / 0.2, 2));
+      const air = Math.exp(-Math.pow((pos - 0.9) / 0.14, 2));
+      const shape = 0.3 + 0.7 * low + 0.34 * presence + 0.18 * air;
+      const wobble = 0.58 + 0.42 * Math.sin(t * 1.9 + pos * 13) * Math.sin(t * 0.8 + pos * 4.2);
+      const level = Math.max(0, Math.min(1, energy * shape * wobble));
+      spec.push([x, plot.bottom - level * (plot.bottom - plot.top) * 0.92]);
+    }
+    ctx.beginPath();
+    ctx.moveTo(spec[0][0], plot.bottom);
+    for (const [x, y] of spec) ctx.lineTo(x, y);
+    ctx.lineTo(spec[spec.length - 1][0], plot.bottom);
+    ctx.closePath();
+    const specFill = ctx.createLinearGradient(0, plot.top, 0, plot.bottom);
+    specFill.addColorStop(0, "rgba(45,212,191,.26)");
+    specFill.addColorStop(1, "rgba(45,212,191,.025)");
+    ctx.fillStyle = specFill;
+    ctx.fill();
+    ctx.beginPath();
+    for (const [x, y] of spec) {
+      if (x === spec[0][0]) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = "rgba(45,212,191,.30)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.font = "6px ui-monospace, monospace";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "right";
+    for (let gain = -18; gain <= 18; gain += 6) {
+      const y = yFor(gain);
+      ctx.strokeStyle = gain === 0 ? "#343437" : "#1e1e20";
+      ctx.beginPath();
+      ctx.moveTo(plot.left, Math.round(y) + .5);
+      ctx.lineTo(plot.right, Math.round(y) + .5);
+      ctx.stroke();
+      ctx.fillStyle = gain === 0 ? "#8a8781" : "#57554f";
+      ctx.fillText(gain === 0 ? "0" : `${gain > 0 ? "+" : ""}${gain}`, plot.left - 3, y);
+    }
+    const freqs = [[20, "20"], [50, "50"], [100, "100"], [200, "200"], [500, "500"], [1000, "1k"], [2000, "2k"], [5000, "5k"], [10000, "10k"], [20000, "20k"]];
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    for (const [freq, label] of freqs) {
+      const x = xFor(freq);
+      ctx.strokeStyle = "#1e1e20";
+      ctx.beginPath();
+      ctx.moveTo(Math.round(x) + .5, plot.top);
+      ctx.lineTo(Math.round(x) + .5, plot.bottom);
+      ctx.stroke();
+      ctx.fillStyle = "#57554f";
+      ctx.fillText(label, x, plot.bottom + 3);
+    }
+
+    const selected = state.bands[state.selectedBand];
+    if (selected && selected.enabled !== false) {
+      const x = xFor(selected.freq);
+      ctx.strokeStyle = "rgba(252,190,17,.14)";
+      ctx.setLineDash([2, 2]);
+      ctx.beginPath();
+      ctx.moveTo(Math.round(x) + .5, plot.top);
+      ctx.lineTo(Math.round(x) + .5, plot.bottom);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    const y0 = yFor(0);
+    const points = [];
+    for (let step = 0; step <= 280; step += 1) {
+      const freq = 20 * Math.pow(1000, step / 280);
+      points.push([xFor(freq), yFor(curveGain(freq, state.bands))]);
+    }
+    ctx.beginPath();
+    ctx.moveTo(points[0][0], y0);
+    for (const [x, y] of points) ctx.lineTo(x, y);
+    ctx.lineTo(points[points.length - 1][0], y0);
+    ctx.closePath();
+    ctx.fillStyle = state.eqOn ? "rgba(252,190,17,.07)" : "rgba(120,120,120,.04)";
+    ctx.fill();
+    ctx.beginPath();
+    for (const [x, y] of points) {
+      if (x === points[0][0]) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = state.eqOn ? "#fcbe11" : "#5c5a52";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Audition: isolate the selected band's own contribution.
+    if (state.eqAudition && selected && selected.enabled !== false) {
+      ctx.beginPath();
+      for (let step = 0; step <= 200; step += 1) {
+        const freq = 20 * Math.pow(1000, step / 200);
+        const y = yFor(bandGain(freq, selected));
+        if (step === 0) ctx.moveTo(xFor(freq), y);
+        else ctx.lineTo(xFor(freq), y);
+      }
+      ctx.strokeStyle = "rgba(45,212,191,.9)";
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([3, 2]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    state.eqNodes = [];
+    state.bands.forEach((band, index) => {
+      if (band.enabled === false) return;
+      const x = xFor(band.freq);
+      const y = yFor(bandNodeGain(band));
+      state.eqNodes.push({ index, x, y });
+      const isSelected = index === state.selectedBand;
+      if (isSelected) {
+        ctx.beginPath();
+        ctx.arc(x, y, 10, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(252,190,17,.34)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x, y, 7.5, 0, Math.PI * 2);
+        ctx.strokeStyle = "#fcbe11";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.arc(x, y, 6, 0, Math.PI * 2);
+      ctx.fillStyle = isSelected ? "#fcbe11" : "#242427";
+      ctx.fill();
+      ctx.strokeStyle = isSelected ? "#fcbe11" : "#8a6d0a";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = isSelected ? "#141415" : "#b9b6ae";
+      ctx.font = "600 7px ui-monospace, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(index + 1), x, y + .5);
+    });
+  }
+
+
+  // ------------------------------------------------------------------- mapper
+  function renderMapper() {
+    const grid = $("mapGrid");
+    const bands = state.bands;
+    const targets = bands.map((band, bandIndex) => Math.min(BULBS.length - 1, Math.floor(bandIndex * BULBS.length / bands.length)));
+    grid.style.gridTemplateColumns = `124px repeat(${bands.length}, minmax(0, 1fr))`;
+    grid.replaceChildren();
+    const corner = document.createElement("div");
+    corner.className = "map-cell corner";
+    corner.textContent = "BULB / BAND";
+    grid.append(corner);
+    bands.forEach((band, index) => {
+      const head = document.createElement("div");
+      head.className = "map-cell freq";
+      head.innerHTML = `<small>${String(index + 1).padStart(2, "0")}</small>${shortFreq(band.freq)}`;
+      grid.append(head);
+    });
+    BULBS.forEach((bulb, bulbIndex) => {
+      const name = document.createElement("div");
+      name.className = "map-cell name";
+      name.style.setProperty("--c", bulb.color);
+      const count = targets.filter((target) => target === bulbIndex).length;
+      name.innerHTML = `<span class="dot"></span><span>${bulb.name}</span><span class="count">${count}</span>`;
+      grid.append(name);
+      bands.forEach((band, bandIndex) => {
+        const hit = targets[bandIndex] === bulbIndex;
+        const cell = document.createElement("div");
+        cell.className = "map-cell" + (hit ? " hit auto" : "");
+        cell.dataset.band = String(bandIndex);
+        cell.dataset.bulb = String(bulbIndex);
+        cell.style.setProperty("--c", PALETTE[bandIndex % PALETTE.length]);
+        cell.style.setProperty("--a", hit ? "0.22" : "0");
+        cell.title = hit
+          ? `Band ${bandIndex + 1} · ${fmtFreq(band.freq)} → ${bulb.name} (auto)`
+          : `Band ${bandIndex + 1} · ${fmtFreq(band.freq)} → not routed`;
+        grid.append(cell);
+      });
+    });
+    $("mapAssign").textContent = `${bands.length} bands · ${BULBS.length} bulbs · auto`;
+  }
+
+  // ----------------------------------------------------------------- spectrum
+  function renderSpec() {
+    const host = $("specBars");
+    if (!host) return;
+    host.replaceChildren();
+    SPEC_FREQS.forEach((freq, index) => {
+      const bar = document.createElement("div");
+      bar.className = "spec-bar";
+      bar.style.setProperty("--c", PALETTE[index % PALETTE.length]);
+      const well = document.createElement("div");
+      well.className = "spec-well";
+      const fill = document.createElement("i");
+      fill.dataset.spec = String(index);
+      well.append(fill);
+      const label = document.createElement("span");
+      label.textContent = shortFreq(freq);
+      bar.append(well, label);
+      host.append(bar);
+    });
+  }
+  function updateSpec(now) {
+    const t = now / 1000;
+    const energy = state.running && state.compOn ? 0.55 + state.drive * 0.45 : 0;
+    document.querySelectorAll("[data-spec]").forEach((fill) => {
+      const index = Number(fill.dataset.spec);
+      const total = Math.max(1, SPEC_FREQS.length - 1);
+      const position = index / total;
+      const shape = 0.45 + 0.55 * Math.exp(-Math.pow((position - 0.22) / 0.32, 2));
+      const wobble = 0.55 + 0.45 * Math.sin(t * (1.2 + index * 0.17) + index * 0.8);
+      const level = Math.max(0, Math.min(1, energy * shape * wobble));
+      fill.style.height = `${Math.max(2, level * 100).toFixed(1)}%`;
+    });
+  }
+
+  // --------------------------------------------------------------------- knobs
+  const KNOB_DEFAULTS = { threshold: -18, punch: 3, attack: 1, release: 55 };
+  function knobText(key, value) {
+    if (key === "threshold") return `${minus(Math.round(value))} dB`;
+    if (key === "punch") return `${Number(value).toFixed(1)}\u00d7`;
+    return `${Math.round(value)} ms`;
+  }
+  function syncKnobs() {
+    document.querySelectorAll(".knob").forEach((knob) => {
+      const key = knob.dataset.knob;
+      const min = Number(knob.dataset.min);
+      const max = Number(knob.dataset.max);
+      knob.style.setProperty("--turn", String((state[key] - min) / (max - min)));
+      knob.querySelector("output").textContent = knobText(key, state[key]);
+    });
+  }
+  let knobDrag = null;
+  const knobs = $("knobs");
+  knobs.addEventListener("pointerdown", (event) => {
+    const knob = event.target.closest(".knob");
+    if (!knob) return;
+    knob.setPointerCapture(event.pointerId);
+    knobDrag = {
+      knob,
+      startY: event.clientY,
+      start: state[knob.dataset.knob],
+      min: Number(knob.dataset.min),
+      max: Number(knob.dataset.max),
+      step: Number(knob.dataset.step || 1),
+    };
+  });
+  window.addEventListener("pointermove", (event) => {
+    if (!knobDrag) return;
+    const { knob, startY, start, min, max, step } = knobDrag;
+    let value = start + ((startY - event.clientY) / 150) * (max - min);
+    value = Math.round(value / step) * step;
+    value = Math.max(min, Math.min(max, value));
+    state[knob.dataset.knob] = value;
+    syncKnobs();
+  });
+  window.addEventListener("pointerup", () => { knobDrag = null; });
+  window.addEventListener("pointercancel", () => { knobDrag = null; });
+  knobs.addEventListener("dblclick", (event) => {
+    const knob = event.target.closest(".knob");
+    if (!knob) return;
+    state[knob.dataset.knob] = KNOB_DEFAULTS[knob.dataset.knob];
+    syncKnobs();
+  });
+  knobs.addEventListener("wheel", (event) => {
+    const knob = event.target.closest(".knob");
+    if (!knob) return;
+    event.preventDefault();
+    const key = knob.dataset.knob;
+    const step = Number(knob.dataset.step || 1);
+    const min = Number(knob.dataset.min);
+    const max = Number(knob.dataset.max);
+    state[key] = Math.max(min, Math.min(max, state[key] + (event.deltaY < 0 ? step : -step)));
+    if (key !== "threshold") syncKnobs();
+    else syncKnobs();
+  }, { passive: false });
+
+  // --------------------------------------------------------------------- scope
+  function pulseLevel(db, threshold, ceiling, punch) {
+    const low = threshold;
+    const high = Math.max(low + 12, ceiling);
+    let value = (db - low) / (high - low);
+    value = Math.max(0, Math.min(1, value));
+    return Math.pow(value, 1 / Math.max(1, punch));
+  }
+  function sampleLevel(now) {
+    const t = now / 1000;
+    const beat = (t * 2) % 1;
+    const kick = Math.pow(1 - beat, 12) * 24;
+    const body = 3.2 * Math.sin(t * 0.83) + 2.4 * Math.sin(t * 2.17 + 1.1) + 1.3 * Math.sin(t * 4.7 + 0.4);
+    return Math.max(-36, Math.min(0, -24 + body + kick));
+  }
+  let lastSample = 0;
+  function drawScope() {
+    const canvas = $("dynCanvas");
+    const host = canvas.parentElement;
+    const w = host.clientWidth;
+    const h = host.clientHeight;
+    if (!w || !h) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const plot = { left: 36, right: w - 30, top: 10, bottom: h - 16 };
+    const innerW = plot.right - plot.left;
+    const innerH = plot.bottom - plot.top;
+    const xForDb = (db) => plot.left + ((db + 36) / 36) * innerW;
+    const yForDrive = (value) => plot.bottom - Math.max(0, Math.min(1, value)) * innerH;
+
+    ctx.font = "6px ui-monospace, monospace";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "right";
+    for (const db of [-36, -24, -18, -12, -6, 0]) {
+      const x = xForDb(db);
+      ctx.strokeStyle = db === 0 ? "#303033" : db === -18 ? "#252527" : "#1e1e20";
+      ctx.beginPath();
+      ctx.moveTo(Math.round(x) + .5, plot.top);
+      ctx.lineTo(Math.round(x) + .5, plot.bottom);
+      ctx.stroke();
+      ctx.fillStyle = "#5b5955";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText(db === 0 ? "0" : `${db}`, x, plot.bottom + 3);
+    }
+    for (let pct = 0; pct <= 100; pct += 25) {
+      const y = yForDrive(pct / 100);
+      ctx.strokeStyle = pct === 0 ? "#303033" : "#1e1e20";
+      ctx.beginPath();
+      ctx.moveTo(plot.left, Math.round(y) + .5);
+      ctx.lineTo(plot.right, Math.round(y) + .5);
+      ctx.stroke();
+      ctx.fillStyle = "#5b5955";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(`${pct}`, plot.left - 4, y);
+    }
+    ctx.fillStyle = "#6a675f";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText("DRIVE %", plot.left + 2, plot.top + 1);
+    ctx.textAlign = "right";
+    ctx.fillText("IN dB", plot.right, plot.bottom + 3);
+
+    // Linear reference: no compression.
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = "#343436";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(xForDb(-36), yForDrive(0));
+    ctx.lineTo(xForDb(0), yForDrive(1));
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const points = [];
+    for (let db = -36; db <= 0; db += 0.25) {
+      const drive = state.compOn
+        ? pulseLevel(db, state.threshold, -6, state.punch)
+        : Math.max(0, Math.min(1, (db + 36) / 36));
+      points.push([xForDb(db), yForDrive(drive)]);
+    }
+    ctx.beginPath();
+    ctx.moveTo(points[0][0], plot.bottom);
+    points.forEach(([x, y]) => ctx.lineTo(x, y));
+    ctx.lineTo(points[points.length - 1][0], plot.bottom);
+    ctx.closePath();
+    const fill = ctx.createLinearGradient(0, plot.top, 0, plot.bottom);
+    fill.addColorStop(0, state.compOn ? "rgba(252,190,17,.10)" : "rgba(120,120,120,.05)");
+    fill.addColorStop(1, "rgba(252,190,17,.015)");
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.beginPath();
+    points.forEach(([x, y], index) => {
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = state.compOn ? "#fcbe11" : "#5c5a52";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Threshold: input level where the light drive starts to lift.
+    const thresholdX = xForDb(state.threshold);
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = "#d9a90f";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(thresholdX, plot.top);
+    ctx.lineTo(thresholdX, plot.bottom);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#d9a90f";
+    ctx.beginPath();
+    ctx.moveTo(thresholdX, plot.top);
+    ctx.lineTo(thresholdX - 3, plot.top + 4);
+    ctx.lineTo(thresholdX + 3, plot.top + 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "#a37d10";
+    ctx.fillText(`TH ${minus(state.threshold)}`, thresholdX + 4, plot.top + 3);
+
+    // Live input → light drive dot.
+    if (state.running) {
+      const x = xForDb(state.level);
+      const y = yForDrive(state.drive);
+      ctx.setLineDash([2, 3]);
+      ctx.strokeStyle = "#3a3a3d";
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, plot.bottom);
+      ctx.moveTo(x, y);
+      ctx.lineTo(plot.left, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const hot = state.level > state.threshold;
+      ctx.beginPath();
+      ctx.arc(x, y, 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = hot ? "#ff6b5e" : "#2dd4bf";
+      ctx.fill();
+      ctx.strokeStyle = "#0b0b0c";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // Right-hand drive meter.
+    const meter = { x: plot.right + 9, w: 7, top: plot.top, bottom: plot.bottom };
+    ctx.fillStyle = "#0c0c0d";
+    ctx.fillRect(meter.x, meter.top, meter.w, meter.bottom - meter.top);
+    ctx.strokeStyle = "#252527";
+    ctx.strokeRect(meter.x + .5, meter.top + .5, meter.w - 1, meter.bottom - meter.top - 1);
+    const meterHeight = (meter.bottom - meter.top) * Math.max(0, Math.min(1, state.drive));
+    const meterFill = ctx.createLinearGradient(0, meter.bottom, 0, meter.top);
+    meterFill.addColorStop(0, "#2dd4bf");
+    meterFill.addColorStop(0.72, "#fcbe11");
+    meterFill.addColorStop(1, "#ff6b5e");
+    ctx.fillStyle = meterFill;
+    ctx.fillRect(meter.x + 1, meter.bottom - meterHeight, meter.w - 2, meterHeight);
+  }
+
+  // ----------------------------------------------------------------- readouts
+  function updateReadouts(now) {
+    const live = state.running && state.compOn;
+    $("dbVal").textContent = live ? `${minus(state.level.toFixed(1))} dB` : `${MINUS}\u221e dB`;
+    const pct = Math.round(state.drive * 100);
+    $("driveVal").textContent = `LIGHT ${pct} %`;
+    $("driveVal").classList.toggle("hot", live && pct > 82);
+    $("driveVal").classList.toggle("warm", live && pct > 50 && pct <= 82);
+    const rms = live ? state.level - 2 : -60;
+    $("inRms").textContent = minus(rms.toFixed(1));
+    $("inPeak").textContent = minus((rms + 4.1).toFixed(1));
+    $("inCrest").textContent = (6.5 + Math.abs(Math.sin(now / 1800)) * 3).toFixed(1);
+    $("inZcr").textContent = (0.08 + Math.abs(Math.sin(now / 2900)) * 0.09).toFixed(2);
+    const gr = live ? Math.max(0, state.level - state.threshold) * 0.34 + 0.3 : 0;
+    $("grVal").textContent = `${gr.toFixed(1)} dB`;
+    const dot = document.querySelector('.knob[data-knob="threshold"] .live');
+    if (dot) {
+      const ratio = Math.max(0, Math.min(1, (state.level + 36) / 36));
+      dot.style.setProperty("--live-angle", `${(-135 + ratio * 270).toFixed(1)}deg`);
+    }
+  }
+  function updateMeters(now) {
+    const t = now / 1000;
+    const output = (index) => {
+      const bulb = BULBS[index];
+      const wobble = 0.72 + 0.28 * Math.sin(t * 2.1 + index * 1.7);
+      return state.running && bulbEnabled(index) && !bulb.mute
+        ? Math.min(1, (0.2 + state.drive * 0.85) * wobble * (0.45 + effectiveDim(index) / 120))
+        : 0;
+    };
+    BULBS.forEach((bulb, index) => {
+      const level = output(index);
+      document.querySelectorAll(`[data-meter="${index}"]`).forEach((bar) => {
+        bar.style.height = `${(level * 100).toFixed(1)}%`;
+      });
+    });
+    GROUPS.forEach((group, groupIndex) => {
+      const level = group.members.length
+        ? group.members.reduce((total, index) => total + output(index), 0) / group.members.length
+        : 0;
+      document.querySelectorAll(`[data-gmeter="${groupIndex}"]`).forEach((bar) => {
+        bar.style.height = `${(level * 100).toFixed(1)}%`;
+      });
+    });
+    const masterLevel = state.running && state.masterOn
+      ? (0.28 + state.drive * 0.72) * (state.master / 100)
+      : 0;
+    $("masterMeter").style.height = `${Math.round(Math.min(1, masterLevel) * 100)}%`;
+  }
+  function updateMapper(now) {
+    const t = now / 1000;
+    document.querySelectorAll(".map-cell.hit").forEach((cell) => {
+      const band = Number(cell.dataset.band);
+      const alpha = state.running && state.compOn
+        ? 0.10 + state.drive * (0.38 + 0.28 * Math.sin(t * 2.4 + band * 0.9))
+        : 0.06;
+      cell.style.setProperty("--a", Math.max(0.05, Math.min(0.82, alpha)).toFixed(2));
+    });
+  }
+
+  // ------------------------------------------------------------------ activity
+  const PERF_POINTS = 120;
+  const perf = { mpv: [], panel: [], ram: [], udp: [] };
+  function initPerf() {
+    for (let index = 0; index < PERF_POINTS; index += 1) {
+      const t = index / 6;
+      perf.mpv.push(8.6 + Math.sin(t) * 1.1 + Math.sin(t * 2.3) * 0.4);
+      perf.panel.push(4.2 + Math.sin(t * 0.8 + 1.1) * 0.7 + Math.sin(t * 2.9) * 0.3);
+      perf.ram.push(478 + Math.sin(t * 0.55) * 8 + Math.sin(t * 1.7) * 3);
+      perf.udp.push(11 + Math.sin(t * 1.4 + 0.6) * 3.5 + Math.sin(t * 3.1) * 1.2);
+    }
+  }
+  function pushPerf() {
+    const last = (series) => series[series.length - 1];
+    perf.mpv.push(Math.max(6, Math.min(18, last(perf.mpv) + (Math.random() - .5) * 1.6)));
+    perf.panel.push(Math.max(2, Math.min(10, last(perf.panel) + (Math.random() - .5) * 0.8)));
+    perf.ram.push(Math.max(420, Math.min(560, last(perf.ram) + (Math.random() - .5) * 4)));
+    perf.udp.push(Math.max(4, Math.min(26, last(perf.udp) + (Math.random() - .5) * 2.4)));
+    for (const series of Object.values(perf)) if (series.length > PERF_POINTS) series.shift();
+    const mpv = Math.round(last(perf.mpv));
+    const panel = Math.round(last(perf.panel));
+    const ram = Math.round(last(perf.ram));
+    const udp = Math.round(last(perf.udp));
+    $("cpuVal").textContent = `${mpv + panel}%`;
+    $("ramVal").textContent = `${ram} MB`;
+    $("udpVal").textContent = `${udp} KB/s`;
+    $("perfMpv").textContent = `${mpv}%`;
+    $("perfPanel").textContent = `${panel}%`;
+    $("perfRam").textContent = String(ram);
+    $("perfUdp").textContent = String(udp);
+  }
+  function drawPerf() {
+    const canvas = $("perfCanvas");
+    const host = canvas.parentElement;
+    const w = host.clientWidth;
+    const h = host.clientHeight;
+    if (!w || !h) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    for (let row = 1; row <= 3; row += 1) {
+      const y = Math.round((row / 4) * h) + .5;
+      ctx.strokeStyle = "#1b1b1d";
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+    const scales = { mpv: 30, panel: 15, ram: 700, udp: 40 };
+    const colors = { mpv: "#e08c82", panel: "#9fcf9f", ram: "#fcbe11", udp: "#b9a0d8" };
+    for (const key of ["mpv", "panel", "ram", "udp"]) {
+      const series = perf[key];
+      ctx.beginPath();
+      series.forEach((value, index) => {
+        const x = (index / (series.length - 1)) * w;
+        const y = h - Math.max(0, Math.min(1, value / scales[key])) * (h - 6) - 2;
+        if (index === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = colors[key];
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      const lastX = w - 1;
+      const lastY = h - Math.max(0, Math.min(1, series[series.length - 1] / scales[key])) * (h - 6) - 2;
+      ctx.beginPath();
+      ctx.arc(lastX - 1, lastY, 1.8, 0, Math.PI * 2);
+      ctx.fillStyle = colors[key];
+      ctx.fill();
+    }
+  }
+
+  // ------------------------------------------------------------------- wiring
+  function setRunning(running) {
+    state.running = running;
+    $("syncState").classList.toggle("live", running);
+    $("syncLabel").textContent = running ? "SYNC LIVE" : "STOPPED";
+    $("syncMeta").textContent = running
+      ? `attach · ${BULBS.filter((bulb) => bulb.on).length} bulbs`
+      : "attach · idle";
+    $("playBtn").classList.toggle("active", running);
+    $("stopBtn").classList.toggle("active", !running);
+    $("activityNote").textContent = running ? "live" : "idle";
+    updateMedia();
+    renderScenes();
+  }
+  function syncDevicePower(device, button, on) {
+    device.classList.toggle("off", !on);
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-pressed", String(on));
+    device.querySelectorAll(".dev-body").forEach((body) => body.classList.toggle("dev-bypassed", !on));
+  }
+  function toggleBulb(index) {
+    const bulb = BULBS[index];
+    bulb.on = !bulb.on;
+    if (index === state.selected) {
+      selectBulb(index);
+    } else {
+      renderLights();
+      renderChannels();
+    }
+    $("syncMeta").textContent = state.running
+      ? `attach · ${BULBS.filter((item) => item.on).length} bulbs`
+      : "attach · idle";
+  }
+
+  $("playBtn").addEventListener("click", () => setRunning(true));
+  $("stopBtn").addEventListener("click", () => setRunning(false));
+  $("eqPower").addEventListener("click", () => {
+    state.eqOn = !state.eqOn;
+    syncDevicePower($("eqDevice"), $("eqPower"), state.eqOn);
+    drawEq();
+  });
+  $("compPower").addEventListener("click", () => {
+    state.compOn = !state.compOn;
+    syncDevicePower($("compDevice"), $("compPower"), state.compOn);
+  });
+
+  $("search").addEventListener("input", filterLights);
+  document.querySelectorAll(".browser-tabs button").forEach((button) => {
+    button.addEventListener("click", () => {
+      document.querySelectorAll(".browser-tabs button").forEach((item) => item.classList.toggle("active", item === button));
+      document.querySelectorAll(".tab-panel").forEach((panel) => panel.classList.toggle("active", panel.dataset.panel === button.dataset.tab));
+    });
+  });
+  $("browseBtn").addEventListener("click", () => $("browser").classList.toggle("open"));
+  $("browserClose").addEventListener("click", () => $("browser").classList.remove("open"));
+  let vfDrag = null;
+  document.addEventListener("pointerdown", (event) => {
+    const vf = event.target.closest(".vf");
+    if (!vf || event.button !== 0) return;
+    event.preventDefault();
+    vf.focus({ preventScroll: true });
+    vfSet(vf, vfFromPointer(vf, event.clientY));
+    vfDrag = vf;
+    const move = (moveEvent) => {
+      if (vfDrag === vf) vfSet(vf, vfFromPointer(vf, moveEvent.clientY));
+    };
+    const end = () => {
+      vfDrag = null;
+      vf.removeEventListener("pointermove", move);
+      vf.removeEventListener("pointerup", end);
+      vf.removeEventListener("pointercancel", end);
+    };
+    try { vf.setPointerCapture(event.pointerId); } catch (_) { /* synthetic events */ }
+    vf.addEventListener("pointermove", move);
+    vf.addEventListener("pointerup", end);
+    vf.addEventListener("pointercancel", end);
+  });
+  document.addEventListener("dblclick", (event) => {
+    const vf = event.target.closest(".vf");
+    if (!vf) return;
+    event.preventDefault();
+    vfSet(vf, vf.dataset.reset);
+  });
+  document.addEventListener("keydown", (event) => {
+    const vf = event.target.closest?.(".vf");
+    if (!vf) return;
+    const min = Number(vf.dataset.min);
+    const max = Number(vf.dataset.max);
+    const step = Number(vf.dataset.step) || 1;
+    const current = Number(vf.dataset.value);
+    const span = max - min;
+    let next = null;
+    if (event.key === "ArrowUp" || event.key === "ArrowRight") next = current + step * (event.shiftKey ? 10 : 1);
+    else if (event.key === "ArrowDown" || event.key === "ArrowLeft") next = current - step * (event.shiftKey ? 10 : 1);
+    else if (event.key === "Home") next = min;
+    else if (event.key === "End") next = max;
+    else if (event.key === "PageUp") next = current + span / 10;
+    else if (event.key === "PageDown") next = current - span / 10;
+    else return;
+    event.preventDefault();
+    vfSet(vf, next);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") $("browser").classList.remove("open");
+    if (event.target.closest(".vf, input, select")) return;
+    if (event.code === "Space") {
+      event.preventDefault();
+      setRunning(!state.running);
+    }
+    if (["1", "2", "3"].includes(event.key)) selectBulb(Number(event.key) - 1);
+    if (event.key.toLowerCase() === "s") {
+      state.eqAudition = !state.eqAudition;
+      $("eqAudition").classList.toggle("on", state.eqAudition);
+      $("eqAudition").setAttribute("aria-pressed", String(state.eqAudition));
+      drawEq();
+    }
+  });
+
+  $("lightList").addEventListener("click", (event) => {
+    const power = event.target.closest("[data-power]");
+    if (power) {
+      event.stopPropagation();
+      toggleBulb(Number(power.dataset.power));
+      return;
+    }
+    const head = event.target.closest(".group-row");
+    if (head) {
+      const group = GROUPS[Number(head.dataset.group)];
+      group.collapsed = !group.collapsed;
+      renderLights();
+      renderChannels();
+      return;
+    }
+    const row = event.target.closest(".light-row");
+    if (row) selectBulb(Number(row.dataset.index));
+  });
+  $("lightList").addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const head = event.target.closest(".group-row");
+    if (head) {
+      event.preventDefault();
+      const group = GROUPS[Number(head.dataset.group)];
+      group.collapsed = !group.collapsed;
+      renderLights();
+      renderChannels();
+      return;
+    }
+    const row = event.target.closest(".light-row");
+    if (!row) return;
+    event.preventDefault();
+    selectBulb(Number(row.dataset.index));
+  });
+  $("groupList").addEventListener("click", (event) => {
+    const fold = event.target.closest("[data-bgfold]");
+    if (fold) {
+      const group = GROUPS[Number(fold.dataset.bgfold)];
+      group.collapsed = !group.collapsed;
+      renderGroups();
+      renderLights();
+      renderChannels();
+      return;
+    }
+    const power = event.target.closest("[data-bgpower]");
+    if (power) {
+      const group = GROUPS[Number(power.dataset.bgpower)];
+      group.on = !group.on;
+      renderGroups();
+      renderChannels();
+      renderLights();
+      return;
+    }
+    const solo = event.target.closest("[data-bgsolo]");
+    if (solo) {
+      const group = GROUPS[Number(solo.dataset.bgsolo)];
+      group.solo = !group.solo;
+      renderGroups();
+      renderChannels();
+      return;
+    }
+    const mute = event.target.closest("[data-bgmute]");
+    if (mute) {
+      const group = GROUPS[Number(mute.dataset.bgmute)];
+      group.mute = !group.mute;
+      renderGroups();
+      renderChannels();
+      return;
+    }
+    const member = event.target.closest("[data-bgselect]");
+    if (member) selectBulb(Number(member.dataset.bgselect));
+  });
+  $("groupList").addEventListener("input", (event) => {
+    const fader = event.target.closest("[data-bgdim]");
+    if (!fader) return;
+    syncGroupDim(Number(fader.dataset.bgdim), fader.value, fader);
+  });
+  $("quickScenes").addEventListener("click", (event) => {
+    const row = event.target.closest("[data-quick-scene]");
+    if (!row) return;
+    applyScene(Number(row.dataset.quickScene));
+  });
+  $("quickGroups").addEventListener("input", (event) => {
+    const fader = event.target.closest("[data-qgdim]");
+    if (!fader) return;
+    syncGroupDim(Number(fader.dataset.qgdim), fader.value, fader);
+  });
+  $("quickGroups").addEventListener("click", (event) => {
+    const solo = event.target.closest("[data-qgsolo]");
+    if (solo) {
+      const group = GROUPS[Number(solo.dataset.qgsolo)];
+      group.solo = !group.solo;
+      renderGroups();
+      renderChannels();
+      return;
+    }
+    const mute = event.target.closest("[data-qgmute]");
+    if (mute) {
+      const group = GROUPS[Number(mute.dataset.qgmute)];
+      group.mute = !group.mute;
+      renderGroups();
+      renderChannels();
+    }
+  });
+  $("channelList").addEventListener("click", (event) => {
+    const collapse = event.target.closest("[data-gcollapse]");
+    if (collapse) {
+      const group = GROUPS[Number(collapse.dataset.gcollapse)];
+      group.collapsed = !group.collapsed;
+      renderChannels();
+      renderLights();
+      return;
+    }
+    const gpower = event.target.closest("[data-gpower]");
+    if (gpower) {
+      const group = GROUPS[Number(gpower.dataset.gpower)];
+      group.on = !group.on;
+      renderChannels();
+      renderGroups();
+      return;
+    }
+    const gsolo = event.target.closest("[data-gsolo]");
+    if (gsolo) {
+      const group = GROUPS[Number(gsolo.dataset.gsolo)];
+      group.solo = !group.solo;
+      renderChannels();
+      renderGroups();
+      return;
+    }
+    const gmute = event.target.closest("[data-gmute]");
+    if (gmute) {
+      const group = GROUPS[Number(gmute.dataset.gmute)];
+      group.mute = !group.mute;
+      renderChannels();
+      renderGroups();
+      return;
+    }
+    const power = event.target.closest("[data-power]");
+    if (power) return toggleBulb(Number(power.dataset.power));
+    const solo = event.target.closest("[data-solo]");
+    if (solo) {
+      const bulb = BULBS[Number(solo.dataset.solo)];
+      bulb.solo = !bulb.solo;
+      solo.classList.toggle("on", bulb.solo);
+      solo.setAttribute("aria-pressed", String(bulb.solo));
+      return;
+    }
+    const mute = event.target.closest("[data-mute]");
+    if (mute) {
+      const bulb = BULBS[Number(mute.dataset.mute)];
+      bulb.mute = !bulb.mute;
+      mute.classList.toggle("on", bulb.mute);
+      mute.setAttribute("aria-pressed", String(bulb.mute));
+      renderScenes();
+      return;
+    }
+    if (event.target.closest("input, button")) return;
+    const channel = event.target.closest(".channel.child");
+    if (channel) selectBulb(Number(channel.dataset.index));
+  });
+  $("channelList").addEventListener("input", (event) => {
+    const groupFader = event.target.closest("[data-gdim]");
+    if (groupFader) {
+      syncGroupDim(Number(groupFader.dataset.gdim), groupFader.value, groupFader);
+      return;
+    }
+    const fader = event.target.closest("[data-dim]");
+    if (!fader) return;
+    const index = Number(fader.dataset.dim);
+    BULBS[index].dim = Number(fader.value);
+    const value = document.querySelector(`[data-val="${index}"]`);
+    if (value) value.textContent = fader.value;
+    if (index === state.selected) {
+      $("bulbDim").value = fader.value;
+      $("bulbDimOut").textContent = fader.value;
+    }
+  });
+  $("masterFader").addEventListener("input", (event) => {
+    state.master = Number(event.target.value);
+    $("masterVal").textContent = String(state.master);
+  });
+  $("masterPower").addEventListener("click", (event) => {
+    state.masterOn = !state.masterOn;
+    event.currentTarget.classList.toggle("on", state.masterOn);
+    event.currentTarget.setAttribute("aria-pressed", String(state.masterOn));
+  });
+  $("bulbDim").addEventListener("input", (event) => {
+    const bulb = BULBS[state.selected];
+    bulb.dim = Number(event.target.value);
+    $("bulbDimOut").textContent = event.target.value;
+    const value = document.querySelector(`[data-val="${state.selected}"]`);
+    if (value) value.textContent = event.target.value;
+    const fader = document.querySelector(`[data-dim="${state.selected}"]`);
+    if (fader) vfSet(fader, event.target.value, false);
+  });
+  $("bulbPower").addEventListener("click", () => toggleBulb(state.selected));
+  $("identify").addEventListener("click", (event) => {
+    const button = event.currentTarget;
+    button.textContent = "Flashing…";
+    button.disabled = true;
+    window.setTimeout(() => {
+      button.textContent = "Identify";
+      button.disabled = false;
+    }, 900);
+  });
+  $("groupJump").addEventListener("click", () => {
+    const tab = document.querySelector('.browser-tabs [data-tab="rooms"]');
+    if (tab) tab.click();
+    $("browser").classList.add("open");
+  });
+  $("stopScenes").addEventListener("click", () => applyScene(-1));
+  $("strength").addEventListener("input", (event) => {
+    $("strengthOut").textContent = event.target.value;
+  });
+  $("brightness").addEventListener("input", (event) => {
+    $("brightnessVal").textContent = event.target.value;
+  });
+  $("vibrance").addEventListener("input", (event) => {
+    $("vibranceVal").textContent = `${(Number(event.target.value) / 10).toFixed(1)}\u00d7`;
+  });
+  $("scanBtn").addEventListener("click", (event) => {
+    const button = event.currentTarget;
+    button.textContent = "Scanning…";
+    button.disabled = true;
+    window.setTimeout(() => {
+      button.textContent = "Scan";
+      button.disabled = false;
+    }, 1100);
+  });
+
+  // ---- EQ band strip ------------------------------------------------------
+  function eqRefreshCounts() {
+    const active = state.bands.filter((band) => band.enabled !== false).length;
+    $("eqAssign").textContent = `${state.bands.length} bands · ${active} active`;
+  }
+  function selectBand(index) {
+    if (!state.bands[index]) return;
+    state.selectedBand = index;
+    state.bands.forEach((_, itemIndex) => syncBandDom(itemIndex));
+    updateDetail();
+    drawEq();
+  }
+  function setBandEnabled(index, enabled) {
+    const band = state.bands[index];
+    if (!band) return;
+    band.enabled = Boolean(enabled);
+    if (band.enabled) state.selectedBand = index;
+    syncBandDom(index);
+    eqRefreshCounts();
+    updateDetail();
+    drawEq();
+  }
+  function cycleBandType(index) {
+    const band = state.bands[index];
+    if (!band) return;
+    const current = EQ_TYPES.indexOf(band.type);
+    band.type = EQ_TYPES[(current + 1 + EQ_TYPES.length) % EQ_TYPES.length];
+    if (!bandAllowsGain(band)) band.gain = 0;
+    syncBandDom(index);
+    selectBand(index);
+  }
+  function cycleBandSlope(index) {
+    const band = state.bands[index];
+    if (!band) return;
+    const slopes = [12, 24, 36, 48];
+    const current = slopes.indexOf(Number(band.slope));
+    band.slope = slopes[(current + 1 + slopes.length) % slopes.length];
+    syncBandDom(index);
+    selectBand(index);
+  }
+  let bandDrag = null;
+  $("eqBands").addEventListener("pointerdown", (event) => {
+    const column = event.target.closest(".eq-band");
+    if (!column) return;
+    const index = Number(column.dataset.index);
+    selectBand(index);
+    if (event.target.closest("button")) return;
+    const band = state.bands[index];
+    bandDrag = {
+      index,
+      startX: event.clientX,
+      startY: event.clientY,
+      startFreq: band.freq,
+      startGain: Number(band.gain) || 0,
+      gainMode: bandAllowsGain(band),
+    };
+    try { column.setPointerCapture(event.pointerId); } catch { /* synthetic pointer */ }
+    event.preventDefault();
+  });
+  window.addEventListener("pointermove", (event) => {
+    if (!bandDrag) return;
+    const { index, startX, startY, startFreq, startGain, gainMode } = bandDrag;
+    const band = state.bands[index];
+    if (!band) return;
+    const fine = event.shiftKey ? 0.2 : 1;
+    if (gainMode) {
+      band.gain = Math.max(-18, Math.min(18, Math.round((startGain + (startY - event.clientY) * 0.14 * fine) * 10) / 10));
+    } else {
+      band.freq = Math.max(20, Math.min(20000, startFreq * Math.pow(2, ((event.clientX - startX) / 90) * fine)));
+    }
+    syncBandDom(index);
+    updateDetail();
+    drawEq();
+  });
+  window.addEventListener("pointerup", () => { bandDrag = null; });
+  window.addEventListener("pointercancel", () => { bandDrag = null; });
+  $("eqBands").addEventListener("click", (event) => {
+    const column = event.target.closest(".eq-band");
+    if (!column) return;
+    const index = Number(column.dataset.index);
+    if (event.target.closest(".band-power")) {
+      setBandEnabled(index, state.bands[index].enabled === false);
+      return;
+    }
+    if (event.target.closest(".type-btn")) {
+      cycleBandType(index);
+      return;
+    }
+    if (event.target.closest(".slope-btn")) {
+      cycleBandSlope(index);
+      return;
+    }
+    selectBand(index);
+  });
+  $("eqBands").addEventListener("dblclick", (event) => {
+    if (event.target.closest("button")) return;
+    const column = event.target.closest(".eq-band");
+    if (!column) return;
+    const index = Number(column.dataset.index);
+    setBandEnabled(index, state.bands[index].enabled === false);
+  });
+  $("eqBands").addEventListener("keydown", (event) => {
+    const column = event.target.closest(".eq-band");
+    if (!column) return;
+    const index = Number(column.dataset.index);
+    const band = state.bands[index];
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      selectBand(index);
+      return;
+    }
+    if (event.key === "p" || event.key === "P") {
+      event.preventDefault();
+      setBandEnabled(index, band.enabled === false);
+      return;
+    }
+    const fine = event.shiftKey ? 0.2 : 1;
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      const direction = event.key === "ArrowRight" ? 1 : -1;
+      band.freq = Math.max(20, Math.min(20000, band.freq * Math.pow(2, 0.12 * direction * fine)));
+    } else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && bandAllowsGain(band)) {
+      event.preventDefault();
+      const direction = event.key === "ArrowUp" ? 1 : -1;
+      band.gain = Math.max(-18, Math.min(18, Math.round((band.gain + 0.5 * direction * fine) * 10) / 10));
+    } else {
+      return;
+    }
+    selectBand(index);
+  });
+
+  // ---- EQ graph: direct node manipulation ---------------------------------
+  function eqPoint(event) {
+    const rect = $("eqCanvas").getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+  function eqHitNode(x, y) {
+    let best = null;
+    let bestDistance = 13 * 13;
+    for (const node of state.eqNodes || []) {
+      const distance = (node.x - x) ** 2 + (node.y - y) ** 2;
+      if (distance < bestDistance) {
+        best = node;
+        bestDistance = distance;
+      }
+    }
+    return best;
+  }
+  let eqGraphDrag = null;
+  const eqCanvas = $("eqCanvas");
+  eqCanvas.addEventListener("pointerdown", (event) => {
+    const { x, y } = eqPoint(event);
+    const node = eqHitNode(x, y);
+    if (!node) return;
+    const band = state.bands[node.index];
+    selectBand(node.index);
+    eqGraphDrag = {
+      index: node.index,
+      startX: x,
+      startY: y,
+      startFreq: band.freq,
+      startGain: Number(band.gain) || 0,
+      startQ: Number(band.q) || 1.4,
+      mode: event.altKey ? "q" : "xy",
+    };
+    try { eqCanvas.setPointerCapture(event.pointerId); } catch { /* synthetic pointer */ }
+    eqCanvas.style.cursor = "grabbing";
+    event.preventDefault();
+  });
+  window.addEventListener("pointermove", (event) => {
+    if (!eqGraphDrag) return;
+    const band = state.bands[eqGraphDrag.index];
+    if (!band) return;
+    const { x, y } = eqPoint(event);
+    const fine = event.shiftKey ? 0.2 : 1;
+    if (eqGraphDrag.mode === "q") {
+      if (EQ_CUT_TYPES.has(band.type)) return;
+      const factor = Math.pow(1.012, (x - eqGraphDrag.startX) * fine);
+      band.q = Math.max(0.1, Math.min(18, Math.round(eqGraphDrag.startQ * factor * 100) / 100));
+    } else {
+      const rawFreq = bandFreqByX(x);
+      band.freq = fine < 1
+        ? eqGraphDrag.startFreq * Math.pow(rawFreq / eqGraphDrag.startFreq, fine)
+        : rawFreq;
+      band.freq = Math.max(20, Math.min(20000, band.freq));
+      if (bandAllowsGain(band)) {
+        const rawGain = bandGainByY(y);
+        const gain = fine < 1 ? eqGraphDrag.startGain + (rawGain - eqGraphDrag.startGain) * fine : rawGain;
+        band.gain = Math.max(-18, Math.min(18, Math.round(gain * 10) / 10));
+      }
+    }
+    syncBandDom(eqGraphDrag.index);
+    updateDetail();
+    drawEq();
+  });
+  window.addEventListener("pointerup", () => {
+    if (!eqGraphDrag) return;
+    eqGraphDrag = null;
+    eqCanvas.style.cursor = "crosshair";
+  });
+  window.addEventListener("pointercancel", () => {
+    eqGraphDrag = null;
+    eqCanvas.style.cursor = "crosshair";
+  });
+  eqCanvas.addEventListener("wheel", (event) => {
+    const { x, y } = eqPoint(event);
+    const node = eqHitNode(x, y);
+    if (!node) return;
+    const band = state.bands[node.index];
+    if (!band || EQ_CUT_TYPES.has(band.type)) return;
+    event.preventDefault();
+    const delta = event.deltaY < 0 ? 1 : -1;
+    band.q = Math.max(0.1, Math.min(18, Math.round(band.q * Math.pow(1.08, delta) * 100) / 100));
+    selectBand(node.index);
+  }, { passive: false });
+  eqCanvas.addEventListener("dblclick", (event) => {
+    const { x, y } = eqPoint(event);
+    const node = eqHitNode(x, y);
+    if (node) {
+      setBandEnabled(node.index, false);
+      return;
+    }
+    const index = state.bands.findIndex((band) => band.enabled === false);
+    if (index < 0) return;
+    const band = state.bands[index];
+    band.enabled = true;
+    band.type = "bell";
+    band.freq = Math.max(20, Math.min(20000, Math.round(bandFreqByX(x) * 10) / 10));
+    band.gain = Math.max(-18, Math.min(18, Math.round(bandGainByY(y) * 2) / 2));
+    band.q = 1.4;
+    syncBandDom(index);
+    eqRefreshCounts();
+    selectBand(index);
+  });
+  eqCanvas.addEventListener("pointermove", (event) => {
+    if (eqGraphDrag) return;
+    const { x, y } = eqPoint(event);
+    eqCanvas.style.cursor = eqHitNode(x, y) ? "grab" : "crosshair";
+  });
+  eqCanvas.addEventListener("pointerleave", () => {
+    if (!eqGraphDrag) eqCanvas.style.cursor = "crosshair";
+  });
+
+  // ---- Contextual Freq / Gain / Q knobs -----------------------------------
+  const EQ_KNOB_RESET = { freq: 1000, gain: 0, q: 1.4 };
+  let eqKnobDrag = null;
+  function eqKnobBlocked(key, band) {
+    return (key === "gain" && !bandAllowsGain(band)) || (key === "q" && EQ_CUT_TYPES.has(band.type));
+  }
+  function eqKnobApply(key, value) {
+    const band = state.bands[state.selectedBand];
+    if (!band || eqKnobBlocked(key, band)) return;
+    const knob = document.querySelector(`.eq-knob[data-eqknob="${key}"]`);
+    const min = Number(knob.dataset.min);
+    const max = Number(knob.dataset.max);
+    let next = Math.max(min, Math.min(max, value));
+    if (key === "q") next = Math.round(next * 100) / 100;
+    else next = Math.round(next * 10) / 10;
+    band[key] = next;
+    syncBandDom(state.selectedBand);
+    updateDetail();
+    drawEq();
+  }
+  function parseEqNumeric(key, text) {
+    const raw = String(text).trim().toLowerCase().replace(",", ".");
+    const match = raw.match(/-?\d*\.?\d+/);
+    if (!match) return null;
+    let value = parseFloat(match[0]);
+    if (!Number.isFinite(value)) return null;
+    if (key === "freq" && /k/.test(raw)) value *= 1000;
+    return value;
+  }
+  function eqNumericEntry(key, anchor) {
+    const band = state.bands[state.selectedBand];
+    if (!band || eqKnobBlocked(key, band)) return;
+    if (document.querySelector(".eq-num-input")) return;
+    const knob = anchor.closest(".eq-knob");
+    const input = document.createElement("input");
+    input.className = "eq-num-input";
+    input.type = "text";
+    input.inputMode = "decimal";
+    input.value = key === "freq"
+      ? String(Math.round(band.freq))
+      : key === "gain"
+        ? Number(band.gain).toFixed(1)
+        : Number(band.q).toFixed(2);
+    knob.append(input);
+    input.focus();
+    input.select();
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      const value = parseEqNumeric(key, input.value);
+      input.remove();
+      if (commit && value != null) eqKnobApply(key, value);
+    };
+    input.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Enter") {
+        event.preventDefault();
+        finish(true);
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener("blur", () => finish(true));
+    input.addEventListener("pointerdown", (event) => event.stopPropagation());
+  }
+  document.querySelectorAll(".eq-knob").forEach((knob) => {
+    const key = knob.dataset.eqknob;
+    knob.addEventListener("pointerdown", (event) => {
+      const band = state.bands[state.selectedBand];
+      if (!band || eqKnobBlocked(key, band)) return;
+      try { knob.setPointerCapture(event.pointerId); } catch { /* synthetic pointer */ }
+      eqKnobDrag = {
+        key,
+        startY: event.clientY,
+        start: Number(band[key]) || 0,
+        min: Number(knob.dataset.min),
+        max: Number(knob.dataset.max),
+        log: knob.dataset.log === "1",
+      };
+      event.preventDefault();
+    });
+    knob.addEventListener("dblclick", (event) => {
+      if (event.target.closest("output")) return;
+      eqKnobApply(key, EQ_KNOB_RESET[key]);
+    });
+    knob.addEventListener("wheel", (event) => {
+      const band = state.bands[state.selectedBand];
+      if (!band || eqKnobBlocked(key, band)) return;
+      event.preventDefault();
+      const step = Number(knob.dataset.step || 1) * (event.shiftKey ? 0.2 : 1);
+      const delta = event.deltaY < 0 ? 1 : -1;
+      eqKnobApply(key, key === "freq" ? band.freq * Math.pow(1.06, delta * (event.shiftKey ? 0.25 : 1)) : band[key] + step * delta);
+    }, { passive: false });
+    knob.addEventListener("keydown", (event) => {
+      const band = state.bands[state.selectedBand];
+      if (!band || eqKnobBlocked(key, band)) return;
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      event.preventDefault();
+      const delta = (event.key === "ArrowUp" ? 1 : -1) * (event.shiftKey ? 5 : 1);
+      eqKnobApply(key, key === "freq" ? band.freq * Math.pow(1.06, delta * 0.25) : band[key] + Number(knob.dataset.step || 1) * delta);
+    });
+    const output = knob.querySelector("output");
+    output.addEventListener("dblclick", (event) => {
+      event.stopPropagation();
+      eqNumericEntry(key, output);
+    });
+  });
+  window.addEventListener("pointermove", (event) => {
+    if (!eqKnobDrag) return;
+    const { key, startY, start, min, max, log } = eqKnobDrag;
+    const travel = ((startY - event.clientY) / 130) * (event.shiftKey ? 0.2 : 1);
+    eqKnobApply(key, log ? start * Math.pow(max / min, travel) : start + travel * (max - min));
+  });
+  window.addEventListener("pointerup", () => { eqKnobDrag = null; });
+  window.addEventListener("pointercancel", () => { eqKnobDrag = null; });
+
+  // ---- Global panel: mode, A/B memory, adaptive, audition, scale, output ---
+  function eqSnapshot() {
+    return state.bands.map((band) => ({ ...band }));
+  }
+  function eqRecallMemory(target) {
+    if (target === state.eqMemory) return;
+    const snapshot = eqSnapshot();
+    if (state.eqMemory === "A") state.eqMemA = snapshot;
+    else state.eqMemB = snapshot;
+    const restore = target === "A" ? state.eqMemA : state.eqMemB;
+    if (restore) state.bands = restore.map((band) => ({ ...band }));
+    state.eqMemory = target;
+    document.querySelectorAll("[data-ab]").forEach((button) => button.classList.toggle("on", button.dataset.ab === target));
+    renderEqBands();
+    state.selectedBand = Math.min(state.selectedBand, state.bands.length - 1);
+    updateDetail();
+    drawEq();
+  }
+  document.querySelectorAll("[data-ab]").forEach((button) => {
+    button.addEventListener("click", () => eqRecallMemory(button.dataset.ab));
+  });
+  $("eqMode").addEventListener("change", (event) => {
+    state.eqMode = event.target.value;
+    updateDetail();
+    drawEq();
+  });
+  $("eqAdaptive").addEventListener("click", () => {
+    state.eqAdaptive = !state.eqAdaptive;
+    $("eqAdaptive").classList.toggle("on", state.eqAdaptive);
+    $("eqAdaptive").setAttribute("aria-pressed", String(state.eqAdaptive));
+    drawEq();
+  });
+  $("eqAudition").addEventListener("click", () => {
+    state.eqAudition = !state.eqAudition;
+    $("eqAudition").classList.toggle("on", state.eqAudition);
+    $("eqAudition").setAttribute("aria-pressed", String(state.eqAudition));
+    drawEq();
+  });
+  $("eqScale").addEventListener("input", (event) => {
+    state.eqScale = Number(event.target.value);
+    $("eqScaleOut").textContent = `${state.eqScale}%`;
+    drawEq();
+  });
+  $("eqOutput").addEventListener("input", (event) => {
+    state.eqOutput = Number(event.target.value);
+    $("eqOutOut").textContent = `${state.eqOutput >= 0 ? "+" : minus("")}${minus(state.eqOutput.toFixed(1))} dB`;
+  });
+
+  document.querySelectorAll("[data-count]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.bandCount = Number(button.dataset.count);
+      state.selectedBand = Math.min(state.selectedBand, state.bandCount - 1);
+      document.querySelectorAll("[data-count]").forEach((item) => item.classList.toggle("on", item === button));
+      renderEq();
+    });
+  });
+  $("eqDetect").addEventListener("change", (event) => {
+    const active = state.bands.filter((band) => band.enabled !== false).length;
+    $("eqAssign").textContent = event.target.checked
+      ? `${state.bands.length} bands · detect active`
+      : `${state.bands.length} bands · ${active} active`;
+  });
+  $("compPreset").addEventListener("change", (event) => {
+    const preset = event.target.value;
+    const presets = {
+      "SSL bus": { threshold: -24, punch: 2.2, attack: 10, release: 120 },
+      "API 2500": { threshold: -20, punch: 2.8, attack: 30, release: 300 },
+      "Hybrid": { threshold: -18, punch: 3, attack: 1, release: 55 },
+    };
+    if (presets[preset]) Object.assign(state, presets[preset]);
+    syncKnobs();
+  });
+  $("compAuto").addEventListener("change", () => {});
+  $("reactionSelect").addEventListener("change", (event) => {
+    const audio = event.target.value.startsWith("VU") || event.target.value.startsWith("Beat");
+    $("reactTag").textContent = audio ? "AUDIO" : "VIDEO";
+    $("reactTag").style.color = audio ? "var(--teal)" : "var(--muted)";
+  });
+  $("colorMode").addEventListener("change", (event) => {
+    $("colorModeTag").textContent = event.target.value.split(" ")[0].toUpperCase();
+  });
+  $("sampling").addEventListener("change", (event) => {
+    $("samplingTag").textContent = event.target.value.split(" ")[0].toUpperCase();
+  });
+  const toggleSwitch = (element) => {
+    const on = !element.classList.contains("on");
+    element.classList.toggle("on", on);
+    element.setAttribute("aria-checked", String(on));
+  };
+  $("autoLux").addEventListener("click", () => toggleSwitch($("autoLux")));
+  $("whiteLeds").addEventListener("click", () => toggleSwitch($("whiteLeds")));
+
+  $("sceneBoard").addEventListener("click", (event) => {
+    const target = event.target.closest("[data-scene]");
+    if (!target) return;
+    const row = Number(target.dataset.scene);
+    if (target.dataset.bulbScene !== undefined) {
+      applyGroupScene(groupOf(Number(target.dataset.bulbScene)), row);
+      return;
+    }
+    if (target.dataset.groupScene !== undefined) {
+      applyGroupScene(Number(target.dataset.groupScene), row);
+      return;
+    }
+    applyScene(row);
+  });
+  $("sceneList").addEventListener("click", (event) => {
+    const target = event.target.closest("[data-scene]");
+    if (!target) return;
+    applyScene(Number(target.dataset.scene));
+  });
+  $("palette").addEventListener("click", (event) => {
+    const chip = event.target.closest("i");
+    if (!chip) return;
+    document.querySelectorAll("#palette i").forEach((item) => item.classList.toggle("active", item === chip));
+  });
+
+  window.addEventListener("resize", () => {
+    window.requestAnimationFrame(() => {
+      drawEq();
+      drawPerf();
+    });
+  });
+
+  // --------------------------------------------------------------------- boot
+  state.masterOn = true;
+  initPerf();
+  renderLights();
+  renderScenes();
+  renderSceneList();
+  renderChannels();
+  vfInit(document);
+  renderPalette();
+  renderEq();
+  syncKnobs();
+  syncDevicePower($("eqDevice"), $("eqPower"), true);
+  syncDevicePower($("compDevice"), $("compPower"), true);
+  drawScope();
+  updateReadouts(performance.now());
+  updateMeters(performance.now());
+  updateSpec(performance.now());
+  drawPerf();
+  setRunning(true);
+
+  let lastPerf = 0;
+  function frame(now) {
+    if (now - lastSample > 50) {
+      state.level = state.running && state.compOn ? sampleLevel(now) : -36;
+      lastSample = now;
+    }
+    state.drive = state.running && state.compOn
+      ? pulseLevel(state.level, state.threshold, -6, state.punch)
+      : 0;
+    drawScope();
+    drawEq();
+    updateReadouts(now);
+    updateMeters(now);
+    updateMapper(now);
+    updateSpec(now);
+    if (now - lastPerf > 500) {
+      pushPerf();
+      drawPerf();
+      lastPerf = now;
+    }
+    window.requestAnimationFrame(frame);
+  }
+  window.requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

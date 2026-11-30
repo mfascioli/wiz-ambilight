@@ -47,10 +47,10 @@ involved.
 - **Two sources, one panel.** Launch a video from the panel, or attach it to an
   mpv you started normally.
 - **The bulbs are yours.** The panel is also a small WiZ remote: power,
-  brightness, white temperature, RGB/hex colors, WiZ scenes, rooms and saved
-  colors, without starting Ambilight. **Direct control** shows the target's
-  metered draw when the firmware reports it, and an opt-in **White LEDs**
-  switch sends the grey part of each color on the dedicated white LEDs.
+  brightness, white temperature, RGB/hex colors, WiZ scenes, user-made groups
+  and saved colors, without starting Ambilight. The **Inspector** shows the
+  target's metered draw when the firmware reports it, and an opt-in **White
+  LEDs** switch sends the grey part of each color on the dedicated white LEDs.
 - **Multi-bulb layouts.** Left/right, top/bottom, thirds, whole-frame, or
   explicitly chosen zones per bulb.
 - **Reactive modes.** Beyond plain color: equalize room brightness, flash on
@@ -104,15 +104,19 @@ Attach mode is the only exception: it needs a one-time Lua copy, explained in
 
 ### First run
 
-1. With the panel open, press **Scan network**, tick the bulbs you want, and
-   name them.
-2. In **Look**, pick a layout, a style (the default `hue` is a good start) and a
-   reaction (the default `color` is classic Ambilight). Leave **Sampling** on
-   `auto`.
-3. In **Session**, choose **Launch a video** and pick a file — or **Attach to
-   mpv** after the one-time script install — then press **Start Ambilight**.
-4. Collapse **Direct control** and **Activity**; they start closed and are not
-   needed for normal playback.
+1. With the panel open, press **Scan** in the **Browser**, name the bulbs and
+   tick the ones to include in the sync.
+2. In **Look** (right column), pick a style (the default `hue` is a good start)
+   and a reaction (the default `color` is classic Ambilight). Leave the capture
+   preset on `auto`.
+3. Optional: in the **Groups** tab, create a group, name it, give it a colour
+   and tick its bulbs. The group gets a **Mixer** channel whose trim multiplies
+   each bulb's dim.
+4. In **Session**, choose **Launch a video** and pick a file in **Look** — or
+   choose **Attach** after the one-time script install — then press **Start**
+   (▶) in the transport.
+5. Drag the **Mixer** faders or the **Inspector** dimming to set the light
+   level; the **Activity** panel below the inspector shows the live cost.
 
 The bulbs keep the last color when playback ends. To switch them off instead,
 use `--on-exit off` from the [command line reference](docs/cli.md).
@@ -125,21 +129,28 @@ control and scripting — are in [`docs/cli.md`](docs/cli.md).
 ![Panel banner: local only — 127.0.0.1, a per-run token and a strict CSP](assets/panel.png)
 
 The panel is the normal interface. It scans the LAN, lists every bulb it finds,
-and keeps the first screen focused on the three things a session needs:
+and fits the whole session on one screen — transport, browser, session board,
+device rack, inspector and mixer — filling a 1920×1080 display without page
+scrolling:
 
-| Section | What it does |
+| Area | What it does |
 | --- | --- |
-| **Lights** | Filter by name, IP or model; **All** / **None**; **Scan network**; name bulbs and see IP, online state, model and MAC; assign a zone per bulb or pick a layout; preview the zone on each row; include or exclude a bulb from the sync; **Identify** to flash a bulb; two-step **Forget** to remove a stale row from `lights.json` without touching the bulb; create **rooms** and pick their members. The **Install script** banner appears when attach mode needs the Lua copy. |
-| **Session** | Choose **Attach to mpv** or **Launch a video**; start, restart or stop the sync; choose a file with **Browse**; follow the session state. |
-| **Look** | **Reaction** (Video / Audio groups), reaction strength, profile or dynamics, target luma, audio color mode and its swatches or two-color row, **Capture & fade preset**, **Brightness**, **Vibrance**, **Sampling**, **Layout**, manual read fps / sample columns / block average / frame source, a **White LEDs** switch and a dry-run switch that apply to the sync. Audio modes add the dynamics and graphic-EQ strips. |
-| **Direct control** | Target all bulbs, a room or one bulb; power with the target's metered draw when the firmware reports it, brightness, white temperature, color picker / **hex**, WiZ scenes and scene speed; save a color, reapply a saved color, and save or reapply a **scene** (a saved look). It starts collapsed and is a remote, not the normal path. |
-| **Activity** | Live CPU, RAM and WiZ UDP chart for mpv and the panel, plus the video and capture resolution, read fps, process count and a clearable log. It starts collapsed. |
+| **Transport** | Status square, **Browse**, sync state, stop/start, media name and mode, live CPU/RAM/UDP, the demo and version badges, and **Quit** (stops the sync and closes the panel). |
+| **Browser** | **Lights**, **Groups**, **Scenes** and **Colors** tabs behind one search field. Name and include bulbs, assign zones, **Identify**, two-step **Forget**; create, colour and fill **groups** with their members; launch or delete saved scenes and colors; **Scan**. |
+| **Session** | The **scenes × groups × bulbs** clip board: capture the current look, launch a scene into one group or all bulbs, and clear the playing state. |
+| **EQ** | The parametric device: 2–16 bands, draggable numbered nodes, wheel/Alt-drag Q, Shift fine, double-click to add or mute, **Detect active bands**, **Adapt Q**, **Audition**, **Scale**, panel-side A/B memory, and display-only **Output** / processing mode. Bypass keeps the plan and runs every filter through `anull`. |
+| **Dynamics** | The light-drive gate: a scrolling transfer timeline, a red drive curtain, a draggable threshold, and Threshold/Punch/Attack/Release knobs. It shapes the bulbs only and never touches mpv's audio. |
+| **Mapper** | A read-only **bands → bulbs** grid showing the spread, explicit lamp assignments and solo overrides. |
+| **Inspector** | The selected bulb: power, dimming, colour, zone, group, sync inclusion, **Forget**, RSSI/firmware/model, plus metered draw. |
+| **Look** | Source mode and video path, **Reaction** (Video / Audio groups), strength, **Auto Lux**, **Audio colors**, **White LEDs**, capture/fade preset, style, **Brightness**, **Vibrance**, **Dry Run** and the attach **Install Lua script** action. |
+| **Mixer** | One channel per group and per bulb, the input analyser, and the master fader. Group trim multiplies the bulb dim (`bulb.dim × group.dim / 100`); mute/solo gate the sends. |
+| **Activity** | Live CPU, RAM and WiZ UDP chart for mpv and the panel, plus the video and capture resolution, read fps and process count. |
 
-The header shows the status dot, the demo and version badges, and **Quit**,
+The header shows the status square, the demo and version badges, and **Quit**,
 which stops the sync and closes the panel.
 
-![The panel in demo mode: three bulbs on thirds, the VU reaction with a scrolling signal timeline, a red light-drive curtain hanging from the top border, a draggable amber threshold, four small round knobs whose threshold ring shows the live input, an 8-band EQ curve with faders and lamp selectors, the Audio colors mode select, the Vibrance slider in Look, and Direct control on the right](docs/gui.png)
-<sub>Demo mode with three bulbs on thirds: Session and Look share the left stack, the VU reaction shows its signal timeline, Dynamics controls and 8-band EQ, Direct control sits on the right, and Activity waits below.</sub>
+![The panel in demo mode: a transport bar, a browser with Lights/Groups/Scenes/Colors tabs, the session board, the horizontal EQ → Dynamics → Mapper device chain, the Inspector, Look and Activity on the right, and the mixer along the bottom](docs/gui.png)
+<sub>Demo mode: three named bulbs in user groups, the EQ → Dynamics → Mapper rack, the session board, the inspector, and the mixer with group trim channels.</sub>
 
 The visual language and the layout rules are documented in
 [`docs/design.md`](docs/design.md).
@@ -168,12 +179,12 @@ are in [Environment](#-environment); the schemas are in
 
 **Launch a video** starts mpv from the panel and stops when mpv exits;
 **Attach to mpv** follows an mpv you started yourself. Direct control is
-separate: it sends a command to the selected bulb, room or all bulbs without
-starting a sync. When the firmware meters its own draw, Direct control adds it
-to the power state (`On · 4.2 W`); newer firmware reports it in `getPilot`,
-older metering models answer `getPower`, and bulbs that do neither simply show
-`On`. The total covers the selected target and notes how many bulbs answered
-when only some of them meter.
+separate: the **Inspector**, **Mixer** and **Groups** send a command to the
+selected bulb, group or all bulbs without starting a sync. When the firmware
+meters its own draw, the Inspector adds it to the power state (`On · 4.2 W`);
+newer firmware reports it in `getPilot`, older metering models answer
+`getPower`, and bulbs that do neither simply show `On`. The total covers the
+selected target and notes how many bulbs answered when only some of them meter.
 
 #### 🔗 Attach to your own mpv
 
@@ -223,7 +234,7 @@ reaches the bulb smoothly at 18 Hz. Large color jumps (≥128 per channel) snap
 on the next frame, so scene cuts land immediately while camera moves fade.
 
 **White LEDs.** Greys mixed from red, green and blue can look slightly tinted.
-The **White LEDs** switch in **Look → Send** (or `--white-leds`) moves the grey
+The **White LEDs** switch in **Look** (or `--white-leds`) moves the grey
 part of each color — the smallest of the three channels — onto the bulb's `c`
 and `w` channels and subtracts it from RGB, following
 [`cB-Sigma/wiz`](https://github.com/cB-Sigma/wiz). Saturated colors are
@@ -242,9 +253,9 @@ unchanged. It is opt-in because not every model exposes usable white channels.
 | `raw`    | 24 fps  | 0 ms   | 30 Hz  | 12%       | 1.30×      | 100     | no interpolation, twitchy     |
 | `custom` | —       | —      | —      | —         | —          | —       | start from the built-in values |
 
-**Vibrance.** The **Vibrance** slider in **Look → Preset** multiplies the
+**Vibrance.** The **Vibrance** slider in **Look** multiplies the
 style's saturation: `100 %` is the preset, `200 %` is deliberately loud, and
-`50 %` mutes the room. It leaves fade, edge and send rate alone, so it composes
+`50 %` mutes the lights. It leaves fade, edge and send rate alone, so it composes
 with any style and any reaction. `--saturation` still sets the base value
 directly.
 
@@ -278,9 +289,8 @@ own rate, so nothing gets softer on a normal desktop and `--style raw` still
 runs at 24 fps. A 4K capture drops to 8 fps instead of melting the CPU.
 
 An explicit `--fps` or `--capture` wins over the profile; the panel writes the
-same values. **Sampling** sits in the Sample column while **Capture & fade
-preset** opens the Preset column under Reaction; both are saved in
-`lights.json`. Flags and precedence are in the
+same values. **Capture & fade preset** and **Sampling** are flat rows in
+**Look**, both saved in `lights.json`. Flags and precedence are in the
 [command line reference](docs/cli.md#styles-reactions-and-sampling).
 
 ### 🧩 Layouts & Zones
@@ -312,7 +322,7 @@ layout. With two bulbs, `thirds` uses the outer thirds (`t1` and `t3`). If
 A **reaction** is what the bulbs do with the colors: plain color, or one layer
 that reacts to the picture or to the audio. The default is still `color`, so
 nothing changes unless you ask. The panel shows one **Reaction** dropdown
-inside **Look → Preset**, split into **Video** and **Audio** groups, so the
+inside **Look**, split into **Video** and **Audio** groups, so the
 same control says how the lights react and what they react to.
 
 | reaction   | source | what it does |
@@ -360,20 +370,29 @@ when there is no reading. The panel shows the current reading and its age.
 Setup, wiring and the limits are in
 [`contrib/lux-sensor.md`](contrib/lux-sensor.md).
 
-The panel exposes every reaction in **Look → Preset**, with the strength,
+The panel exposes every reaction in **Look**, with the strength,
 profile or dynamics that apply. The matching flags and command examples are in
 the [command line reference](docs/cli.md#styles-reactions-and-sampling).
 
 ### 🔊 Audio Dynamics
 
-Audio modes replace the profile with four **dynamics** controls: a dBFS gate,
+Audio modes lay the look out as a fixed device rack in the centre column:
+**EQ → COMP → MAPPER**. The **EQ** and **COMP** devices have a power switch;
+bypassing a device keeps it and its settings, dims it and tags it
+**Bypassed**. **MAPPER** has no switch and is read-only: it shows the spread
+over the enabled bulbs. The order is fixed because the analyser runs the EQ
+first and the dynamics shaping second.
+
+The **COMP** device is four **dynamics** controls: a dBFS gate,
 an envelope follower and a punch curve that decide how hard the bulbs are
 driven. The look is compressor-style, in the spirit of an SSL bus compressor,
 but this stage never compresses the audio mpv plays — it only shapes the light.
 **Threshold** is the dBFS gate where the bulbs start to open, **Attack** and
 **Release** are the envelope in milliseconds, and **Punch** is how hard levels
 above the gate drive the brightness: at 1× the bulbs rise gently, at 4× a small
-push above the gate reaches full brightness.
+push above the gate reaches full brightness. Switching **COMP** off bypasses
+the gate and the punch curve: the bulbs follow a plain **−48…−6 dBFS** window,
+and Attack and Release still smooth the envelope.
 The timeline stops at **−36 dBFS**, like Pro-C 2. The threshold knob carries
 the plugin's **−36…0 dB** side-chain ring: a white dot walks toward 0 dB as the
 song gets louder, turns red while the input is above the gate, and crosses an
@@ -421,30 +440,44 @@ gentle meter.
 
 ### 🎛 Graphic EQ
 
-Audio modes feed from a graphic EQ with **2 to 16 bands** (default **8**). Each
-band carries **frequency**, **shape**, **Q**, **slope**, **gain**, **lamp** and
-**solo**. The panel's **EQ** strip under Dynamics draws the curve and one fader
-per band; drag a fader or a node on the curve, or use the detail row for the
-selected band. Each node rides the composite curve, so it stays on the line
-when bands overlap or use a Low/High cut shape; a vertical drag moves the node,
-the curve and its fader together, and a sideways drag keeps the band gain.
+Audio modes feed from a parametric EQ with **2 to 16 bands** (default **8**). It
+is the first device in the rack. Each band carries **frequency**, **shape**,
+**Q**, **slope**, **gain**, **lamp**, **solo** and an on/off state. The panel's
+**EQ** device draws the curve with numbered nodes and one fader per band. Drag a
+node to move frequency and gain; the wheel, a right-drag or Alt-drag changes Q;
+`Shift` is fine adjust. Double-click empty canvas to add the next free band,
+and double-click a node or its power lamp to disable it (its slot and colour
+stay, but its filter copy runs through `anull`). The selected band's shape,
+slope, frequency, Q and gain are edited in the flat **BAND** detail row. Each
+node rides the composite curve, so it stays on the line when bands overlap or
+use a cut shape; a vertical drag moves the node, the curve and its fader
+together, and a sideways drag keeps the band gain.
 
-- **Frequency** is the band centre, 20 Hz–20 kHz.
+- **Frequency** is the band centre, 20 Hz–20 kHz, on a logarithmic axis.
 - **Shape** isolates the band in the analyser, Pro-Q style:
   **Bell** is the classic two-pole band, **Band pass** keeps only a slice around
-  the centre, **Low cut** removes the low end, **High cut** removes the top end,
-  **Notch** removes the centre, and **Flat** passes the full mix.
-- **Q** sets the width of a bell, band pass or notch. A high Q is narrow and
-  surgical; a low Q is broad and picks up more of its neighbours, which is useful
-  when there are fewer bulbs than bands.
+  the centre, **Low cut** (`highpass`) removes the low end, **High cut**
+  (`lowpass`) removes the top end, **Notch** removes the centre, and **Flat**
+  passes the full mix.
+- **Q** (0.1–18) sets the width of a bell, band pass or notch. **Adapt Q**
+  widens it as gain rises. A high Q is narrow and surgical; a low Q is broad
+  and picks up more of its neighbours, which is useful when there are fewer
+  bulbs than bands.
 - **Slope** (12, 24 or 48 dB/oct) sets how hard a low cut, high cut or band pass
   falls away outside its edges. Bell and notch ignore it.
 - **Gain** moves the band ±18 dB in the detector only. It never changes the
-  audio mpv plays; it decides how hard that band drives its lamp.
+  audio mpv plays; it decides how hard that band drives its lamp. **Scale**
+  (0–200 %) multiplies every band's gain, and **Audition** solos the selected
+  band.
 - **Lamp** assigns the band to one enabled bulb, in the panel's light order.
   **Auto** keeps the even spread.
 - **Solo** (the **S** on each fader) makes every bulb follow only the soloed
   bands, ignoring lamp assignments until you switch it off.
+
+**A/B memory** stores the current band list in slot A or B on `Shift`-click and
+recalls it on a plain click; it is panel-side (`localStorage`) and a recall
+PATCHes the band plan. The **Output** gain and the **Stereo / L / R / Mid-Side**
+processing mode are display-only and never reach the plan.
 
 Bands are stored low-to-high. Two or more bands can share a bulb: the bulb
 averages their active levels and takes the color of the strongest one. A bulb
@@ -482,9 +515,9 @@ They are `--react-auto off|ssl|api|hybrid`, and active detection is
 
 ### 🎵 Audio Colors
 
-Audio modes have six color sources, picked in **Look → Audio colors**. The
-panel swaps its controls to match the mode, and `lights.json` / the CLI use the
-same names.
+Audio modes have six color sources, picked in the **Audio colors** row of
+**Look**. The panel swaps its controls to match the mode, and `lights.json` /
+the CLI use the same names.
 
 | mode | color source | controls |
 | --- | --- | --- |
@@ -510,7 +543,7 @@ same names.
 
 Change any centre and the label follows; the palette keeps cycling through 16
 distinct swatches for larger EQs. Each band has its own color picker in
-**Look → Audio colors** when `bands` is selected; from the CLI pass exactly one
+the **Audio colors** row when `bands` is selected; from the CLI pass exactly one
 `#rrggbb` per band, e.g.
 `--react-bands '#rrggbb,#rrggbb,#rrggbb,#rrggbb,#rrggbb,#rrggbb,#rrggbb,#rrggbb'`.
 `range` and `level` use two colors, `--react-color-a` and `--react-color-b`

@@ -21,6 +21,50 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
   never the EQ. The strip reads **Dynamics** instead of **Signal**, and its
   hint makes clear that the stage is a gate plus an envelope follower for the
   bulbs, not an audio compressor: mpv's audio is untouched.
+- **Device chain:** audio modes now show an Ableton-style **EQ → COMP → MAPPER**
+  rack above the strips, with a power switch per device. **EQ** bypass keeps the
+  band plan, colors and assignments but sends every filter copy through `anull`;
+  **COMP** bypass skips the gate and punch curve and follows a plain
+  −48…−6 dBFS window. The EQ strip now precedes Dynamics to match the chain,
+  teal marks the live signal path, and both switches persist as
+  `react_eq_enabled` / `react_comp_enabled` (`--no-react-eq` /
+  `--no-react-comp`).
+- **Panel layout:** the device chain now sits in one horizontal band at the base
+  of the screen, above the mixer, like Ableton's Device View. The **Session**
+  board keeps the whole centre height, the chain scrolls sideways at narrow
+  widths instead of stacking, and the EQ band readout moved under its header.
+  The mixer no longer repeats the chain order. The inspector scrolls as one
+  column on short windows, the Dynamics/Mapper subtitles hide below 1320 px,
+  and a bypassed device now dims its body and shows a neutral tag.
+- **Panel fit:** the shell now fills a **1920×1080** display edge to edge
+  (`max-width: 1920px`, `100dvh`) and the page itself never scrolls; only the
+  browser, session, inspector and Look lists scroll internally. A height query
+  compacts the fixed bands and inspector rows below `1000px` of viewport
+  height, so a 1080p monitor keeps every zone on screen even after browser
+  chrome takes its share.
+- **Panel:** lists and strips now keep their DOM across polls and only re-mount
+  when their structure changes; faders, knobs and meters update in place, and
+  the canvases redraw on demand instead of every animation frame. This removes
+  the periodic flicker in the mixer and EQ and the idle cost the restructure
+  introduced.
+- **Panel performance:** every poll-time writer is now change-guarded
+  (`setText`, `setVar`, `setAttr`, `setColor`), including the bypass, solo,
+  mute and power lamps that used to rewrite `aria-pressed` every cycle. A
+  settled panel now measures **zero DOM mutations** over five seconds (down
+  from about 78 per four seconds); only live perf figures change, and only
+  when their numbers do. The chain, mixer and inspector no longer do hidden
+  work while nothing changes.
+- **Panel clarity:** the Mapper corner now carries the grid key (filled dot =
+  assigned, outline = unused) and every cell has a tooltip naming its band,
+  frequency and bulb. The four Dynamics knobs are proper sliders with
+  `aria-valuetext`, PageUp/PageDown and Home/End support, and icon-only
+  controls gained explicit labels. The inspector and Look lists share the
+  mixer's thin scrollbar, and knobs brighten on hover and show a clear focus
+  ring. A bypassed device swaps its subtitle for the `BYPASSED` tag, so every
+  header still fits at the 1321 px edge above the mobile breakpoint.
+- **Panel fix:** the selected bulb's swatch and colour chip now keep the live
+  bulb colour; the palette pass no longer overwrote them with the static
+  placeholder.
 - **Activity:** the CPU lane no longer starts at a 5 % floor, so mpv and the
   panel stay readable when hardware decoding keeps their whole-processor share
   under one percent. Each line ends in a dot at the newest sample, idle UDP

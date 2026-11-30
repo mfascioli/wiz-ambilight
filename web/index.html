@@ -8,509 +8,461 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="topbar">
-  <div class="brand">
-    <span class="dot" id="statusDot" role="button" tabindex="0" aria-label="Panel status"></span>
-    <div>
-      <h1>Wiz Ambilight</h1>
-      <p class="sub" id="subtitle">Local control panel</p>
+<div class="app">
+  <header class="transport">
+    <div class="brand">
+      <span class="logo" id="statusDot" role="button" tabindex="0" aria-label="Panel status">W</span>
+      <div><b>WIZ AMBILIGHT</b><small id="subtitle">local control panel · v—</small></div>
     </div>
+    <button class="ghost" id="browseBtn" title="Browse lights and groups">BROWSE</button>
+    <div class="sync-state" id="syncState">
+      <i></i><b id="syncLabel">STOPPED</b><small id="syncMeta">attach · 0 bulbs</small>
+    </div>
+    <div class="transport-mid">
+      <button class="tbtn" id="stopBtn" title="Stop sync" aria-label="Stop sync">■</button>
+      <button class="tbtn play" id="playBtn" title="Start sync" aria-label="Start sync">▶</button>
+      <div class="media">
+        <span class="mode" id="modeTag">ATTACH</span>
+        <span class="name" id="mediaName">No media · attach mode</span>
+      </div>
+    </div>
+    <div class="perf">
+      <div><span class="label">CPU</span><b id="cpuVal">—</b></div>
+      <div><span class="label">RAM</span><b id="ramVal">—</b></div>
+      <div><span class="label">UDP</span><b id="udpVal">—</b></div>
+    </div>
+    <div class="badges">
+      <span class="badge demo hidden" id="demoBadge">demo</span>
+      <span class="badge" id="versionBadge">v—</span>
+    </div>
+    <button class="quit" id="quitBtn" title="Close the panel and stop the sync">QUIT</button>
+  </header>
+
+  <div class="workspace">
+    <aside class="browser panel" id="browser">
+      <div class="panel-head">
+        <span class="label">BROWSER</span>
+        <span class="sub" id="browserCount">0 / 0 online</span>
+        <div class="right">
+          <button class="ghost" id="scanBtn" title="Scan the panel network">Scan</button>
+          <button class="ghost browser-close" id="browserClose" title="Close browser" aria-label="Close browser">×</button>
+        </div>
+      </div>
+      <div class="search">
+        <input id="search" type="search" placeholder="Search lights, groups, scenes" autocomplete="off">
+      </div>
+      <div class="browser-tabs">
+        <button class="active" data-tab="lights">Lights</button>
+        <button data-tab="groups">Groups</button>
+        <button data-tab="scenes">Scenes</button>
+        <button data-tab="colors">Colors</button>
+      </div>
+      <div class="browser-body">
+        <div class="tab-panel active" data-panel="lights">
+          <div class="tree-group"><span>GROUPS / LIGHTS</span><span id="enabledCount">0</span></div>
+          <div id="lightList"></div>
+          <div class="tree-group"><span>SIGNAL PATH</span><span>3 stages</span></div>
+          <div class="route-list">
+            <div class="route-stage"><b>01 · EQ</b><span id="routeEq">8 bands</span><i data-c="#fcbe11"></i></div>
+            <div class="route-stage"><b>02 · Dynamics</b><span id="routeComp">light drive</span><i data-c="#d9a90f"></i></div>
+            <div class="route-stage"><b>03 · Mapper</b><span id="routeMap">8 → 0 bulbs</span><i data-c="#2dd4bf"></i></div>
+          </div>
+          <div class="tree-group"><span>QUICK SCENES</span><span id="quickSceneCount">0</span></div>
+          <div id="quickScenes" class="quick-scenes"></div>
+          <div class="tree-group"><span>GROUP MIX</span><span id="quickGroupCount">0</span></div>
+          <div id="quickGroups" class="quick-groups"></div>
+        </div>
+        <div class="tab-panel" data-panel="groups">
+          <div class="tree-group"><span>GROUPS</span><span><span id="groupCount">0</span> · <button class="ghost" id="newGroupBtn">+ New group</button></span></div>
+          <div id="groupList"></div>
+          <div class="rows-note">Group faders trim every bulb in the group. Child faders stay independent, so group and instrument levels stack. A bulb can live in one group; solo and mute gate direct control.</div>
+        </div>
+        <div class="tab-panel" data-panel="scenes">
+          <div class="tree-group"><span>SCENES</span><span><span id="sceneCount">0</span> · <button class="ghost" id="saveSceneBtn">Capture</button></span></div>
+          <div id="sceneList"></div>
+          <div class="rows-note">A scene stores the colour every known bulb is showing right now. Launch it for all groups, one group or a single bulb.</div>
+        </div>
+        <div class="tab-panel" data-panel="colors">
+          <div class="tree-group"><span>PALETTE</span><span><span id="colorCount">0</span> · <button class="ghost" id="addColorBtn">+ Add</button></span></div>
+          <div id="colorList" class="palette color-grid"></div>
+          <div class="rows-note">Saved colors send to the selected bulb, or to every bulb when nothing is selected.</div>
+        </div>
+      </div>
+      <div class="browser-foot"><span>PANEL NET</span><span id="networkText">127.0.0.1</span></div>
+    </aside>
+
+    <main class="center">
+      <section class="session panel">
+        <div class="panel-head">
+          <span class="label">SESSION</span>
+          <span class="sub">scenes × groups × bulbs</span>
+          <div class="right">
+            <span class="sub" id="sceneStatus">no scene playing</span>
+            <button class="ghost" id="stopScenes" title="Clear the scene state">■ Clear</button>
+            <button class="ghost" id="captureSceneBtn">Capture scene</button>
+          </div>
+        </div>
+        <div class="scene-board" id="sceneBoard"></div>
+      </section>
+    </main>
+
+    <aside class="inspector">
+      <section class="panel bulb-panel">
+        <div class="panel-head">
+          <span class="label">INSPECTOR</span>
+          <span class="sub">selected bulb</span>
+          <div class="right"><span class="sub" id="bulbOnline">offline</span></div>
+        </div>
+        <div class="bulb-head">
+          <span class="bulb-swatch" id="bulbSwatch" data-c="#ff9227"></span>
+          <div class="bulb-id">
+            <b id="bulbName">No bulb</b>
+            <small id="bulbMeta">scan the network to begin</small>
+          </div>
+          <button class="power" id="bulbPower" aria-pressed="false" title="Bulb power" aria-label="Bulb power"><i></i></button>
+        </div>
+        <div class="insp-row">
+          <span class="label">DIMMING</span>
+          <input class="slider" type="range" id="bulbDim" min="10" max="100" value="62">
+          <output id="bulbDimOut">62</output>
+        </div>
+        <div class="insp-row">
+          <span class="label">COLOR</span>
+          <span class="color-chip" id="bulbChip" data-c="#ff9227"></span>
+          <span class="hex" id="bulbHex">#ff9227</span>
+          <input type="color" id="bulbColorInput" value="#ff9227" aria-label="Bulb color" class="color-input">
+          <button class="ghost" id="identify">Identify</button>
+        </div>
+        <div class="insp-row">
+          <span class="label">ZONE</span>
+          <select class="zone-select" id="bulbZone" aria-label="Bulb zone"></select>
+        </div>
+        <div class="insp-row">
+          <span class="label">GROUP</span>
+          <span class="group-chip" id="bulbGroup"><i data-c="#555"></i>none</span>
+          <button class="ghost" id="groupJump" title="Open the group in the browser">Groups</button>
+        </div>
+        <div class="insp-row">
+          <span class="label">SYNC</span>
+          <label class="check"><input type="checkbox" id="bulbEnabled"> Included in the sync</label>
+          <button class="ghost danger" id="bulbForget">Forget</button>
+        </div>
+        <div class="insp-stats">
+          <span id="bulbRssi">RSSI —</span>
+          <span id="bulbFw">FW —</span>
+          <span id="bulbModel">—</span>
+        </div>
+      </section>
+
+      <section class="panel look-panel">
+        <div class="panel-head">
+          <span class="label">LOOK</span>
+          <span class="sub">reaction · palette</span>
+          <div class="right"><span class="sub" id="reactTag">VIDEO</span></div>
+        </div>
+        <div class="look-body">
+          <div class="look-row">
+            <div class="top"><span class="label">SOURCE</span><span class="value" id="sourceModeTag">ATTACH</span></div>
+            <select class="mode-select" id="modeSelect" aria-label="Sync source mode">
+              <option value="attach">Attach — follow mpv</option>
+              <option value="launch">Launch — open a file</option>
+            </select>
+            <div class="media-row">
+              <input class="scene-name-input" id="mediaInput" type="text" placeholder="Video file path" autocomplete="off" aria-label="Video file path">
+              <button class="ghost" id="pickMediaBtn" title="Choose a video file">…</button>
+            </div>
+          </div>
+          <div class="look-row">
+            <div class="top"><span class="label">REACTION</span><span class="value" id="reactHintShort"></span></div>
+            <select class="reaction-select" id="reactionSelect"></select>
+          </div>
+          <div class="look-row">
+            <div class="top"><span class="label">STRENGTH</span><span class="value" id="strengthOut">80</span></div>
+            <input class="slider" type="range" id="strength" min="0" max="100" value="80">
+          </div>
+          <div class="look-row">
+            <div class="top"><span class="label">AUTO LUX</span><span class="switch" id="autoLux" role="switch" aria-checked="false"></span></div>
+          </div>
+          <div class="look-row">
+            <div class="top"><span class="label">AUDIO COLORS</span><span class="value" id="colorModeTag">BANDS</span></div>
+            <select id="colorMode"></select>
+            <div class="palette look-palette" id="palette"></div>
+          </div>
+          <div class="look-row">
+            <div class="top"><span class="label">WHITE LEDS</span><span class="switch" id="whiteLeds" role="switch" aria-checked="false"></span></div>
+          </div>
+          <div class="look-row">
+            <div class="top"><span class="label">CAPTURE &amp; FADE</span><span class="value" id="samplingTag">AUTO</span></div>
+            <select id="sampling"></select>
+          </div>
+          <div class="look-row">
+            <div class="top"><span class="label">STYLE</span><span class="value" id="styleTag"></span></div>
+            <select id="styleSelect"></select>
+          </div>
+          <div class="look-cols">
+            <div class="look-row">
+              <div class="top"><span class="label">BRIGHTNESS</span><span class="value" id="brightnessVal">100</span></div>
+              <input class="slider" type="range" id="brightness" min="0" max="100" value="100" aria-label="Brightness">
+            </div>
+            <div class="look-row">
+              <div class="top"><span class="label">VIBRANCE</span><span class="value" id="vibranceVal">1.0×</span></div>
+              <input class="slider" type="range" id="vibrance" min="10" max="40" value="10" aria-label="Vibrance">
+            </div>
+          </div>
+          <div class="look-row">
+            <div class="top"><span class="label">DRY RUN</span><span class="switch" id="dryRun" role="switch" aria-checked="false"></span></div>
+          </div>
+          <div class="look-row">
+            <div class="top"><span class="label">ATTACH</span><span class="value" id="luaTag">—</span></div>
+            <button class="ghost wide" id="installBtn">Install Lua script</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel perf-panel">
+        <div class="panel-head">
+          <span class="label">ACTIVITY</span>
+          <span class="sub">60 s</span>
+          <div class="right"><span class="sub" id="activityNote">idle</span></div>
+        </div>
+        <div class="spark"><canvas id="perfCanvas"></canvas></div>
+        <div class="legend">
+          <span data-c="#e08c82"><i></i><b id="perfMpv">—</b> mpv</span>
+          <span data-c="#9fcf9f"><i></i><b id="perfPanel">—</b> panel</span>
+          <span data-c="#fcbe11"><i></i><b id="perfRam">—</b> MB</span>
+          <span data-c="#b9a0d8"><i></i><b id="perfUdp">—</b> KB/s</span>
+        </div>
+      </section>
+    </aside>
   </div>
-  <div class="top-actions">
-    <span class="badge hidden" id="demoBadge">demo</span>
-    <span class="badge" id="versionBadge">v—</span>
-    <button class="ghost small" id="quitBtn" title="Close the panel and stop the sync">Quit</button>
-  </div>
-</header>
+
+    <div class="devices">
+      <article class="device eq-device" id="eqDevice">
+        <header class="dev-head">
+          <button class="power on" id="eqPower" aria-pressed="true" title="Bypass the parametric EQ" aria-label="Bypass the parametric EQ"><i></i></button>
+          <span class="dev-index">01</span>
+          <span class="dev-title">EQ</span>
+          <span class="bypass-tag">BYPASSED</span>
+          <div class="dev-tools">
+            <span class="tool">Bands
+              <button class="ghost" data-count="2" title="2 bands" aria-label="Use 2 bands">2</button>
+              <button class="ghost" data-count="4" title="4 bands" aria-label="Use 4 bands">4</button>
+              <button class="ghost on" data-count="8" title="8 bands" aria-label="Use 8 bands">8</button>
+              <button class="ghost" data-count="16" title="16 bands" aria-label="Use 16 bands">16</button>
+            </span>
+            <label class="check"><input type="checkbox" id="eqDetect"> Detect active bands</label>
+            <span class="assign" id="eqAssign">8 bands · 8 active</span>
+          </div>
+        </header>
+        <div class="band-detail dev-body" id="bandDetail">
+          <span class="label">BAND <b class="sel" id="detailIndex">1</b></span>
+          <span>Shape <b id="detailShape">Bell</b></span>
+          <span>Freq <b id="detailFreq">1 kHz</b></span>
+          <span>Q <b id="detailQ">1.4</b></span>
+          <span>Slope <b id="detailSlope">—</b></span>
+          <span>Gain <b id="detailGain">+0.0 dB</b></span>
+          <span>State <b id="detailLamp">On</b></span>
+          <span class="sub">Drag node · wheel / Alt-drag = Q · Shift = fine · dbl-click adds or mutes</span>
+        </div>
+        <div class="eq-main dev-body">
+          <div class="eq-controls">
+            <div class="eq-knob" data-eqknob="freq" data-log="1" data-min="20" data-max="20000" tabindex="0" role="slider" aria-label="Band frequency" title="Drag vertically · double-click the value to type · double-click the dial to reset">
+              <div class="dial"><span class="needle"></span></div>
+              <output id="eqFreqOut">247</output><span>FREQ</span>
+            </div>
+            <div class="eq-knob" data-eqknob="gain" data-min="-18" data-max="18" data-step="0.1" tabindex="0" role="slider" aria-label="Band gain" title="Drag vertically · double-click the value to type · double-click the dial to reset">
+              <div class="dial"><span class="needle"></span></div>
+              <output id="eqGainOut">+0.0</output><span>GAIN</span>
+            </div>
+            <div class="eq-knob" data-eqknob="q" data-min="0.1" data-max="18" data-step="0.01" tabindex="0" role="slider" aria-label="Band Q" title="Drag vertically · double-click the value to type · double-click the dial to reset">
+              <div class="dial"><span class="needle"></span></div>
+              <output id="eqQOut">1.40</output><span>Q</span>
+            </div>
+          </div>
+          <div class="eq-right">
+            <div class="eq-graph"><canvas id="eqCanvas" aria-label="EQ response, drag a band node to edit"></canvas></div>
+            <div class="eq-bands" id="eqBands"></div>
+          </div>
+          <div class="eq-global">
+            <div class="eg-block">
+              <span class="eg-label">Processing</span>
+              <select id="eqMode" aria-label="Processing mode (display only)">
+                <option selected>Stereo</option>
+                <option>L / R</option>
+                <option>Mid / Side</option>
+              </select>
+            </div>
+            <div class="eg-block">
+              <span class="eg-label">Memory</span>
+              <div class="eg-ab">
+                <button type="button" class="on" data-ab="A" title="Recall memory A">A</button>
+                <button type="button" data-ab="B" title="Recall memory B">B</button>
+              </div>
+            </div>
+            <div class="eg-block">
+              <span class="eg-label">Options</span>
+              <div class="eg-toggles">
+                <button type="button" class="eg-toggle on" id="eqAdaptive" aria-pressed="true" title="Adaptive Q">Adapt Q</button>
+                <button type="button" class="eg-toggle" id="eqAudition" aria-pressed="false" title="Audition the selected band (solo)">Audition</button>
+              </div>
+            </div>
+            <div class="eg-block">
+              <div class="eg-row"><span class="eg-label">Scale</span><b id="eqScaleOut">100%</b></div>
+              <input class="slider" type="range" id="eqScale" min="0" max="200" step="5" value="100" aria-label="EQ gain scale">
+            </div>
+            <div class="eg-block">
+              <div class="eg-row"><span class="eg-label">Output</span><b id="eqOutOut">0.0 dB</b></div>
+              <input class="slider" type="range" id="eqOutput" min="-12" max="12" step="0.5" value="0" aria-label="EQ output gain (display only)">
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="device comp-device" id="compDevice">
+        <header class="dev-head">
+          <button class="power on" id="compPower" aria-pressed="true" title="Bypass the gate and punch curve" aria-label="Bypass the gate and punch curve"><i></i></button>
+          <span class="dev-index">02</span>
+          <span class="dev-title">DYNAMICS</span>
+          <span class="dev-sub">gate + envelope · light drive</span>
+          <span class="bypass-tag">BYPASSED</span>
+          <div class="dev-tools">
+            <label class="tool">Preset
+              <select id="compPreset"><option>Custom</option></select>
+            </label>
+            <label class="tool">Auto
+              <select id="compAuto"><option>Off</option></select>
+            </label>
+          </div>
+        </header>
+        <div class="comp-main dev-body">
+          <div class="scope">
+            <div class="scope-head">
+              <span class="db" id="dbVal">−18.0 dB</span>
+              <span>INPUT</span>
+              <span class="light" id="driveVal">LIGHT 0 %</span>
+              <span class="win">transfer · live</span>
+            </div>
+            <div class="scope-body"><canvas id="dynCanvas"></canvas></div>
+          </div>
+          <div class="knobs" id="knobs">
+            <div class="knob" role="slider" tabindex="0" aria-label="Threshold" aria-valuemin="-36" aria-valuemax="0" aria-valuenow="-18" title="Threshold — drag vertically, double-click to reset" data-knob="threshold" data-min="-36" data-max="0" data-value="-18">
+              <div class="dial"><span class="needle"></span><span class="live"></span></div>
+              <output>−18 dB</output><span>THRESHOLD</span>
+            </div>
+            <div class="knob" role="slider" tabindex="0" aria-label="Punch" aria-valuemin="1" aria-valuemax="4" aria-valuenow="3" title="Punch — drag vertically, double-click to reset" data-knob="punch" data-min="1" data-max="4" data-step="0.1" data-value="3">
+              <div class="dial"><span class="needle"></span></div>
+              <output>3.0×</output><span>PUNCH</span>
+            </div>
+            <div class="knob" role="slider" tabindex="0" aria-label="Attack" aria-valuemin="0" aria-valuemax="200" aria-valuenow="1" title="Attack — drag vertically, double-click to reset" data-knob="attack" data-min="0" data-max="200" data-value="1">
+              <div class="dial"><span class="needle"></span></div>
+              <output>1 ms</output><span>ATTACK</span>
+            </div>
+            <div class="knob" role="slider" tabindex="0" aria-label="Release" aria-valuemin="20" aria-valuemax="1000" aria-valuenow="55" title="Release — drag vertically, double-click to reset" data-knob="release" data-min="20" data-max="1000" data-value="55">
+              <div class="dial"><span class="needle"></span></div>
+              <output>55 ms</output><span>RELEASE</span>
+            </div>
+            <div class="comp-stats">
+              <span>GR <b id="grVal">0.0 dB</b></span>
+              <span>RATIO <b>3:1</b></span>
+              <span>KNEE <b>6 dB</b></span>
+            </div>
+            <div class="comp-note">Shapes the light drive only. mpv's audio is never compressed.</div>
+          </div>
+        </div>
+      </article>
+
+      <article class="device mapper" id="mapperDevice">
+        <header class="dev-head">
+          <span class="power static on" title="Read-only readout"><i></i></span>
+          <span class="dev-index">03</span>
+          <span class="dev-title">MAPPER</span>
+          <span class="dev-sub">bands → bulbs</span>
+          <div class="dev-tools">
+            <span class="assign" id="mapAssign">8 bands · 0 bulbs · auto</span>
+            <span class="sub">READ ONLY</span>
+          </div>
+        </header>
+        <div class="map-main dev-body">
+          <div class="map-grid" id="mapGrid"></div>
+        </div>
+      </article>
+    </div>
+
+  <footer class="mixer panel">
+    <div class="panel-head">
+      <span class="label">MIXER</span>
+      <span class="sub">group trim × bulb dim · stack both</span>
+      <div class="right">
+        <span class="shortcuts">SPACE start/stop · 1–9 select bulb · ESC close browser</span>
+      </div>
+    </div>
+    <div class="channels">
+      <div class="channel-list" id="channelList"></div>
+      <div class="input-block">
+        <div class="input-head">
+          <span class="label">INPUT ANALYSER</span>
+          <span class="sub">astats · live</span>
+          <span class="input-stats">
+            <span><b id="inRms">—</b> RMS</span>
+            <span><b id="inPeak">—</b> PEAK</span>
+            <span><b id="inCrest">—</b> CREST</span>
+            <span><b id="inZcr">—</b> ZCR</span>
+          </span>
+        </div>
+        <div class="spec" id="specBars"></div>
+        <div class="input-foot"><span id="inRate">—</span><span id="inChannels">—</span><span>transparent</span></div>
+      </div>
+      <div class="channel master">
+        <div class="ch-head">
+          <span class="ch-name">Master</span>
+          <button class="power on" id="masterPower" aria-pressed="true" title="Master power" aria-label="Master power"><i></i></button>
+        </div>
+        <div class="ch-zone">brightness · all bulbs</div>
+        <div class="fader-row">
+          <div class="meter"><i id="masterMeter"></i></div>
+          <div class="vf mix" id="masterFader" role="slider" aria-orientation="vertical" tabindex="0" aria-label="Master brightness" data-min="10" data-max="100" data-step="1" data-value="100" data-reset="100" aria-valuemin="10" aria-valuemax="100" aria-valuenow="100"><div class="vf-body"><div class="vf-track"></div><div class="vf-fill"></div><div class="vf-cap"></div></div></div>
+        </div>
+        <div class="ch-val" id="masterVal">100</div>
+        <div class="ch-btns">
+          <button class="wide" id="masterAll">ALL</button>
+        </div>
+      </div>
+    </div>
+  </footer>
+</div>
 
 <div class="offline-banner hidden" id="offlineBanner" role="status">
   Connection to the panel lost — retrying…
 </div>
+<div class="toast hidden" id="toast" role="status"></div>
 
-<main>
-  <details class="card lights-card" open>
-    <summary class="card-head">
-      <div class="card-title">
-        <span class="step">01</span>
-        <h2>Lights</h2>
-      </div>
-      <div class="head-right">
-        <span class="pill" id="lightsPill">0</span>
-        <span class="chev" aria-hidden="true"></span>
-      </div>
-    </summary>
-    <div class="card-body lights-body">
-      <div class="lights-main">
-        <div class="toolbar">
-          <input id="lightFilter" class="filter" type="search" placeholder="Filter by name, IP or model"
-                 aria-label="Filter lights" spellcheck="false" autocomplete="off">
-          <span class="grow"></span>
-          <button class="ghost small" id="enableAllBtn" title="Include every known light">All</button>
-          <button class="ghost small" id="enableNoneBtn" title="Include no lights">None</button>
-          <button class="ghost small" id="scanBtn" title="Probe broadcast and every address on the local /24">Scan</button>
-        </div>
-        <p class="hint tight lights-hint">
-          Each bulb copies one <strong>zone</strong> of the frame; grey means it
-          missed the last probe. Hover an IP for its hardware id.
-        </p>
-        <div class="lua-banner hidden" id="luaBanner">
-          <span id="luaText"></span>
-          <button class="ghost small" id="installBtn">Install script</button>
-        </div>
-        <div class="rooms" id="rooms">
-          <div class="rooms-head">
-            <span class="rooms-title">Rooms</span>
-            <button class="ghost small" id="newRoomBtn" type="button">+ New room</button>
-          </div>
-          <div class="room-list" id="roomList"></div>
-          <div class="room-editor hidden" id="roomEditor">
-            <div class="room-editor-head">
-              <input type="text" id="roomName" maxlength="40" placeholder="Room name"
-                     aria-label="Room name" spellcheck="false" autocomplete="off">
-              <button class="primary small" id="roomSaveBtn" type="button">Save</button>
-              <button class="ghost small" id="roomCancelBtn" type="button">Cancel</button>
-            </div>
-            <div class="room-members" id="roomMembers" role="group" aria-label="Lights in this room"></div>
-          </div>
-        </div>
-        <div id="lights" class="lights"></div>
-        <p class="network-note" id="networkNote"></p>
-        <p class="empty hidden" id="lightsEmpty">
-          No lights yet. Press <strong>Scan</strong> or add bulbs with the CLI.
-        </p>
-      </div>
-    </div>
-  </details>
-
-  <div class="pair">
-    <div class="pair-col">
-      <details class="card session-card" open>
-        <summary class="card-head">
-          <div class="card-title">
-            <span class="step">02</span>
-            <h2>Session</h2>
-          </div>
-          <div class="head-right">
-            <span class="pill" id="sessionPill">stopped</span>
-            <span class="chev" aria-hidden="true"></span>
-          </div>
-        </summary>
-        <div class="card-body">
-          <p class="meta-line hidden" id="sessionDetail"></p>
-          <div class="session-row">
-            <div class="modes" role="group" aria-label="Sync mode">
-              <button class="mode" data-mode="attach" title="Follow an mpv window that loaded the Lua script">Attach to mpv</button>
-              <button class="mode" data-mode="launch" title="Open mpv with a video file">Launch a video</button>
-            </div>
-            <div class="actions">
-              <button class="primary" id="startBtn">Start Ambilight</button>
-              <button class="ghost" id="stopBtn" disabled>Stop</button>
-            </div>
-          </div>
-          <div class="field hidden" id="mediaField">
-            <label for="mediaInput">Video file</label>
-            <div class="row">
-              <input id="mediaInput" type="text" placeholder="/path/to/movie.mkv" spellcheck="false">
-              <button class="ghost small" id="browseBtn" title="Choose a file">Browse…</button>
-            </div>
-          </div>
-        </div>
-      </details>
-
-      <details class="card look-card" open>
-        <summary class="card-head">
-          <div class="card-title">
-            <span class="step">03</span>
-            <h2>Look</h2>
-          </div>
-          <div class="head-right">
-            <span class="pill" id="lookPill">hue</span>
-            <span class="chev" aria-hidden="true"></span>
-          </div>
-        </summary>
-        <div class="card-body look-body">
-          <div class="look-cols">
-            <section class="look-col">
-              <header class="look-col-head">
-                <span class="look-col-title">Preset</span>
-                <span class="look-col-src">reaction + style</span>
-              </header>
-              <div class="field">
-                <label for="reactSelect">Reaction</label>
-                <select id="reactSelect"></select>
-                <p class="hint tight" id="reactHint"></p>
-              </div>
-              <div class="field">
-                <label for="reactAmount">Reaction strength <output id="reactAmountOut">80</output></label>
-                <input id="reactAmount" type="range" min="0" max="100" step="1" value="80">
-              </div>
-              <div class="field">
-                <label class="check" for="autoLux">
-                  <input type="checkbox" id="autoLux">
-                  <span>Auto Lux</span>
-                </label>
-                <p class="hint tight" id="autoLuxHint">
-                  Adds measured-light brightness to any reaction.
-                </p>
-              </div>
-              <div class="field" id="reactProfileField">
-                <label for="reactProfile">Reaction profile</label>
-                <select id="reactProfile"></select>
-                <p class="hint tight" id="reactProfileHint"></p>
-              </div>
-              <div class="field" id="reactTargetField">
-                <label for="reactTarget">Target luma <output id="reactTargetOut">45</output></label>
-                <input id="reactTarget" type="range" min="5" max="95" step="1" value="45">
-              </div>
-              <div class="field hidden" id="luxField">
-                <label for="luxTarget">Target lux <output id="luxTargetOut">50</output></label>
-                <input id="luxTarget" type="number" min="1" max="5000" step="1" value="50">
-                <p class="hint tight" id="luxReadout" hidden></p>
-              </div>
-              <div class="field" id="reactBandsField">
-                <label for="reactColorMode">Audio colors</label>
-                <select id="reactColorMode"></select>
-                <div class="band-colors" id="reactBands"></div>
-                <div class="color-pair" id="reactColorPair">
-                  <label class="band-color" id="reactColorASlot">
-                    <input id="reactColorA" type="color" value="#fcbe11" aria-label="Audio color A">
-                    <span id="reactColorALabel">Low</span>
-                  </label>
-                  <label class="band-color" id="reactColorBSlot">
-                    <input id="reactColorB" type="color" value="#38bdf8" aria-label="Audio color B">
-                    <span id="reactColorBLabel">High</span>
-                  </label>
-                </div>
-                <p class="hint tight" id="reactColorHint">
-                  One bulb follows the mix; more bulbs split the five band colors.
-                </p>
-              </div>
-              <div class="field">
-                <label for="styleSelect">Capture &amp; fade preset</label>
-                <select id="styleSelect"></select>
-                <p class="hint tight">
-                  One coherent starting point for capture, fade, edge, color and send.
-                </p>
-              </div>
-              <div class="field">
-                <label for="brightness">Brightness <output id="brightnessOut">100</output></label>
-                <input id="brightness" type="range" min="10" max="100" step="1" value="100">
-              </div>
-              <div class="field">
-                <label for="vibrance">Vibrance <output id="vibranceOut">100</output></label>
-                <input id="vibrance" type="range" min="50" max="200" step="5" value="100">
-                <p class="hint tight">Multiplies the style's saturation; 100% is the preset.</p>
-              </div>
-              <dl class="kv" id="colorStage"></dl>
-            </section>
-            <section class="look-col">
-              <header class="look-col-head">
-                <span class="look-col-title">Sample</span>
-                <span class="look-col-src">sampling</span>
-              </header>
-              <div class="field">
-                <label for="samplingSelect">Sampling</label>
-                <select id="samplingSelect"></select>
-              </div>
-              <div class="field">
-                <label for="layoutSelect">Layout</label>
-                <select id="layoutSelect"></select>
-                <p class="hint tight layout-hint" id="layoutHint"></p>
-              </div>
-              <dl class="kv" id="sampleStage"></dl>
-            </section>
-            <section class="look-col">
-              <header class="look-col-head">
-                <span class="look-col-title">Send</span>
-                <span class="look-col-src">style + panel</span>
-              </header>
-              <dl class="kv" id="sendStage"></dl>
-              <label class="check look-check">
-                <input type="checkbox" id="whiteLeds">
-                <span title="Sends the grey part of each color on the bulb's white LEDs">White LEDs</span>
-              </label>
-              <label class="check look-check">
-                <input type="checkbox" id="dryRun">
-                <span title="Applies to the sync process; Direct control always sends">Dry run sync (log colors, no UDP)</span>
-              </label>
-            </section>
-          </div>
-          <div class="dynamics-strip hidden" id="dynamicsPanel">
-            <div class="scope-field">
-              <div class="scope-head">
-                <span class="scope-title" title="Gate and light-drive envelope; the audio mpv plays is untouched">Dynamics</span>
-                <output class="scope-db" id="vuDbOut">−∞ dB</output>
-                <span class="scope-over" id="vuOverOut">LIGHT 0%</span>
-              </div>
-              <canvas id="vuMeter" width="900" height="240" aria-label="Scrolling input level and light-drive timeline with threshold">Audio level timeline</canvas>
-              <p class="hint tight scope-hint">Amber = input. Red hangs from the top = light drive. Drag the amber line.</p>
-            </div>
-            <div class="dynamics-controls">
-              <div class="field">
-                <label for="reactDynamics" title="A starting point for the four knobs">Preset</label>
-                <select id="reactDynamics" title="A starting point for the four knobs"></select>
-                <p class="hint tight" id="reactDynamicsHint"></p>
-              </div>
-              <div class="field">
-                <label for="reactAuto">Auto release</label>
-                <select id="reactAuto" title="Release behaviour for the light envelope; the audio mpv plays is untouched"></select>
-                <p class="hint tight" id="reactAutoHint"></p>
-              </div>
-              <div class="knob-bank">
-                <div class="knob-field">
-                  <div class="knob knob-live" id="thresholdKnob" title="Outer ring: live input, −36 dB at the left end to 0 dB at the right. Amber dial: threshold, −36 to 0 dB.">
-                    <span class="knob-meter" aria-hidden="true"></span>
-                    <span class="knob-gate" aria-hidden="true"></span>
-                    <span class="knob-dot" aria-hidden="true"></span>
-                    <span class="knob-dial" aria-hidden="true"><span class="knob-marker"></span></span>
-                    <input id="reactThreshold" class="knob-input" type="range" min="-36" max="0" step="1" value="-18" aria-label="Threshold, −36 to 0 dB; the outer ring shows live input on the same −36 to 0 dB scale">
-                  </div>
-                  <output class="knob-value" id="reactThresholdOut">−18 dB</output>
-                  <label class="knob-label" for="reactThreshold">Threshold</label>
-                </div>
-                <div class="knob-field">
-                  <div class="knob" title="How hard hits above the threshold drive the bulbs; higher is more dramatic.">
-                    <span class="knob-dial" aria-hidden="true"><span class="knob-marker"></span></span>
-                    <input id="reactPunch" class="knob-input" type="range" min="100" max="400" step="10" value="300" aria-label="Punch; how hard hits above the threshold drive the bulbs">
-                  </div>
-                  <output class="knob-value" id="reactPunchOut">3.0×</output>
-                  <label class="knob-label" for="reactPunch">Punch</label>
-                </div>
-                <div class="knob-field">
-                  <div class="knob" title="How quickly the bulbs reach a new level.">
-                    <span class="knob-dial" aria-hidden="true"><span class="knob-marker"></span></span>
-                    <input id="reactAttack" class="knob-input" type="range" min="0" max="200" step="1" value="1" aria-label="Attack">
-                  </div>
-                  <output class="knob-value" id="reactAttackOut">1 ms</output>
-                  <label class="knob-label" for="reactAttack">Attack</label>
-                </div>
-                <div class="knob-field">
-                  <div class="knob" title="How quickly the bulbs fall back after a hit.">
-                    <span class="knob-dial" aria-hidden="true"><span class="knob-marker"></span></span>
-                    <input id="reactRelease" class="knob-input" type="range" min="20" max="1000" step="5" value="55" aria-label="Release">
-                  </div>
-                  <output class="knob-value" id="reactReleaseOut">55 ms</output>
-                  <label class="knob-label" for="reactRelease">Release</label>
-                </div>
-              </div>
-              <p class="hint tight dynamics-note">Punch: how hard hits above the threshold drive the bulbs.</p>
-            </div>
-          </div>
-          <div class="eq-strip hidden" id="eqPanel">
-            <div class="eq-head">
-              <span class="scope-title">EQ</span>
-              <label class="eq-count" for="eqBandCount">Bands
-                <select id="eqBandCount"></select>
-              </label>
-              <label class="check eq-active">
-                <input type="checkbox" id="reactActiveBands">
-                <span title="Only bands above their own noise floor drive their bulbs">Detect active bands</span>
-              </label>
-              <span class="eq-summary" id="eqSummary"></span>
-            </div>
-            <canvas id="eqCanvas" width="900" height="166" aria-label="8-band graphic EQ curve with one node per band">Audio EQ curve</canvas>
-            <div class="eq-faders" id="eqFaders"></div>
-            <div class="eq-detail" id="eqDetail">
-              <span class="eq-detail-title" id="eqDetailTitle">Band 1</span>
-              <label for="eqType">Shape</label>
-              <select id="eqType"></select>
-              <span class="eq-slope-pair" id="eqSlopeField">
-                <label for="eqSlope">Slope <output id="eqSlopeOut">24</output></label>
-                <select id="eqSlope"></select>
-              </span>
-              <label class="check eq-solo" for="eqSolo">
-                <input type="checkbox" id="eqSolo">
-                <span title="Only the soloed bands drive the bulbs">Solo</span>
-              </label>
-              <label for="eqFreq">Frequency <output id="eqFreqOut">40 Hz</output></label>
-              <input id="eqFreq" type="range" min="0" max="1000" step="1" value="500">
-              <span class="eq-q-pair" id="eqQField">
-                <label for="eqQ">Q <output id="eqQOut">1.4</output></label>
-                <input id="eqQ" type="range" min="0.4" max="8" step="0.1" value="1.4">
-              </span>
-              <label for="eqGain">Gain <output id="eqGainOut">0.0 dB</output></label>
-              <input id="eqGain" type="range" min="-18" max="18" step="0.5" value="0">
-              <label for="eqLamp">Lamp</label>
-              <select id="eqLamp"></select>
-            </div>
-            <p class="hint tight scope-hint">
-              Shape isolates the band: a bell, a band pass, a low/high cut, a notch or the full mix. Q sets the width of a bell, band pass or notch; slope sets how hard the cuts fall away. Gain boosts or cuts how hard that band drives its lamp, and Solo makes the selected band drive every bulb. Unassigned bulbs follow the overall mix.
-            </p>
-          </div>
-          <div class="control-grid sampling-manual hidden" id="samplingManual">
-            <div class="field">
-              <label for="samplingFps">Read fps <output id="samplingFpsOut">15</output></label>
-              <input id="samplingFps" type="range" min="1" max="30" step="1" value="15">
-            </div>
-            <div class="field">
-              <label for="samplingGrid" title="How many vertical slices the frame is split into. More columns means finer color and more CPU.">Sample columns</label>
-              <input id="samplingGrid" type="number" min="24" max="240" step="8" value="80">
-            </div>
-            <div class="field">
-              <label for="samplingBlock">Block average</label>
-              <select id="samplingBlock">
-                <option value="1">1×1 — single pixel</option>
-                <option value="2">2×2 — softer</option>
-                <option value="3">3×3 — softest</option>
-                <option value="4">4×4 — max smoothing</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="samplingCapture">Frame</label>
-              <select id="samplingCapture">
-                <option value="auto">Auto (scaled, with fallback)</option>
-                <option value="scaled">Scaled (mpv window)</option>
-                <option value="source">Full (decoded frame)</option>
-              </select>
-            </div>
-          </div>
-          <p class="hint tight look-note">
-            A sampling preset can only lower the read rate; manual sets it
-            directly. Fade and send rate come from the style; Vibrance
-            multiplies its saturation.
-          </p>
-        </div>
-      </details>
-    </div>
-
-    <div class="pair-col">
-      <details class="card control-card" id="controlCard">
-        <summary class="card-head">
-          <div class="card-title">
-            <span class="step">04</span>
-            <h2>Direct control</h2>
-          </div>
-          <div class="head-right">
-            <span class="pill" id="targetPill">all lights</span>
-            <span class="chev" aria-hidden="true"></span>
-          </div>
-        </summary>
-        <div class="card-body">
-          <div class="control-grid">
-            <div class="field">
-              <label for="targetSelect">Target</label>
-              <select id="targetSelect">
-                <option value="all">All lights</option>
-              </select>
-            </div>
-            <div class="field">
-              <label>Power</label>
-              <div class="power-row">
-                <label class="switch" title="Turn the target on or off">
-                  <input type="checkbox" id="powerToggle" aria-label="Power">
-                  <span></span>
-                </label>
-                <span class="power-state" id="powerState" title="Reported by the bulb; most models do not meter power.">Off</span>
-              </div>
-            </div>
-            <div class="field">
-              <label for="controlBrightness">Brightness <output id="controlBrightnessOut">100</output></label>
-              <input id="controlBrightness" type="range" min="10" max="100" step="1" value="100">
-            </div>
-            <div class="field">
-              <label for="controlTemp">White <output id="controlTempOut">3000 K</output></label>
-              <input id="controlTemp" type="range" min="2200" max="6500" step="100" value="3000">
-            </div>
-          </div>
-          <div class="control-grid second">
-            <div class="field">
-              <label for="controlHex">Color</label>
-              <div class="color-row">
-                <input type="color" id="controlColor" value="#fcbe11" aria-label="Pick a color">
-                <input type="text" id="controlHex" class="hex-input" value="#fcbe11" maxlength="7" spellcheck="false" aria-label="Hex color">
-                <button class="ghost small" id="applyColorBtn">Apply</button>
-              </div>
-            </div>
-            <div class="field">
-              <label for="sceneSelect">WiZ scene</label>
-              <div class="row">
-                <select id="sceneSelect"></select>
-                <button class="ghost small" id="applySceneBtn" title="Apply the selected WiZ scene">Apply</button>
-              </div>
-            </div>
-            <div class="field">
-              <label for="controlSpeed">Speed <output id="controlSpeedOut">100</output></label>
-              <input id="controlSpeed" type="range" min="20" max="200" step="5" value="100">
-            </div>
-          </div>
-          <div class="saved-colors">
-            <div class="saved-head">
-              <span>Saved colors</span>
-              <button class="ghost small" id="saveColorBtn" type="button"
-                      title="Save this color and brightness for one click">+ Save current</button>
-            </div>
-            <div class="swatch-row" id="colorChips"></div>
-          </div>
-          <details class="submenu" id="scenesMenu">
-            <summary class="submenu-head">
-              <span class="submenu-title">Saved scenes</span>
-              <span class="submenu-right">
-                <span class="pill" id="scenePill">0</span>
-                <span class="chev" aria-hidden="true"></span>
-              </span>
-            </summary>
-            <div class="submenu-body">
-              <div class="scene-save">
-                <input id="sceneName" type="text" placeholder="Name this look" maxlength="40" aria-label="Scene name">
-                <button class="ghost small" id="saveSceneBtn">Save look</button>
-              </div>
-              <div id="sceneList" class="scene-list"></div>
-              <p class="hint">Stored in <code>~/.config/wiz-ambilight/scenes.json</code>.</p>
-            </div>
-          </details>
-          <p class="hint tight" id="controlNote">Control bulbs without starting Ambilight.</p>
-        </div>
-      </details>
+<div class="group-editor hidden" id="groupEditor" role="dialog" aria-modal="true" aria-labelledby="groupEditorTitle">
+  <div class="sheet">
+    <h3 id="groupEditorTitle">New group</h3>
+    <p class="hint">Groups are yours to name and fill. A bulb can belong to one group; group dim multiplies the bulb dim.</p>
+    <label class="field"><span>Name</span><input type="text" id="groupName" maxlength="40" autocomplete="off"></label>
+    <div class="field"><span>Color</span><div class="swatches" id="groupColors"></div></div>
+    <div class="field"><span>Bulbs</span><div class="members" id="groupMembers"></div></div>
+    <div class="actions">
+      <button class="ghost danger hidden" id="groupDelete">Delete</button>
+      <button class="ghost" id="groupCancel">Cancel</button>
+      <button class="ghost" id="groupSave">Save</button>
     </div>
   </div>
+</div>
 
-  <details class="card log-card" id="logCard">
-    <summary class="card-head">
-      <div class="card-title">
-        <span class="step">05</span>
-        <h2>Activity</h2>
-      </div>
-      <div class="head-right">
-        <span class="pill" id="logPill">idle</span>
-        <span class="chev" aria-hidden="true"></span>
-      </div>
-    </summary>
-    <div class="card-body">
-      <figure class="perf" id="perf">
-        <figcaption class="perf-head">
-          <span class="perf-title">Performance</span>
-          <span class="perf-window">last 60 samples</span>
-        </figcaption>
-        <div class="perf-meta hidden" id="perfMeta"></div>
-        <div class="perf-legend" id="perfLegend"></div>
-        <div class="perf-plot">
-          <svg id="perfSvg" viewBox="0 0 720 206" role="img"
-               aria-label="CPU, memory and WiZ UDP over the last 60 samples"></svg>
-        </div>
-        <p class="perf-note">
-          <b title="100% means every logical core is busy; two full cores on an eight-core machine read 25%.">CPU</b>
-          is a share of the whole processor, all cores counted.
-          <b>RAM</b> is resident memory and
-          <b>wiz</b> is the panel plus the sync process. <b>UDP</b> is what the
-          sync sends to the bulbs. Each lane scales to its busiest sample, and a
-          dry run sends nothing, so UDP stays at zero.
-        </p>
-      </figure>
-      <div class="log-tools">
-        <button class="ghost small" id="clearLog" title="Clear the activity log">Clear</button>
-      </div>
-      <pre class="log" id="log" aria-live="polite"></pre>
+<div class="group-editor hidden" id="sceneEditor" role="dialog" aria-modal="true" aria-labelledby="sceneEditorTitle">
+  <div class="sheet">
+    <h3 id="sceneEditorTitle">Capture scene</h3>
+    <p class="hint">Stores what every known bulb is showing right now so you can launch it later.</p>
+    <label class="field"><span>Name</span><input type="text" class="scene-name-input" id="sceneName" maxlength="40" autocomplete="off"></label>
+    <div class="actions">
+      <button class="ghost" id="sceneCancel">Cancel</button>
+      <button class="ghost" id="sceneSave">Save</button>
     </div>
-  </details>
-</main>
+  </div>
+</div>
 
-<footer class="footer">
-  <span>Only reachable from this computer · 127.0.0.1</span>
-  <span class="config-path" id="configPath"></span>
-</footer>
-
-<noscript><p class="noscript">This panel needs JavaScript enabled.</p></noscript>
-<div class="toast hidden" id="toast" role="status"></div>
 <script src="app.js"></script>
 </body>
 </html>

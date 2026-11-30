@@ -30,6 +30,21 @@ mirror (`README.es.md`) is planned but does not exist yet; when it is added,
 keep the same sections, order, anchors and images, translate the prose and the
 headings, and leave interface names, option values and file paths untranslated.
 
+## Design skills
+
+Project skills live in `.opencode/skills/` and are committed so every session
+can load them without `npx`:
+
+- **ableton-panel** — the panel's Ableton-inspired layout, devices, tokens and
+  interaction rules. Load it for any `web/` change.
+- **panel-review** — the accessibility, visual, responsive, CSP and performance
+  audit.
+
+The long-form context is `docs/design/ableton-reference.md`; `docs/design.md`
+and `tests/test_design.py` remain the contract. The skills are distilled notes
+from the supplied `ableton-ui-design` guide and public UI guidance, not copies of
+third-party assets.
+
 ## Hard constraints
 
 - **Zero dependencies.** No `pip install`, no vendored library, no `pywizlight`
@@ -59,58 +74,83 @@ headings, and leave interface names, option values and file paths untranslated.
   its own sources; never use a shell string or interpolate a path into a
   command; reject paths that start with `-`; only act on bulbs the panel knows;
   range-check every value; write config `0600` inside a `0700` directory.
-- **Design tokens.** Amber `#FCBE11`, hairlines `#1F1F1F`, shadow `#33000000`,
-  radius at most `2px`, Merriweather Bold 700 served from `web/fonts/`, and the
-  numbered reading order `01`–`05`. `tests/test_design.py` is the contract: if
-  a restyle breaks it, the restyle is wrong.
-- **Panel ergonomics.** Direct control and Activity are `<details>` cards and
-  start closed; Lights, Session and Look start open. Zones are explained by the
-  preview on each bulb row, never only with the raw name; do not add a separate
-  Zone map column. Each bulb row also has identify, inclusion and a two-step
-  **Forget** action; forgetting removes the row and its room membership from
+- **Design tokens.** Amber `#FCBE11` (values), teal `#2DD4BF` (live signal
+  path), dark neutrals (`#09090A` page, `#0D0D0E` app, `#141415` / `#1A1A1C`
+  panels, `#0F0F10` wells), hairlines `#1F1F1F`, shadow `#33000000`, radius at
+  most `2px`, and Merriweather Bold 700 served from `web/fonts/`. The reviewed
+  mockup in `docs/mockups/ableton-restructure/` is the canonical design;
+  `tests/test_design.py` is the contract. If a restyle breaks it, the restyle
+  is wrong.
+- **Panel ergonomics.** The shell is a transport bar, a three-column workspace
+  (browser / centre / inspector), a horizontal device chain and a mixer footer,
+  all on one screen. At desktop the page itself never scrolls: the shell fills
+  a 1920×1080 viewport and only the browser, session, inspector and Look lists
+  scroll internally. The browser has **Lights**, **Groups**, **Scenes** and
+  **Colors** tabs behind one search field. Zones are explained by the preview on
+  each bulb row, never only with the raw name; do not add a separate Zone map
+  column. Each bulb row also has identify, inclusion and a two-step **Forget**
+  action; forgetting removes the row and its group membership from
   `lights.json`, never the bulb itself, and a later scan may add it back.
   `--demo` uses only the three named fixtures and never merges them into the
-  saved bulb list. The status dot is the hidden five-second crazy trigger; do
-  not turn it back into a visible button or document the gesture.
-- **Panel layout.** Session and Look share the left stack; Direct control gets
-  its own right stack, so a short Session never stretches to match a tall card.
-  Session is one compact row. Saved scenes are a small `<details>` submenu
-  inside Direct control, not a card. **Look** is three equal hairline columns —
-  Preset / Sample / Send — with flat key/value rows, never nested boxes.
-  **Preset** leads with the Reaction group: the dropdown, with one
-  `<optgroup>` per source (Video / Audio), then reaction strength. Audio modes
-  add a full-width dynamics strip inside Look, below the three columns: a
-  scrolling Dynamics timeline on a −36…0 dBFS scale with an amber input trace, a
-  red light-drive curtain attached to the top border and descending by the
-  brightness the bulbs are asked for, a draggable amber threshold line, a
-  Preset select (a starting point, not a locked mode), an Auto release select
-  (off / SSL / API 2500 / Hybrid) with a one-line hint, and four small round
-  knobs in Threshold, Punch, Attack, Release order over hidden range inputs.
-  The threshold knob carries the live input on an outer ring on the same −36…0
-  dB scale: the dot walks toward 0 as the song gets louder, turns red above the
+  saved bulb list. The status square is the hidden five-second crazy trigger
+  (three taps in three seconds); do not turn it back into a visible button or
+  document the gesture.
+- **Panel layout.** The workspace puts the **Session** board in the centre; the
+  fixed **EQ → COMP → MAPPER** chain is a full-width horizontal band at the base
+  of the screen, above the mixer, and scrolls sideways when it does not fit. The
+  inspector stacks **Inspector**, **Look** and **Activity**; the mixer runs along
+  the bottom. **EQ** and **COMP** are power buttons that write
+  `react_eq_enabled` / `react_comp_enabled`; a bypassed device keeps its strip,
+  its settings and its slot, is dimmed and shows a **Bypassed** tag. Teal marks
+  the live signal path and amber stays the value colour. **MAPPER** is a
+  read-only grid (bands → bulbs) with a static power lamp and a **READ ONLY**
+  tag.
+  **EQ** is the parametric device: band count (2–16), active-band detection, a
+  response canvas with draggable numbered nodes, one fader per band, the
+  selected band's shape, slope, frequency, Q, gain and lamp in a compact readout
+  under the header, and a global rail with **Adapt Q**, **Audition**, **Scale**,
+  A/B memory and the display-only **Output** and processing mode. Drag a node to
+  move frequency/gain, wheel or Alt-drag for Q, Shift for fine, double-click
+  empty canvas to add the next free band, double-click a node or its power lamp
+  to disable it (`anull`, keeping its slot). EQ bypass keeps the band plan and
+  colours but sends every filter copy through `anull`.
+  **Dynamics** is the gate + envelope for the light drive: a scrolling
+  five-second transfer timeline on a −36…0 dBFS scale with an amber input trace,
+  a red light-drive curtain attached to the top border and descending by the
+  brightness the bulbs are asked for, a draggable amber threshold line, a Preset
+  select (a starting point, not a locked mode), an Auto release select (off /
+  SSL / API 2500 / Hybrid) with a one-line hint, and four small round knobs in
+  Threshold, Punch, Attack, Release order over hidden range inputs. The
+  threshold knob carries the live input on an outer ring on the same −36…0 dB
+  scale: the dot walks toward 0 as the song gets louder, turns red above the
   gate and crosses an amber gate tick. Threshold itself stays −36…0 dB, so its
-  minimum sits at the left end. This stage is a gate, an envelope follower and
-  a punch curve for the light drive; it is not an audio compressor and never
+  minimum sits at the left end. This stage is a gate, an envelope follower and a
+  punch curve for the light drive; it is not an audio compressor and never
   touches mpv's audio. Auto release shapes only the lamp envelope, which is why
-  it lives here and not in the EQ. Video modes show the profile select instead.
-  The strip is
-  never a fourth column and never a second card. The Equalize target and the
-  **Audio colors** block stay flat rows under the reaction group, shown only
-  when they apply. **Audio colors** is a mode select — `bands`, `spectrum`,
-  `rainbow`, `range`, `level` or `single` — plus the controls that mode uses:
-  one swatch per EQ band for `bands`, a two-color Low/High row for `range`, a
-  Soft/Loud row for `level`, one swatch for `single`, and no swatches for the
-  generated modes. Below the dynamics strip, a second full-width **EQ** strip
-  holds the band count (2–16), active-band detection, the draggable
-  response canvas, one fader per band and the selected band's shape, slope,
-  frequency, Q, gain, solo and lamp. It is also never a fourth column and never
-  a second card. The
-  **Capture & fade preset** select
-  follows the reaction group, then Brightness and the **Vibrance** slider;
-  those three are always visible and flat. **Send** keeps the style/panel
-  summary, the **White LEDs** switch and the dry-run switch. The **White LEDs**
-  switch moves `min(r, g, b)` onto the bulb's `c`/`w` channels (cB-Sigma/wiz),
-  is opt-in, and never changes the RGB the panel stores and shows.
+  it lives here and not in the EQ. COMP bypass skips the gate and punch curve
+  and follows a plain −48…−6 dBFS window; Attack/Release still smooth it.
+  **Look** keeps flat key/value rows: source mode, video path, the reaction
+  group (dropdown, then strength), **Auto Lux**, **Audio colors**, **White
+  LEDs**, capture/fade preset, style, Brightness, **Vibrance**, **Dry Run** and
+  the attach **Install Lua script** action. **Audio colors** is a mode select —
+  `bands`, `spectrum`, `rainbow`, `range`, `level` or `single` — plus the
+  controls that mode uses: one swatch per EQ band for `bands`, a two-color
+  Low/High row for `range`, a Soft/Loud row for `level`, one swatch for
+  `single`, and no swatches for the generated modes. The **White LEDs** switch
+  moves `min(r, g, b)` onto the bulb's `c`/`w` channels (cB-Sigma/wiz), is
+  opt-in, and never changes the RGB the panel stores and shows.
+- **Groups.** Groups replace rooms. A group is a named set of known bulbs,
+  created, named, coloured and filled by the user; a bulb belongs to at most one
+  group. `groups` (name → IPs), `group_colors` (name → `#rrggbb`) and
+  `group_dims` (name → 0–100) live in `lights.json`; changing them never
+  restarts the sync. Direct control multiplies the bulb dim by the group trim:
+  `bulb.dim × group.dim / 100`. The panel derives the untrimmed base first so a
+  retrim never compounds. Group mute/solo and bulb mute gate every direct-control
+  send, including group-dim sends. Power lives only in the Inspector, never on a
+  browser row, and that is where metered watts go too (`pc` from `getPilot`,
+  then `getPower` on older metering firmware, following cB-Sigma/wiz). Bulbs
+  without metering show `On` with no number; never invent a draw or claim a
+  reading for a model that did not answer.
 - **Reactions and audio.** `react` is one of `color`, `equalize`, `cut`,
   `motion`, `duotone`, `beat`, `vu`; `color` stays the default. Every reaction
   is scaled by `react_amount`, so `0` is a no-op. Video reactive modes share
@@ -122,10 +162,15 @@ headings, and leave interface names, option values and file paths untranslated.
   expressive instead of becoming a switch. Audio modes split the mix into an
   EQ of 2–16 bands (default 8, `react_eq_bands` / `react_eq`) with one color
   each via `react_bands`. Each band has `freq`, `type`, `slope`, `gain`, `q`,
-  `lamp` and `solo`; `type` is one of `EQ_BAND_TYPES` (`bell`, `bandpass`,
-  `lowpass`, `highpass`, `notch`, `flat`), `slope` snaps to 12/24/48 dB/oct and
-  only applies to the cuts and the band pass, and gain shapes detection only,
-  never mpv's output. One bulb follows the overall volume; otherwise bands
+  `lamp`, `solo` and `enabled`; `type` is one of `EQ_BAND_TYPES` (`bell`,
+  `bandpass`, `lowpass`, `highpass`, `notch`, `flat`), `slope` snaps to
+  12/24/48 dB/oct and only applies to the cuts and the band pass, `q` is
+  0.1–18, and gain shapes detection only, never mpv's output. `highpass` is the
+  panel's **Low cut** and `lowpass` its **High cut**; keep the ids. A band with
+  `enabled: false` keeps its slot but runs through `anull` and reports the full
+  mix. `react_eq_scale` (0–200 %) scales every gain and `react_eq_adaptive`
+  widens Q with gain; both are baked into the plan. One bulb follows the overall
+  volume; otherwise bands
   spread over the bulbs, repeat when there are more bulbs than bands, and an
   explicit `lamp` overrides the spread so several bands can share one bulb
   (averaged, strongest band's color). A soloed band makes every bulb follow it
@@ -159,21 +204,17 @@ headings, and leave interface names, option values and file paths untranslated.
   tested before widening the contract, and do not move the bridge into the sync
   process.
 - **Performance chart.** Activity holds one frame with three unit lanes —
-  CPU %, RAM MB, UDP KB/s — and a series each for mpv and the panel. CPU is a
-  share of the whole processor, said so in the legend tooltip; never merge the
-  lanes onto one axis. Video and capture resolution, read fps and the process
-  count stay visible above the chart, not only in a tooltip. mpv is sampled by
-  the pid the Lua script writes into its state file, so attach mode works
-  without a parent link.
-- **Rooms and saved colors.** A room is a named set of known bulbs and steers
-  direct control only; clicking a room targets it and opens Direct control.
-  `groups` and `colors` live in `lights.json`; changing either never restarts
-  the sync. A saved color is `{hex, brightness}`; legacy bare hex loads at
-  100 %. Power lives only in Direct control, never on a Light row, and that is
-  where metered watts go too (`pc` from `getPilot`, then `getPower` on older
-  metering firmware, following cB-Sigma/wiz). Bulbs without metering show `On`
-  with no number; never invent a draw or claim a reading for a model that did
-  not answer.
+  CPU %, RAM MB, UDP KB/s — one series per CPU lane member (mpv and panel), one
+  RAM line and one UDP line. CPU is a share of the whole processor, said so in
+  the legend tooltip; never merge the lanes onto one axis. Video and capture
+  resolution, read fps and the process count stay visible above the chart, not
+  only in a tooltip. mpv is sampled by the pid the Lua script writes into its
+  state file, so attach mode works without a parent link.
+- **Groups and saved colors.** A group is a named set of known bulbs,
+  created/filled by the user, and steers direct control and the session board.
+  `groups`, `group_colors`, `group_dims` and `colors` live in `lights.json`;
+  changing them never restarts the sync. A saved color is `{hex, brightness}`;
+  legacy bare hex loads at 100 %.
 
 ## Terminology
 
@@ -184,8 +225,8 @@ headings, and leave interface names, option values and file paths untranslated.
 - **zone** — what one bulb shows; **layout** — the rule that assigns zones;
   **style** — a preset for capture/fade/send; **reaction** — how the bulbs
   react and to what (video or audio); **scene** — a saved look, or a WiZ scene
-  id (say which); **room** — a named set of bulbs used as a direct control
-  target. Never call a room a group in the UI.
+  id (say which); **group** — a named set of bulbs the user creates and fills,
+  used as a direct-control and session-board target. Never call a group a room.
 - **Ambilight** is the effect, capitalised as a proper-style name; `wiz-hack`
   is the upstream project, `mpv-config` the design source.
 
@@ -326,7 +367,7 @@ Before calling a change done:
 | `web/index.html` `web/style.css` `web/app.js` | panel UI, no build step |
 | `web/fonts/` | Merriweather Bold + SIL OFL licence, served to the panel |
 | `lua/wiz_ambilight.lua` | runs inside mpv, samples the frame, manages the optional audio analyser and writes the state file, including mpv's pid |
-| `tests/test_design.py` | pins the design tokens, the numbered order, the two stacks, the scenes submenu, the chart and the room controls |
+| `tests/test_design.py` | pins the design tokens, the transport/workspace/mixer shell, Groups, the EQ → COMP → MAPPER rack, CSP-safe markup, responsive rules and the activity chart |
 | `tests/test_security.py` | pins loopback, process and architecture-doc invariants |
 | `tests/test_mpv_ambilight.py` | CLI, parsing, colors, discovery helpers |
 | `tests/test_webui.py` | config shape, panel handlers, ranges, token |

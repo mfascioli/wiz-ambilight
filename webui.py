@@ -49,6 +49,10 @@ CONFIG_KEYS = (
     "react_bands",
     "react_eq_bands",
     "react_eq",
+    "react_eq_enabled",
+    "react_eq_scale",
+    "react_eq_adaptive",
+    "react_comp_enabled",
     "react_auto",
     "react_active_bands",
     "react_color_mode",
@@ -70,6 +74,8 @@ CONFIG_KEYS = (
     "sampling_block",
     "sampling_capture",
     "groups",
+    "group_colors",
+    "group_dims",
     "colors",
 )
 DEFAULT_CONFIG = {
@@ -84,6 +90,10 @@ DEFAULT_CONFIG = {
     "react_bands": [],
     "react_eq_bands": 8,
     "react_eq": [],
+    "react_eq_enabled": True,
+    "react_eq_scale": 100.0,
+    "react_eq_adaptive": True,
+    "react_comp_enabled": True,
     "react_auto": "off",
     "react_active_bands": False,
     "react_color_mode": "bands",
@@ -105,6 +115,8 @@ DEFAULT_CONFIG = {
     "sampling_block": 1,
     "sampling_capture": "auto",
     "groups": {},
+    "group_colors": {},
+    "group_dims": {},
     "colors": [],
     "lights": {},
 }
@@ -263,6 +275,16 @@ def normalize_config(raw, core) -> dict:
     if config["react_auto"] not in core.AUTO_MODES:
         config["react_auto"] = "off"
     config["react_active_bands"] = bool(config.get("react_active_bands"))
+    config["react_eq_enabled"] = bool(config.get("react_eq_enabled", True))
+    try:
+        config["react_eq_scale"] = max(
+            core.EQ_SCALE_MIN,
+            min(core.EQ_SCALE_MAX, float(config.get("react_eq_scale", core.EQ_SCALE_DEFAULT))),
+        )
+    except (TypeError, ValueError):
+        config["react_eq_scale"] = core.EQ_SCALE_DEFAULT
+    config["react_eq_adaptive"] = bool(config.get("react_eq_adaptive", True))
+    config["react_comp_enabled"] = bool(config.get("react_comp_enabled", True))
     if config["react_color_mode"] not in core.AUDIO_COLOR_MODES:
         config["react_color_mode"] = "bands"
     for key, fallback in (
@@ -345,8 +367,9 @@ def normalize_config(raw, core) -> dict:
         }
     config["lights"] = lights
 
-    # Rooms are named sets of known bulbs. They only drive direct control, so
-    # they never feed the sync command and can change while it runs.
+    # Groups are named sets of known bulbs. They steer direct control and the
+    # mixer trim, so they never feed the sync command and can change while
+    # it runs.
     groups = {}
     raw_groups = raw.get("groups") if isinstance(raw.get("groups"), dict) else {}
     for name, members in raw_groups.items():
@@ -361,6 +384,27 @@ def normalize_config(raw, core) -> dict:
         if ips:
             groups[name] = ips
     config["groups"] = groups
+
+    group_colors = {}
+    group_dims = {}
+    raw_group_colors = (
+        raw.get("group_colors") if isinstance(raw.get("group_colors"), dict) else {}
+    )
+    raw_group_dims = (
+        raw.get("group_dims") if isinstance(raw.get("group_dims"), dict) else {}
+    )
+    for index, name in enumerate(sorted(groups)):
+        color = str(raw_group_colors.get(name) or "").strip().lower()
+        if not re.fullmatch(r"#[0-9a-f]{6}", color):
+            color = core.GROUP_COLOR_PALETTE[index % len(core.GROUP_COLOR_PALETTE)]
+        try:
+            dim = max(0, min(100, int(raw_group_dims.get(name, 100))))
+        except (TypeError, ValueError):
+            dim = 100
+        group_colors[name] = color
+        group_dims[name] = dim
+    config["group_colors"] = group_colors
+    config["group_dims"] = group_dims
 
     colors = []
     raw_colors = raw.get("colors") if isinstance(raw.get("colors"), list) else []
@@ -562,9 +606,18 @@ def build_command(config: dict, core, demo: bool = False):
             eq_bands,
             separators=(",", ":"),
         ),
+        "--react-eq-scale",
+        f"{config.get('react_eq_scale', core.EQ_SCALE_DEFAULT):g}",
+        *(
+            ["--no-react-eq-adaptive"]
+            if not config.get("react_eq_adaptive", True)
+            else []
+        ),
         "--react-auto",
         config.get("react_auto", "off"),
         *(["--react-active-bands"] if config.get("react_active_bands") else []),
+        *(["--no-react-eq"] if not config.get("react_eq_enabled", True) else []),
+        *(["--no-react-comp"] if not config.get("react_comp_enabled", True) else []),
         "--react-color-mode",
         config.get("react_color_mode", "bands"),
         "--react-color-a",
@@ -1056,6 +1109,7 @@ class Panel:
                 if keep:
                     groups[name] = keep
             self.config["groups"] = groups
+            self._prune_group_meta()
             for ip, info in self.live.items():
                 self.config["lights"][ip] = {
                     "name": info.get("name") or "",
@@ -1509,8 +1563,8 @@ class Panel:
                 "freq_min": self.core.EQ_FREQ_MIN,
                 "freq_max": self.core.EQ_FREQ_MAX,
                 "gain": self.core.EQ_GAIN_LIMIT,
-                "q_min": 0.4,
-                "q_max": 8.0,
+                "q_min": self.core.EQ_Q_MIN,
+                "q_max": self.core.EQ_Q_MAX,
                 "types": [
                     {"id": key, "label": self.core.EQ_TYPE_LABELS[key]}
                     for key in self.core.EQ_BAND_TYPES
@@ -1609,7 +1663,7 @@ class Panel:
         return self.snapshot()
 
     def delete_light(self, ip: str) -> dict:
-        """Forget one bulb: remove the row and any room membership.
+        """Forget one bulb: remove the row and any group membership.
 
         This only edits `lights.json`; the bulb itself keeps its current
         colour. A later **Scan network** adds a reachable bulb back, so
@@ -1627,6 +1681,7 @@ class Panel:
                 if keep:
                     groups[name] = keep
             self.config["groups"] = groups
+            self._prune_group_meta()
             self.live.pop(ip, None)
             self.reachable.discard(ip)
             self._power.pop(ip, None)
@@ -1639,11 +1694,26 @@ class Panel:
             self.restart()
         return self.snapshot()
 
-    def set_group(self, payload: dict) -> dict:
-        """Create, rename, update or delete a room.
+    def _prune_group_meta(self) -> None:
+        """Keep colour/dim maps aligned with the groups that still exist."""
+        groups = self.config.get("groups") or {}
+        self.config["group_colors"] = {
+            name: color
+            for name, color in (self.config.get("group_colors") or {}).items()
+            if name in groups
+        }
+        self.config["group_dims"] = {
+            name: dim
+            for name, dim in (self.config.get("group_dims") or {}).items()
+            if name in groups
+        }
 
-        Rooms only steer direct control, so changing one never restarts the
-        sync. A rename is one request: `previous` names the old key.
+    def set_group(self, payload: dict) -> dict:
+        """Create, rename, update or delete a mixer group.
+
+        Groups only steer direct control and the mixer, so changing one never
+        restarts the sync. A rename is one request: `previous` names the old
+        key. Colour and dim travel with the name.
         """
         if not isinstance(payload, dict):
             raise ValueError("expected a JSON object")
@@ -1651,31 +1721,66 @@ class Panel:
             ch for ch in str(payload.get("name") or "") if ch.isprintable()
         ).strip()[:40]
         if not name:
-            raise ValueError("give the room a name")
+            raise ValueError("give the group a name")
         previous = "".join(
             ch for ch in str(payload.get("previous") or "") if ch.isprintable()
         ).strip()[:40]
         with self.lock:
             groups = json.loads(json.dumps(self.config["groups"]))
+            colors = json.loads(json.dumps(self.config.get("group_colors") or {}))
+            dims = json.loads(json.dumps(self.config.get("group_dims") or {}))
             if payload.get("delete"):
                 if name not in groups:
-                    raise ValueError("unknown room")
+                    raise ValueError("unknown group")
                 groups.pop(name, None)
+                colors.pop(name, None)
+                dims.pop(name, None)
             else:
-                raw_ips = payload.get("ips")
-                if not isinstance(raw_ips, list):
-                    raise ValueError("ips must be a list")
-                members = []
-                for ip in raw_ips:
-                    ip = str(ip).strip()
-                    if ip in self.config["lights"] and ip not in members:
-                        members.append(ip)
-                if not members:
-                    raise ValueError("a room needs at least one light")
+                # Colour and dim can travel alone for an existing group; only
+                # a create or a membership change has to send `ips`.
+                has_ips = "ips" in payload
+                if has_ips:
+                    raw_ips = payload.get("ips")
+                    if not isinstance(raw_ips, list):
+                        raise ValueError("ips must be a list")
+                    members = []
+                    for ip in raw_ips:
+                        ip = str(ip).strip()
+                        if ip in self.config["lights"] and ip not in members:
+                            members.append(ip)
+                    if not members:
+                        raise ValueError("a group needs at least one light")
+                else:
+                    source = previous if previous in groups else name
+                    members = list(groups.get(source) or [])
+                    if not members:
+                        raise ValueError("a group needs at least one light")
                 if previous and previous != name:
                     groups.pop(previous, None)
+                    if previous in colors:
+                        colors[name] = colors.pop(previous)
+                    if previous in dims:
+                        dims[name] = dims.pop(previous)
                 groups[name] = members
+                raw_color = payload.get("color")
+                if raw_color is not None:
+                    color = str(raw_color).strip().lower()
+                    if not re.fullmatch(r"#[0-9a-f]{6}", color):
+                        raise ValueError("use a hex colour like #ff8800")
+                    colors[name] = color
+                elif name not in colors:
+                    palette = self.core.GROUP_COLOR_PALETTE
+                    colors[name] = palette[len(colors) % len(palette)]
+                if payload.get("dim") is not None:
+                    try:
+                        dims[name] = max(0, min(100, int(payload["dim"])))
+                    except (TypeError, ValueError):
+                        raise ValueError("dim must be a number between 0 and 100")
+                elif name not in dims:
+                    dims[name] = 100
             self.config["groups"] = groups
+            self.config["group_colors"] = colors
+            self.config["group_dims"] = dims
             self._persist()
         return self.snapshot()
 
@@ -1733,7 +1838,7 @@ class Panel:
                 name = target[len("group:"):]
                 ips = list(self.config["groups"].get(name, []))
                 if not ips:
-                    raise ValueError("unknown room")
+                    raise ValueError("unknown group")
                 return ips
             if target in ("all", "enabled"):
                 pairs = enabled_lights(self.config) if target == "enabled" else None
@@ -2027,12 +2132,25 @@ class Panel:
                 self.scenes = save_scenes(self.scenes)
         return self.snapshot()
 
-    def apply_scene(self, name: str) -> dict:
+    def apply_scene(self, name: str, target: str = "all") -> dict:
         with self.lock:
             entries = self.scenes.get(str(name))
             if not entries:
                 raise ValueError("unknown scene")
             entries = json.loads(json.dumps(entries))
+            target = str(target or "all")
+            if target.startswith("group:"):
+                group_name = target[len("group:"):]
+                members = set(self.config["groups"].get(group_name, []))
+                if not members:
+                    raise ValueError("unknown group")
+                entries = {
+                    ip: params
+                    for ip, params in entries.items()
+                    if ip in members
+                }
+                if not entries:
+                    raise ValueError("no saved colours for that group")
             known = set(self.config["lights"]) | set(self.live)
             white_leds = bool(self.config.get("white_leds"))
         sender = self.core.WizSender(dry_run=self.demo, white_leds=white_leds)
@@ -2274,7 +2392,12 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/scene/save":
                 self._json(self.panel.save_scene(str(payload.get("name") or "")))
             elif path == "/api/scene/apply":
-                self._json(self.panel.apply_scene(str(payload.get("name") or "")))
+                self._json(
+                    self.panel.apply_scene(
+                        str(payload.get("name") or ""),
+                        str(payload.get("target") or "all"),
+                    )
+                )
             elif path == "/api/scene/delete":
                 self._json(self.panel.delete_scene(str(payload.get("name") or "")))
             elif path == "/api/pick-file":

@@ -1,157 +1,275 @@
 # Panel design
 
-The local panel borrows its visual language from
-[mpv-config](https://github.com/mfascioli/mpv-config): an amber-on-charcoal HUD
-with square corners, hairlines and condensed type. This file records that
-language and the layout rules; the product documentation lives in the
-[README](../README.md).
+The local panel is an Ableton-inspired control surface: one dense rack on a
+dark neutral field, amber for values, teal for the live signal path, and
+square corners throughout. It borrows the grammar of a DAW — transport bar,
+browser, session board, device rack, inspector and mixer — so the whole sync
+reads as one instrument. This file records that language and the layout rules;
+the product documentation lives in the [README](../README.md). The distilled
+Ableton reference, with sources and confidence labels, lives in
+[design/ableton-reference.md](design/ableton-reference.md).
 
 ![Design strip: amber, not white](../assets/design.png)
+
+The reviewed mockup in
+[`docs/mockups/ableton-restructure/`](mockups/ableton-restructure/) is the
+canonical design. When this file and the mockup disagree, the mockup wins.
 
 ## Tokens
 
 | Token | Value | Used for |
 | --- | --- | --- |
-| Accent | `#FCBE11` | titles, active keys, focus, the version chip |
-| Hairline | `#1F1F1F` | card borders and table rules |
+| Amber | `#FCBE11` | values, titles, active keys, focus, the version chip |
+| Teal | `#2DD4BF` | the live signal path, enabled devices, meters |
+| Hairline | `#1F1F1F` | borders, rack rules, table lines |
 | Shadow | `#33000000` | 20 % black behind floating surfaces (ARGB) |
-| Background | charcoal gradient with a faint grid | page and strips |
+| Background | `#09090A` | page |
+| App | `#0D0D0E` | the outer frame |
+| Panel | `#141415` / `#1A1A1C` | rack surfaces and raised slots |
+| Well | `#0F0F10` | canvas wells, inputs, the browser list |
 | Radius | at most `2px` | every control, never pills or bubbles |
 
-Headings are **Merriweather Bold 700**, served from `web/fonts/` under the SIL
-OFL, so the panel needs no network and no installed fonts. Body copy and
-labels use the system sans stack. The type scale is small and consistent:
-section titles, card titles, key/value rows, captions.
+Headings and titles are **Merriweather Bold 700**, served from `web/fonts/`
+under the SIL OFL, so the panel needs no network and no installed fonts. Body
+copy and labels use the system sans stack; numbers use a system mono stack
+(`--mono`). UI labels are tracked uppercase (`letter-spacing: .14em`,
+`text-transform: uppercase`), which is what makes the rack read as hardware.
 
-The same palette and frame are used by `assets/banner.py` for the README
-strips, which is why the screenshots and the documentation look like one
-product.
+Dynamic colours never use inline styles. The panel writes a `--c` custom
+property through one `paintColors()` pass, driven by `data-c` attributes, so
+the strict CSP (`style-src 'self'`, no `unsafe-inline`) still holds.
 
 ## Reading order
 
-The flow is numbered on screen: **01 Lights → 02 Session → 03 Look →
-04 Direct control → 05 Activity**. The numbers are part of the design, not
-decoration: they explain the path from choosing bulbs to watching the effect.
+The signal path is fixed and numbered on the devices: **01 EQ → 02 Dynamics →
+03 Mapper**. The transport sits above it (`mpv → Lua → Python → WiZ`), the
+browser drives the session board, and the mixer closes the loop back to the
+bulbs. The panels answer one question each: what is playing (transport), what
+is available (browser), what is assigned (session), how it is shaped (devices),
+and what is actually lit (inspector and mixer).
 
 ## Layout
 
-- **01 Lights** spans the full width. Rooms sit directly above the bulb list;
-  the separate Zone map column and its legend are gone, and each row keeps the
-  small zone preview where its zone is chosen. Each row also has identify, an
-  inclusion switch and a two-step **Forget** action; forgetting removes the
-  row and its room membership, never the bulb itself.
-- **02–04** use two independent stacks: **02 Session** and **03 Look** on the
-  left, **04 Direct control** on the right. Each column grows at its own pace,
-  so a short Session never stretches to match a tall Direct control. A
-  collapsed card keeps only its header.
-- **Session** is one compact row — mode, start, stop — and only adds its start
-  time while a sync is running.
-- **Direct control** owns power: one switch for the selected bulb, room or all
-  bulbs, with the target's metered draw beside it when the firmware reports one
-  (`On · 4.2 W`, and `(n/m)` when only some bulbs answer). **Saved colors**
-  reapply a hex and its brightness, and **Saved scenes** live in a small
-  `<details>` submenu inside the card, not as a card of their own.
-- **05 Activity** is a full-width card below the stacks and holds the
-  performance chart, with video and capture resolution, read fps and process
-  count visible above it.
-- **Look** is three equal hairline columns — **Preset / Sample / Send** — with
-  flat key/value rows, never nested boxes. **Preset** leads with the Reaction
-  group: the dropdown (with a **Video** / **Audio** optgroup each and one hint
-  line for the selected mode), then Reaction strength and the **Auto Lux**
-  checkbox that layers the light sensor over any reaction. The Equalize target
-  luma slider and the **Audio colors** block appear only for the reactions that
-  use them; the target lux field and its sensor readout appear only while Auto
-  Lux is checked. **Audio colors** is a mode select plus the controls that mode
-  needs: one swatch per EQ band for `bands`, a two-color Low/High row for
-  `range`, a Soft/Loud row for `level`, one swatch for `single`, and no swatches
-  for `spectrum` or `rainbow`. A one-line hint names the current mode. The
-  **Capture & fade preset** select follows the reaction group, with a
-  hint naming what it bundles, then Brightness and the **Vibrance** slider that
-  multiplies the style's saturation. The capture preset, Brightness and
-  Vibrance are always visible; the swatches are a hairline grid of equal
-  `input[type="color"]` cells labelled with each band's frequency, up to eight
-  per row. Reactions never add a fourth column or a second card.
-- **Send** keeps the style/panel summary, the **White LEDs** switch (the grey
-  part of each color on the bulb's `c` and `w` channels) and the dry-run switch.
-  The switch sits with the send controls because it changes the payload, not the
-  sampled color; the panel still stores and shows the original RGB.
-- **Audio dynamics** are one full-width strip inside Look, below the three
-  columns: not a fourth column and not a second card. The left side is a
-  scrolling five-second **Dynamics** timeline on a canvas — a −36…0 dBFS grid in
-  6 dB steps, an amber input trace, a red light-drive curtain attached to the
-  top border and descending by the same `pulse_level` percentage the bulbs
-  receive (not another level), and an amber threshold line with a drag handle.
-  Dragging anywhere on it writes `react_threshold`. The header pairs the live
-  dBFS value with a **LIGHT n %** readout, red once the drive is above zero.
-  The right side is **Preset** — four starting points for the knobs —, **Auto
-  release** (off / SSL / API 2500 / Hybrid) and four small round knobs in
-  dynamics order: Threshold, Punch, Attack and Release. The stage is a gate and
-  an envelope follower for the light drive, not an audio compressor: it decides
-  how hard the bulbs are driven and never touches mpv's audio. **Auto release**
-  shapes the envelope release and shows a one-line hint for the selected mode.
-  Each knob is an invisible range input over a conic dial. Vertical drag
-  changes the value; `Shift` is fine, arrows work when the input has focus, and
-  the amber value sits above a tracked uppercase label. The threshold knob is a
-  miniature side-chain meter: its outer ring covers **−36…0 dB**, the live dot
-  walks toward 0 as the input rises, turns red above the gate and crosses an
-  amber tick at the threshold, while the amber dial inside shows the threshold
-  value itself. The ring, the dial and the timeline share the same scale, so the
-  minimum sits at the left end. A permanent note explains that Punch sets how
-  hard hits above the threshold drive the bulbs. Audio modes show the strip
-  instead of the profile select; video modes keep the profile.
-- **Below the dynamics strip** a second full-width **EQ** strip carries the
-  graphic EQ, again inside Look and never a fourth column or a second card. Its
-  header holds **Bands** (2–16), **Detect active bands** and a summary of how
-  many bands are assigned. Auto release lives with Dynamics because it shapes
-  the light envelope, not the EQ.
-  Each node rides the composite curve, so dragging it moves the dot, the line
-  and its fader together even when bands overlap or use a Low/High cut shape.
-  Below it, one vertical fader per band shows gain, the frequency and the shape
-  tag, a small **S** solo button and a lamp select. The selected band is
-  outlined amber and its shape, slope, frequency, Q, gain, solo and lamp are
-  editable in a flat detail row. The frequency control is logarithmic so the low
-  end is not squeezed into a few pixels. Slope only shows for the shapes that
-  use it, and Q hides for the cuts and flat. The strip stays generic: it takes
-  its minimum, maximum, gain limit, shape list, slopes and auto modes from the
-  snapshot, not from hard-coded band names.
-- Below `1000px` both stacks flatten to a single column in 01 → 05 order.
-  `prefers-reduced-motion` disables transitions.
+The app is a four-row grid, then a three-column workspace:
 
-The content is capped at 1080px, so the desktop layout is what the screenshot
-and the tests describe; narrower windows reflow. There is no build step: the
-panel is plain HTML, CSS and JavaScript under `web/`.
+- **Row 1 — transport** (`52px`): brand and status square, **Browse**, sync
+  state, stop/start, the media name and mode tag, live CPU/RAM/UDP figures, the
+  version and demo badges, and **Quit**.
+- **Row 2 — workspace**: the browser drawer, the centre session column, and the
+  inspector.
+- **Row 3 — device chain** (`220px`): the fixed **EQ → COMP → MAPPER** chain in
+  one horizontal band across the full width, like Ableton's Device View.
+- **Row 4 — mixer** (`198px`): group and bulb channel strips, the input
+  analyser, and the master fader.
 
-## Performance chart
+The workspace is `248px | 1fr | 300px`. The centre column is the **Session**
+board alone, so it keeps the whole workspace height. The device chain is a
+sibling of the workspace, not part of it: it scrolls sideways when the three
+devices do not fit and never stacks vertically.
+
+### Transport
+
+The status square is the brand logo. It doubles as the hidden crazy trigger:
+three taps inside three seconds toggle the five-second burst, and the square
+turns red while it runs. The gesture is deliberately undocumented in the panel
+copy; never turn it back into a visible button.
+
+**Browse** opens the browser drawer at mid widths. The centre shows stop before
+play, the current mode (`ATTACH` / `LAUNCH`) and the media name. The three
+figures follow the Activity series and update on every poll. **Quit** closes the
+panel and stops the sync it started.
+
+### Browser
+
+Four tabs — **Lights**, **Groups**, **Scenes**, **Colors** — share one search
+field (`Search lights, groups, scenes`), the scan action and an online count.
+**Groups** is where the user creates, names, colours and fills groups; there is
+no Room concept. A group is a named set of IPs, stored separately from
+`group_colors` and `group_dims`. The editor is a modal sheet with a name, a
+palette swatch row, a bulb checklist and Save/Delete; a bulb belongs to at most
+one group. Clicking a group targets it and opens its channel in the mixer.
+
+The lights list shows name, IP, zone and model; each row carries identify, an
+inclusion switch and a two-step **Forget** that removes the row from
+`lights.json` (never the bulb). Scenes list saved looks with a launch and delete
+action; colors list saved `{hex, brightness}` pairs.
+
+### Session
+
+The session board is **scenes × groups × bulbs**, drawn like a DAW clip grid.
+Each row is a scene, each group is a column head, and each cell is the clip for
+one bulb in that group. A cell launches the scene into that group only; the
+group head launches it across the group. **Capture scene** snapshots the current
+per-bulb colours, **Clear** resets the playing state. The status line names the
+scene that is live, and scene launches respect the same mute/solo/dim gating as
+direct control.
+
+### Device rack
+
+The chain is a full-width horizontal band at the base of the screen, above the
+mixer: **01 EQ → 02 Dynamics → 03 Mapper**, each individually bypassable except
+the read-only Mapper. Teal marks the live path, amber marks values. The devices
+share one height and sit side by side; the band scrolls horizontally instead of
+stacking when it is narrow.
+
+**01 · EQ** (parametric, 2–16 bands, default 8). The main body is a three-zone
+grid: a knob rail (`FREQ` / `GAIN` / `Q`), the response canvas with the band
+fader strip under it, and a global rail (processing mode, A/B memory, Adapt Q
+and Audition, **Scale**, **Output**). The header holds the band-count buttons,
+**Detect active bands** and an assignment summary. Each band node carries its
+number; the selected band is amber and its shape, slope, frequency, Q, gain and
+lamp sit in a compact **BAND** readout directly under the header.
+
+EQ gestures:
+
+- **Drag a node** to move frequency on the horizontal axis and gain on the
+  vertical. The node, the composite curve and its fader move together.
+- **Wheel or Alt-drag** changes Q. **Shift** is fine adjust.
+- **Double-click empty canvas** adds the next free band at that frequency.
+- **Double-click a node or its power lamp** toggles that band between its shape
+  and `anull` (disabled), keeping its slot, colour and assignment.
+- **Right-drag** is the explicit Q gesture; the faders and knobs accept
+  vertical drag with the same Shift-fine and arrow-key behaviour. Knobs expose
+  `role="slider"` with `aria-valuetext`, and support PageUp/PageDown plus
+  Home/End; icon-only controls carry explicit labels.
+
+**Bands** resets the count and pads missing slots. **Adapt Q** widens the
+effective Q with gain (baked into the Lua plan only). **Audition** solos the
+selected band. **A/B** stores on Shift-click and recalls on a plain click;
+memory is panel-side (`localStorage`) and recall PATCHes `react_eq`. **Scale**
+sets the percentage applied to every gain, and band enable, scale and adaptive
+Q are persisted with the band plan.
+
+Processing mode (**Stereo / L / R / Mid-Side**) and **Output** gain are
+display-only readouts — they show the EQ Eight vocabulary without changing the
+light plan. EQ bypass keeps the band plan, colours and assignments but sends
+every filter copy through `anull`, so each band reports the full mix.
+
+Low cut is the `highpass` shape and high cut is the `lowpass` shape; the ids and
+the CLI stay backward compatible, only the labels changed.
+
+**02 · Dynamics** (gate + envelope, light drive). The left side is a scrolling
+five-second transfer timeline on a canvas: a −36…0 dBFS grid in 6 dB steps, the
+amber input trace, a red light-drive curtain attached to the top border and
+descending by the same `pulse_level` percentage the bulbs receive, and a
+draggable amber threshold line. The header pairs the live dBFS value with
+**LIGHT n %**, red once the drive is above zero. The right side holds **Preset**,
+**Auto** release (off / SSL / API 2500 / Hybrid) and four round knobs in
+Threshold, Punch, Attack, Release order. The threshold knob is a side-chain
+meter: an outer −36…0 dB ring with a live dot that turns red above the gate and
+crosses an amber tick at the threshold, and an inner amber dial on the same
+scale, so the minimum always sits at the left end. Each knob is a hidden range
+input over a conic dial; vertical drag changes the value, Shift is fine, and
+the arrows work when focused.
+
+This stage shapes the **light envelope only** — the drive and the punch curve —
+and never touches mpv's audio. A permanent note says so. Bypass skips the gate
+and punch curve and follows a plain −48…−6 dBFS window; Attack and Release still
+smooth it. Auto release shapes only the lamp envelope, which is why it lives
+here and not in the EQ.
+
+**03 · Mapper** (bands → bulbs) is a read-only grid. It shows which band drives
+which bulb under the current spread, explicit lamp assignments and solo
+overrides. The corner cell carries the key: a filled dot means the band is
+assigned to that bulb, an outline means it is unused. Every cell has a tooltip
+naming the band, its frequency and the bulb. It has no controls — a static teal
+power lamp and a **READ ONLY** tag — because mapping is edited through band
+lamps and colours elsewhere.
+
+### Inspector
+
+The right column stacks three panels:
+
+- **Inspector** — the selected bulb: swatch and name, power, dimming, colour
+  (chip, hex and picker), zone, its group (with a jump to the browser), sync
+  inclusion, **Forget**, and RSSI / firmware / model. Power and metered watts
+  live here, never on a browser row; a bulb that does not report metering shows
+  `On` with no number, and no draw is invented.
+- **Look** — source mode (`Attach` / `Launch`), the video path and picker, the
+  reaction select with a one-line hint, strength, **Auto Lux**, **Audio
+  colors** (mode select plus the swatches that mode uses), **White LEDs**,
+  capture/fade preset, style, **Brightness**, **Vibrance**, **Dry Run** and the
+  attach **Install Lua script** action. Rows are flat key/value pairs, never
+  nested boxes.
+- **Activity** — one canvas (see below) with a four-item legend.
+
+### Mixer
+
+The footer is the mixer: one channel per group, then one per bulb child, then
+the input analyser and the master. A channel has a colour dot, name, power,
+its zone/IP line, a fader beside a level meter, the value and its buttons.
+Group dim multiplies the bulb dim for direct control
+(`bulb.dim × group.dim / 100`): the panel derives the untrimmed base dim from
+the live value and re-sends `base × trim / 100`, so a retrim never compounds.
+Mute, solo and bulb mute gate every direct-control send, including group-dim
+sends. **ALL** snaps the master to every bulb.
+
+### Rendering
+
+The panel keeps its DOM between polls. Text, custom properties, ARIA state and
+colours are written only when they change (`setText`, `setVar`, `setAttr`,
+`setColor`), and lists re-mount only when their structural signature changes.
+A settled idle poll therefore produces no DOM mutations; only live perf
+figures update, and only when their numbers change. Canvases redraw on meter
+ticks or when their data changes, not on every animation frame.
+
+### Responsive
+
+- The desktop layout is the screenshot and the test contract. It fills a
+  **1920×1080** screen: content caps at `1920px`, the app uses `100dvh`, and
+  the page itself never scrolls (`body` overflow hidden). Zones with long
+  content — browser, session board, inspector and its Look body — keep their
+  own scroll, so the Activity chart stays reachable. Below `1000px` of viewport
+  height the fixed bands and inspector rows compact so every zone stays on
+  screen, including on a 1080p monitor after browser chrome.
+- At **≤1320px** the Dynamics and Mapper header subtitles hide so their device
+  tools fit; the chain keeps its three columns. A bypassed device also hides
+  its subtitle, because the `BYPASSED` tag takes its place.
+- At **≤1180px** the workspace becomes one column and the browser turns into a
+  fixed drawer that slides in from the left (`translateX(-105%)`, `.browser.open`
+  shows it); the transport **Browse** button appears to reopen it. The session
+  keeps a `240px` height and the device chain keeps its horizontal row.
+- At **≤720px** the device chain stays horizontal and scrolls sideways (EQ
+  `520px`, Dynamics `400px`, Mapper `340px`), the inspector stacks its panels,
+  the input analyser is hidden, and channels narrow to `96px`.
+- `prefers-reduced-motion: reduce` collapses animation and transition
+  durations; the panel has no decorative motion of its own.
+
+## Activity chart
 
 **Activity** holds one frame with three unit lanes — CPU %, RAM MB, UDP KB/s —
-and a line for mpv and for the panel in each lane they share. CPU is a share of
-the whole processor and the legend says so in a tooltip. Each lane scales to its
-busiest sample with a small floor, so a low but real line is still readable, and
-every line ends in a dot at the newest sample. Idle UDP is a dash, and a running
-dry run is labelled as such. Series colors are chalk-style and deliberately
-muted:
+and a line per series that shares a lane. CPU is a share of the whole processor
+and the legend says so. Each lane scales to its busiest sample with a small
+floor, so a low but real line stays readable, and every line ends in a dot at
+the newest sample. Idle UDP is a dash, and a running dry run is labelled.
 
-| Series | Color |
+| Series | Colour |
 | --- | --- |
 | mpv CPU | `#e08c82` |
 | panel CPU | `#9fcf9f` |
-| mpv RAM | `#fcbe11` |
-| panel RAM | `#8fb6db` |
+| RAM | `#fcbe11` |
 | WiZ UDP | `#b9a0d8` |
 
-The lanes are never merged onto one axis: percent, megabytes and kilobytes per
-second cannot share a scale honestly. The time axis is relative and re-renders
-when the card opens or the window resizes. Above the chart, one line shows the
-video size, the capture size, the read rate and the process count, so the
-resolution is readable without hovering a tooltip.
+There is one RAM series (the meters the panel reports), not separate mpv and
+panel RAM lines. The three lanes are never merged onto one axis: percent,
+megabytes and kilobytes per second cannot share a scale honestly. The time
+window is relative and redraws on resize. A small line above the chart names the
+video and capture resolution, the read rate and the process count, so the
+resolution is readable without hovering.
+
+The **Input analyser** in the mixer reads the same EQ band plan: one bar per
+band, labelled with its frequency and coloured from the band palette, fed by
+`astats` levels and scaled −60…0 dBFS.
 
 ## Contract
 
-[`tests/test_design.py`](../tests/test_design.py) pins the tokens, the square
-corners, the bundled font and licence, the numbered order, the two independent
-stacks, the integrated scenes submenu, the three Look columns and the chart
-IDs. A restyle that drifts back to a generic dashboard fails CI; change the
-test only when the design decision changes.
+[`tests/test_design.py`](../tests/test_design.py) pins the tokens, the
+transport/workspace/mixer grid, the browser tabs, the Groups workflow, the
+EQ → COMP → MAPPER order, the mapper read-only rule, the CSP-safe markup, the
+responsive rules and the chart IDs. A restyle that drifts back to a generic
+card dashboard or a Rooms workflow fails CI; change the test only when the
+design decision changes.
 
-`docs/gui.png` is a real screenshot of the panel in `--demo` mode. Retake it
-when the layout changes instead of mocking one up.
+`docs/gui.png` is a real screenshot of the panel in `--demo` mode at
+**1920×1080**. Retake it at that size when the layout changes instead of
+mocking one up; the whole shell must fit without page scrolling.

@@ -689,10 +689,27 @@ BAND_COLOR_PALETTE = DEFAULT_BAND_COLORS + (
     "#60a5fa",
     "#e879f9",
 )
+# Group colours are independent of the band palette: groups are a mixer
+# concept, not an EQ band. The panel cycles this list for new groups.
+GROUP_COLOR_PALETTE = (
+    "#fcbe11",
+    "#2dd4bf",
+    "#38bdf8",
+    "#c084fc",
+    "#f87171",
+    "#facc15",
+    "#4ade80",
+    "#fb923c",
+)
 MAX_BANDS = 16
 MIN_BANDS = 2
 DEFAULT_EQ_BANDS = 8
 EQ_DEFAULT_Q = 1.4
+EQ_Q_MIN = 0.1
+EQ_Q_MAX = 18.0
+# Only these shapes carry a detection gain; a cut or a notch only moves in
+# frequency, matching the panel's EQ Eight behaviour.
+EQ_GAIN_TYPES = ("bell", "bandpass", "flat")
 # Detection shapes. `bell` is the gentle two-pole band the original analyser
 # emulated; the cuts and the band pass reuse the same centre and Q but let the
 # band isolate everything below or above it, or a steeper slice around it.
@@ -708,6 +725,12 @@ EQ_TYPE_LABELS = {
 EQ_SLOPES = (12, 24, 48)
 EQ_DEFAULT_SLOPE = 24
 EQ_GAIN_LIMIT = 18.0
+EQ_SCALE_MIN = 0.0
+EQ_SCALE_MAX = 200.0
+EQ_SCALE_DEFAULT = 100.0
+# Adaptive Q narrows a band as its gain rises, the way the panel's EQ Eight
+# emulation does. It only changes the analyser filters, never mpv's audio.
+EQ_ADAPTIVE_GAIN = 14.0
 EQ_FREQ_MIN = 20.0
 EQ_FREQ_MAX = 20000.0
 EQ_FREQ_LOW = 32.0
@@ -803,6 +826,11 @@ AUDIO_CEILING_DB = -6.0
 # into an on/off switch. The window only widens: a profile ceiling that is
 # already farther away still wins.
 AUDIO_WINDOW_DB = 12.0
+# Bypassing the dynamics device removes the gate and the punch curve, so the
+# bulbs follow a plain dBFS window instead. The range sits where most music
+# lives: quiet passages still glow and a loud master does not pin the meter.
+AUDIO_BYPASS_LOW_DB = -48.0
+AUDIO_BYPASS_HIGH_DB = -6.0
 # The balanced beat profile shares the audio envelope defaults.
 BEAT_ATTACK = AUDIO_ATTACK
 BEAT_RELEASE = AUDIO_RELEASE
@@ -1056,7 +1084,7 @@ def default_eq_freqs(count: int):
 
 
 def normalize_eq_bands(value, count=None):
-    """Per-band frequency, shape, Q, slope, gain, lamp and solo flag.
+    """Per-band frequency, shape, Q, slope, gain, lamp, solo and enabled flag.
 
     Bands are kept in frequency order so the panel's low-to-high palette and
     the legacy crossover fallback stay stable. A missing or malformed entry
@@ -1100,6 +1128,8 @@ def normalize_eq_bands(value, count=None):
         else:
             slope = 12
         solo = item.get("solo") is True or item.get("solo") == 1
+        enabled = item.get("enabled", True)
+        enabled = not (enabled is False or enabled == 0)
         try:
             lamp = int(item.get("lamp"))
         except (TypeError, ValueError):
@@ -1127,14 +1157,43 @@ def normalize_eq_bands(value, count=None):
                     ),
                     2,
                 ),
-                "q": round(max(0.4, min(8.0, q if q is not None else EQ_DEFAULT_Q)), 2),
+                "q": round(max(EQ_Q_MIN, min(EQ_Q_MAX, q if q is not None else EQ_DEFAULT_Q)), 2),
                 "slope": slope,
                 "lamp": max(-1, lamp),
                 "solo": solo,
+                "enabled": enabled,
             }
         )
     bands.sort(key=lambda band: band["freq"])
     return bands
+
+
+def eq_band_allows_gain(band) -> bool:
+    """Whether a shape uses a detection gain at all."""
+    return str(band.get("type") or "bell") in EQ_GAIN_TYPES
+
+
+def eq_effective_q(band, adaptive: bool = True) -> float:
+    """Base Q, optionally narrowed as the band's gain rises.
+
+    This only affects the analyser filters. The config keeps the base Q so the
+    panel can show it and turning adaptive Q off restores it exactly.
+    """
+    q = max(EQ_Q_MIN, min(EQ_Q_MAX, float(band.get("q", EQ_DEFAULT_Q))))
+    if not adaptive or not eq_band_allows_gain(band):
+        return round(q, 2)
+    gain = abs(float(band.get("gain", 0.0)))
+    return round(max(EQ_Q_MIN, min(EQ_Q_MAX, q * (1.0 + gain / EQ_ADAPTIVE_GAIN))), 2)
+
+
+def lua_eq_bands(bands, adaptive: bool = True):
+    """The band plan the Lua analyser needs, with the effective Q baked in."""
+    out = []
+    for band in bands:
+        item = dict(band)
+        item["q"] = eq_effective_q(band, adaptive)
+        out.append(item)
+    return out
 
 
 def eq_splits(bands):
@@ -1147,8 +1206,8 @@ def eq_splits(bands):
     centers = [float(band["freq"]) for band in bands]
     splits = []
     for index in range(len(centers) - 1):
-        first = max(0.4, float(bands[index].get("q", EQ_DEFAULT_Q)))
-        second = max(0.4, float(bands[index + 1].get("q", EQ_DEFAULT_Q)))
+        first = max(EQ_Q_MIN, float(bands[index].get("q", EQ_DEFAULT_Q)))
+        second = max(EQ_Q_MIN, float(bands[index + 1].get("q", EQ_DEFAULT_Q)))
         high = centers[index] * 2.0 ** (0.5 / first)
         low = centers[index + 1] * 2.0 ** (-0.5 / second)
         split = math.sqrt(max(1.0, high) * max(1.0, low))
@@ -1351,6 +1410,25 @@ def pulse_level(
     return level ** (1.0 / max(1.0, float(punch)))
 
 
+def direct_level(
+    db,
+    low: float = AUDIO_BYPASS_LOW_DB,
+    high: float = AUDIO_BYPASS_HIGH_DB,
+) -> float:
+    """Map dBFS onto 0..1 without a gate or a punch curve.
+
+    This is the bypass path of the dynamics device: a plain window, no
+    threshold and no exponent, so the bulbs follow the music instead of being
+    shaped by the compressor-style curve.
+    """
+    value = finite_float(db)
+    if value is None:
+        return 0.0
+    low = float(low)
+    high = max(low + 1.0, float(high))
+    return max(0.0, min(1.0, (value - low) / (high - low)))
+
+
 def hot_db(rms, peak, peak_db: float = AUDIO_PEAK_DB):
     """The hotter of RMS and sample peak, with a fixed peak headroom.
 
@@ -1414,6 +1492,10 @@ class Reaction:
         active_bands: bool = False,
         lux_target: float = LUX_TARGET,
         auto_lux: bool = False,
+        eq_on: bool = True,
+        comp_on: bool = True,
+        eq_scale: float = EQ_SCALE_DEFAULT,
+        eq_adaptive: bool = True,
     ):
         self.mode = mode if mode in REACTIONS else "color"
         self.amount = max(0.0, min(1.0, float(amount)))
@@ -1443,6 +1525,10 @@ class Reaction:
         self.color_b = normalize_audio_color(color_b, DEFAULT_AUDIO_COLOR_B)
         self.auto = auto if auto in AUTO_MODES else "off"
         self.active_bands = bool(active_bands)
+        self.eq_on = bool(eq_on)
+        self.comp_on = bool(comp_on)
+        self.eq_scale = max(EQ_SCALE_MIN, min(EQ_SCALE_MAX, float(eq_scale)))
+        self.eq_adaptive = bool(eq_adaptive)
         self.eq_span = float(values.get("span", REACTION_SPAN))
         self.eq_tau = float(values.get("tau", EQUALIZE_TAU))
         self.eq_floor = float(values.get("floor", REACTION_FLOOR))
@@ -1631,9 +1717,18 @@ class Reaction:
         The shape itself is applied by the Lua analyser's filter bank: a bell,
         a band pass, a cut, a notch or a flat pass on a copy of the mix. This
         stage only offsets the detected level, so gain still never touches
-        mpv's output.
+        mpv's output. A disabled band reports nothing, and a bypassed EQ uses
+        no gain at all, matching the flat `anull` filter graph.
         """
-        gains = [float(band.get("gain", 0.0)) for band in self.eq]
+        scale = 0.0 if not self.eq_on else self.eq_scale / 100.0
+        gains = []
+        for band in self.eq:
+            if band.get("enabled", True) is False:
+                gains.append(None)
+            elif not eq_band_allows_gain(band):
+                gains.append(0.0)
+            else:
+                gains.append(float(band.get("gain", 0.0)) * scale)
         thrust = [
             eq_thrust_db(float(band.get("freq", 0.0)))
             if self.auto in ("api", "hybrid")
@@ -1642,6 +1737,8 @@ class Reaction:
         ]
 
         def adjust(value, index):
+            if gains[index] is None:
+                return None
             number = finite_float(value)
             if number is None:
                 return None
@@ -1720,22 +1817,34 @@ class Reaction:
             if self.active_bands
             else [True] * self.band_count
         )
-        self.band_levels = [
-            pulse_level(
+        def drive(value):
+            if value is None:
+                return 0.0
+            if not self.comp_on:
+                return direct_level(value)
+            return pulse_level(
                 value,
                 self.audio_threshold,
                 self.audio_ceiling,
                 self.audio_punch,
             )
-            if active[index]
-            else 0.0
+
+        self.band_levels = [
+            drive(value) if active[index] else 0.0
             for index, value in enumerate(combined)
         ]
 
-        soloed = tuple(
-            index for index, band in enumerate(self.eq) if band.get("solo")
+        enabled_indices = tuple(
+            index
+            for index, band in enumerate(self.eq)
+            if band.get("enabled", True) is not False
         )
-        explicit = any(int(band.get("lamp", -1)) >= 0 for band in self.eq)
+        soloed = tuple(
+            index for index in enabled_indices if self.eq[index].get("solo")
+        )
+        explicit = any(
+            int(self.eq[index].get("lamp", -1)) >= 0 for index in enabled_indices
+        )
         assignments = {}
         for index, ip in enumerate(lights):
             if soloed:
@@ -1745,8 +1854,8 @@ class Reaction:
             elif explicit:
                 assigned = tuple(
                     band_index
-                    for band_index, band in enumerate(self.eq)
-                    if int(band.get("lamp", -1)) == index
+                    for band_index in enabled_indices
+                    if int(self.eq[band_index].get("lamp", -1)) == index
                 )
             else:
                 band = band_for(index, len(lights), self.band_count)
@@ -1775,12 +1884,7 @@ class Reaction:
             # stand in for the missing overall peak instead of holding still.
             overall_db = max(overall_db, band_hot)
         overall = (
-            pulse_level(
-                overall_db,
-                self.audio_threshold,
-                self.audio_ceiling,
-                self.audio_punch,
-            )
+            drive(overall_db)
             if overall_db is not None
             else max(self.band_levels)
         )
@@ -1792,7 +1896,7 @@ class Reaction:
                 else max(self.band_levels)
             )
         dominant = max(
-            soloed if soloed else range(self.band_count),
+            soloed if soloed else (enabled_indices or range(self.band_count)),
             key=lambda index: self.band_levels[index],
         )
         if beat:
@@ -1903,19 +2007,27 @@ class Reaction:
             pulse_at = self.pulse_at.get(ip, self.beat_at)
             age = now - pulse_at if pulse_at is not None else float("inf")
             power = self.levels.get(ip, 0.0)
-            release = self._auto_release(ip, dt, power)
+            release = (
+                self._auto_release(ip, dt, power)
+                if self.comp_on
+                else self.audio_release
+            )
             flash = beat_pulse(age, self.audio_attack, release)
             # Any solid hit reaches full brightness; the gate already rejects
             # quiet ticks, so the remaining level only tapers the softest.
-            gain = min(1.0, 0.5 + power)
+            gain = min(1.0, 0.5 + power) if self.comp_on else power
             mult = steady + (1.0 - steady) * flash * gain
         elif self.mode == "vu":
             span = self.vu_span * self.amount
-            target = self._auto_level(
-                1.0 - span + span * self.levels.get(ip, 0.0)
-            )
+            target = 1.0 - span + span * self.levels.get(ip, 0.0)
+            if self.comp_on:
+                target = self._auto_level(target)
             previous = self.vu_env.get(ip, target)
-            release = self._auto_release(ip, dt, target)
+            release = (
+                self._auto_release(ip, dt, target)
+                if self.comp_on
+                else self.audio_release
+            )
             tau = self.audio_attack if target >= previous else release
             alpha = 1.0 - math.exp(-max(0.0, dt) / max(0.001, tau))
             mult = previous + (target - previous) * alpha
@@ -2155,6 +2267,10 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
         active_bands=getattr(args, "react_active_bands", False),
         lux_target=getattr(args, "lux_target", LUX_TARGET),
         auto_lux=getattr(args, "auto_lux", False),
+        eq_on=getattr(args, "react_eq_enabled", True),
+        comp_on=getattr(args, "react_comp_enabled", True),
+        eq_scale=getattr(args, "react_eq_scale", EQ_SCALE_DEFAULT),
+        eq_adaptive=getattr(args, "react_eq_adaptive", True),
     )
     lux_path = (
         Path(args.lux_file)
@@ -2429,7 +2545,10 @@ def run_launcher(args, lights, zone_names, mpv_extra):
             "capture": args.capture,
             "react": args.react,
             "bands": eq_splits(args.react_eq),
-            "eq": args.react_eq,
+            "eq": lua_eq_bands(
+                args.react_eq, getattr(args, "react_eq_adaptive", True)
+            ),
+            "eq_on": getattr(args, "react_eq_enabled", True),
             # Only the instance we launch should autostart. If the Lua script
             # is also installed globally, that copy stays asleep.
             "script": link.stem,
@@ -2560,7 +2679,10 @@ def run_attach(args, lights, zone_names):
         "capture": args.capture,
         "react": args.react,
         "bands": eq_splits(args.react_eq),
-        "eq": args.react_eq,
+        "eq": lua_eq_bands(
+            args.react_eq, getattr(args, "react_eq_adaptive", True)
+        ),
+        "eq_on": getattr(args, "react_eq_enabled", True),
         "script": SCRIPT_NAME,
     }
 
@@ -2896,6 +3018,21 @@ def main(argv=None) -> int:
         ),
     )
     parser.add_argument(
+        "--react-eq-scale",
+        type=float,
+        default=EQ_SCALE_DEFAULT,
+        help=(
+            "audio EQ gain scale in percent, "
+            f"{EQ_SCALE_MIN:g}-{EQ_SCALE_MAX:g} (default: {EQ_SCALE_DEFAULT:g})"
+        ),
+    )
+    parser.add_argument(
+        "--no-react-eq-adaptive",
+        dest="react_eq_adaptive",
+        action="store_false",
+        help="keep the base Q instead of narrowing bands as gain rises",
+    )
+    parser.add_argument(
         "--react-auto",
         default="off",
         choices=[*AUTO_MODES],
@@ -2908,6 +3045,18 @@ def main(argv=None) -> int:
         "--react-active-bands",
         action="store_true",
         help="audio modes: only bands above their own noise floor light a bulb",
+    )
+    parser.add_argument(
+        "--no-react-eq",
+        dest="react_eq_enabled",
+        action="store_false",
+        help="bypass the graphic EQ analysis (audio colors still follow the bands)",
+    )
+    parser.add_argument(
+        "--no-react-comp",
+        dest="react_comp_enabled",
+        action="store_false",
+        help="bypass the dynamics stage and follow a plain dBFS window",
     )
     parser.add_argument(
         "--react-color-mode",

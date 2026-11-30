@@ -557,6 +557,14 @@ class ReactionMathTests(unittest.TestCase):
             m.pulse_level(-15.0, -20.0, -17.0),
         )
 
+    def test_direct_level_is_the_bypassed_dynamics_curve(self):
+        self.assertEqual(m.direct_level(-99.0), 0.0)
+        self.assertEqual(m.direct_level(m.AUDIO_BYPASS_LOW_DB), 0.0)
+        self.assertEqual(m.direct_level(m.AUDIO_BYPASS_HIGH_DB), 1.0)
+        self.assertEqual(m.direct_level(None), 0.0)
+        midpoint = (m.AUDIO_BYPASS_LOW_DB + m.AUDIO_BYPASS_HIGH_DB) / 2.0
+        self.assertAlmostEqual(m.direct_level(midpoint), 0.5)
+
     def test_hot_db_prefers_the_sample_peak_only_when_it_is_hotter(self):
         self.assertAlmostEqual(m.hot_db(-30.0, -12.0), -20.0)
         self.assertEqual(m.hot_db(-30.0, -45.0), -30.0)
@@ -730,6 +738,30 @@ class ReactionModeTests(unittest.TestCase):
             state["audio"] = audio
         reaction.update(now, state, raw, list(lights), list(names))
         return raw
+
+    def test_dynamics_bypass_follows_the_level_without_the_gate(self):
+        audio = {
+            "rms": -12.0,
+            "bands": [-12.0, -12.0],
+            "band_peaks": [-12.0, -12.0],
+        }
+        eq = [{"freq": 100}, {"freq": 1000}]
+        gated = m.Reaction("vu", 1.0, 0.45, threshold=-6.0, punch=4.0, eq=eq)
+        self.update(gated, 100.0, audio=audio)
+        self.assertEqual(gated.levels["a"], 0.0)
+        direct = m.Reaction(
+            "vu", 1.0, 0.45, threshold=-6.0, punch=4.0, eq=eq, comp_on=False
+        )
+        self.update(direct, 100.0, audio=audio)
+        self.assertAlmostEqual(direct.levels["a"], m.direct_level(-12.0))
+        self.assertGreater(direct.levels["a"], 0.8)
+
+    def test_device_bypass_flags_default_to_on(self):
+        reaction = m.Reaction("vu")
+        self.assertTrue(reaction.eq_on)
+        self.assertTrue(reaction.comp_on)
+        self.assertFalse(m.Reaction("vu", comp_on=False).comp_on)
+        self.assertFalse(m.Reaction("vu", eq_on=False).eq_on)
 
     def test_audio_modes_are_explicit(self):
         self.assertEqual(set(m.AUDIO_REACTIONS), {"beat", "vu"})
@@ -1105,14 +1137,15 @@ class EqTests(unittest.TestCase):
         low = bands[0]
         self.assertEqual(low["freq"], m.EQ_FREQ_MIN)
         self.assertEqual(low["gain"], -m.EQ_GAIN_LIMIT)
-        self.assertEqual(low["q"], 8.0)
+        self.assertEqual(low["q"], 18.0)
         self.assertEqual(low["lamp"], -1)
         self.assertEqual(low["type"], "bell")
         self.assertEqual(low["slope"], m.EQ_DEFAULT_SLOPE)
         self.assertFalse(low["solo"])
+        self.assertTrue(low["enabled"])
         high = next(band for band in bands if band["freq"] == 5000.0)
         self.assertEqual(high["gain"], m.EQ_GAIN_LIMIT)
-        self.assertEqual(high["q"], 0.4)
+        self.assertEqual(high["q"], 0.1)
         self.assertEqual(high["lamp"], 2)
         # Missing entries fall back to the log-spaced default at that slot so
         # the curve never shifts when one band is malformed.
@@ -1228,6 +1261,83 @@ class EqTests(unittest.TestCase):
         self.assertGreater(level(12.0), level(0.0))
         self.assertEqual(level(0.0), 0.0)
 
+    def test_disabled_band_reports_nothing(self):
+        eq = [
+            {"freq": 100, "gain": 12, "q": 2.0, "lamp": 0, "enabled": False},
+            {"freq": 4000, "gain": 0, "q": 2.0, "lamp": 1},
+        ]
+        reaction = m.Reaction("vu", 1.0, 0.45, eq=eq)
+        ReactionModeTests.update(
+            self,
+            reaction,
+            100.0,
+            audio={"rms": -20.0, "bands": [-6.0, -20.0]},
+            lights=("a", "b"),
+            names=("all", "all"),
+        )
+        self.assertEqual(reaction.levels["a"], 0.0)
+        self.assertIsNone(reaction.band_db[0])
+
+    def test_eq_scale_multiplies_the_detection_gain(self):
+        def level(scale):
+            eq = [{"freq": 100, "gain": 6, "q": 2.0, "lamp": 0}]
+            reaction = m.Reaction("vu", 1.0, 0.45, eq=eq, eq_scale=scale)
+            ReactionModeTests.update(
+                self,
+                reaction,
+                100.0,
+                audio={"rms": -16.0, "bands": [-16.0]},
+                lights=("a",),
+                names=("all",),
+            )
+            return reaction.levels["a"]
+
+        self.assertGreater(level(200.0), level(100.0))
+
+    def test_eq_bypass_ignores_gain(self):
+        def level(bypass):
+            eq = [{"freq": 100, "gain": 12, "q": 2.0, "lamp": 0}]
+            reaction = m.Reaction("vu", 1.0, 0.45, eq=eq, eq_on=not bypass)
+            ReactionModeTests.update(
+                self,
+                reaction,
+                100.0,
+                audio={"rms": -10.0, "bands": [-10.0]},
+                lights=("a",),
+                names=("all",),
+            )
+            return reaction.levels["a"]
+
+        # A bypassed EQ routes every copy through anull, so the band level is
+        # the unshaped mix and the 12 dB gain no longer lifts it.
+        self.assertLess(level(True), level(False))
+
+    def test_adaptive_q_only_changes_the_analyser_plan(self):
+        band = m.normalize_eq_bands(
+            [{"freq": 1000, "gain": 14, "q": 1.4, "type": "bell"}], 2
+        )[0]
+        self.assertEqual(band["q"], 1.4)
+        self.assertEqual(m.eq_effective_q(band, True), 2.8)
+        self.assertEqual(m.eq_effective_q(band, False), 1.4)
+        plan = m.lua_eq_bands([band], True)
+        self.assertEqual(plan[0]["q"], 2.8)
+        self.assertEqual(band["q"], 1.4)
+
+    def test_eq_band_enabled_defaults_on_and_accepts_false(self):
+        bands = m.normalize_eq_bands(
+            [
+                {"freq": 100, "enabled": False},
+                {"freq": 200, "enabled": 0},
+                {"freq": 300},
+            ],
+            4,
+        )
+        flags = {band["freq"]: band["enabled"] for band in bands}
+        self.assertFalse(flags[100.0])
+        self.assertFalse(flags[200.0])
+        self.assertTrue(flags[300.0])
+        self.assertTrue(all(band["enabled"] for band in bands if band["freq"] > 300))
+
     def test_active_bands_hold_quiet_bands_dark(self):
         eq = [
             {"freq": 100, "gain": 0, "q": 4.0, "lamp": 0},
@@ -1310,7 +1420,7 @@ class LuaAudioContractTests(unittest.TestCase):
         self.assertIn("local function sanitize_eq(value)", source)
         self.assertIn("local function eq_equal(first, second)", source)
         self.assertIn("local function band_chain(band)", source)
-        self.assertIn("local function eq_filter(eq, astats)", source)
+        self.assertIn("local function eq_filter(eq, astats, flat)", source)
         self.assertIn("local function band_filter(astats)", source)
         self.assertIn('"acrossover=split="', source)
         self.assertIn('"amerge=inputs="', source)

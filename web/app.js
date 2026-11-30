@@ -1,3568 +1,3214 @@
 "use strict";
 
-const el = (tag, className, text) => {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-};
+/* Wiz Ambilight panel. One dependency-free script: it renders the
+   Ableton-style shell, talks to the loopback panel API and draws the EQ,
+   dynamics and activity canvases. The server snapshot is the source of truth;
+   a short local guard keeps a drag from being overwritten by the next poll. */
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const TOKEN = document.querySelector('meta[name="wiz-token"]')?.content || "";
+  const MINUS = "\u2212";
 
-/* Sliders paint their own filled track through the --fill custom property.
-   Knob inputs are invisible, so they expose the same ratio as --turn on the
-   round dial instead. `max="0"` is a real bound, so it must not fall through
-   a truthiness default. */
-const rangeBounds = (input) => {
-  const min = input.min === "" ? 0 : Number(input.min);
-  const max = input.max === "" ? 100 : Number(input.max);
-  return {
-    min: Number.isFinite(min) ? min : 0,
-    max: Number.isFinite(max) ? max : 100,
+  const GROUP_COLORS = ["#fcbe11", "#2dd4bf", "#38bdf8", "#c084fc", "#f87171", "#facc15", "#4ade80", "#fb923c"];
+  const PALETTE = ["#ff5a3c", "#fcbe11", "#7ad66b", "#38bdf8", "#a78bfa", "#f472b6", "#2dd4bf", "#fb923c"];
+  const EQ_TYPES = ["bell", "bandpass", "highpass", "lowpass", "notch", "flat"];
+  const EQ_GAIN_TYPES = new Set(["bell", "bandpass", "flat"]);
+  const EQ_CUT_TYPES = new Set(["highpass", "lowpass"]);
+  const EQ_SLOPE_TYPES = new Set(["highpass", "lowpass", "bandpass"]);
+  const TYPE_LABEL = {
+    highpass: "Low cut",
+    bandpass: "Band pass",
+    bell: "Bell",
+    notch: "Notch",
+    lowpass: "High cut",
+    flat: "Flat",
   };
-};
-
-const paintRange = (input) => {
-  const { min, max } = rangeBounds(input);
-  const value = Number(input.value) || 0;
-  const ratio = max > min ? (value - min) / (max - min) : 0;
-  input.style.setProperty("--fill", `${Math.round(ratio * 100)}%`);
-  const knob = input.closest?.(".knob");
-  if (knob) knob.style.setProperty("--turn", String(ratio));
-};
-
-const refs = {
-  subtitle: document.getElementById("subtitle"),
-  statusDot: document.getElementById("statusDot"),
-  demoBadge: document.getElementById("demoBadge"),
-  versionBadge: document.getElementById("versionBadge"),
-  quitBtn: document.getElementById("quitBtn"),
-  offlineBanner: document.getElementById("offlineBanner"),
-  scanBtn: document.getElementById("scanBtn"),
-  enableAllBtn: document.getElementById("enableAllBtn"),
-  enableNoneBtn: document.getElementById("enableNoneBtn"),
-  lights: document.getElementById("lights"),
-  lightFilter: document.getElementById("lightFilter"),
-  lightsEmpty: document.getElementById("lightsEmpty"),
-  targetSelect: document.getElementById("targetSelect"),
-  targetPill: document.getElementById("targetPill"),
-  controlNote: document.getElementById("controlNote"),
-  powerToggle: document.getElementById("powerToggle"),
-  powerState: document.getElementById("powerState"),
-  controlBrightness: document.getElementById("controlBrightness"),
-  controlBrightnessOut: document.getElementById("controlBrightnessOut"),
-  controlTemp: document.getElementById("controlTemp"),
-  controlTempOut: document.getElementById("controlTempOut"),
-  controlColor: document.getElementById("controlColor"),
-  controlHex: document.getElementById("controlHex"),
-  applyColorBtn: document.getElementById("applyColorBtn"),
-  sceneSelect: document.getElementById("sceneSelect"),
-  applySceneBtn: document.getElementById("applySceneBtn"),
-  controlSpeed: document.getElementById("controlSpeed"),
-  controlSpeedOut: document.getElementById("controlSpeedOut"),
-  lightsPill: document.getElementById("lightsPill"),
-  lookPill: document.getElementById("lookPill"),
-  logPill: document.getElementById("logPill"),
-  networkNote: document.getElementById("networkNote"),
-  sceneName: document.getElementById("sceneName"),
-  saveSceneBtn: document.getElementById("saveSceneBtn"),
-  sceneList: document.getElementById("sceneList"),
-  scenePill: document.getElementById("scenePill"),
-  luaBanner: document.getElementById("luaBanner"),
-  luaText: document.getElementById("luaText"),
-  installBtn: document.getElementById("installBtn"),
-  sessionPill: document.getElementById("sessionPill"),
-  sessionDetail: document.getElementById("sessionDetail"),
-  startBtn: document.getElementById("startBtn"),
-  stopBtn: document.getElementById("stopBtn"),
-  mediaField: document.getElementById("mediaField"),
-  mediaInput: document.getElementById("mediaInput"),
-  browseBtn: document.getElementById("browseBtn"),
-  styleSelect: document.getElementById("styleSelect"),
-  reactSelect: document.getElementById("reactSelect"),
-  reactHint: document.getElementById("reactHint"),
-  reactAmount: document.getElementById("reactAmount"),
-  reactAmountOut: document.getElementById("reactAmountOut"),
-  reactProfile: document.getElementById("reactProfile"),
-  reactProfileField: document.getElementById("reactProfileField"),
-  reactProfileHint: document.getElementById("reactProfileHint"),
-  reactDynamics: document.getElementById("reactDynamics"),
-  reactDynamicsHint: document.getElementById("reactDynamicsHint"),
-  reactThreshold: document.getElementById("reactThreshold"),
-  reactThresholdOut: document.getElementById("reactThresholdOut"),
-  reactAttack: document.getElementById("reactAttack"),
-  reactAttackOut: document.getElementById("reactAttackOut"),
-  reactRelease: document.getElementById("reactRelease"),
-  reactReleaseOut: document.getElementById("reactReleaseOut"),
-  reactPunch: document.getElementById("reactPunch"),
-  reactPunchOut: document.getElementById("reactPunchOut"),
-  thresholdKnob: document.getElementById("thresholdKnob"),
-  dynamicsPanel: document.getElementById("dynamicsPanel"),
-  vuMeter: document.getElementById("vuMeter"),
-  vuDbOut: document.getElementById("vuDbOut"),
-  vuOverOut: document.getElementById("vuOverOut"),
-  reactTarget: document.getElementById("reactTarget"),
-  reactTargetField: document.getElementById("reactTargetField"),
-  reactTargetOut: document.getElementById("reactTargetOut"),
-  autoLux: document.getElementById("autoLux"),
-  autoLuxHint: document.getElementById("autoLuxHint"),
-  luxField: document.getElementById("luxField"),
-  luxTarget: document.getElementById("luxTarget"),
-  luxTargetOut: document.getElementById("luxTargetOut"),
-  luxReadout: document.getElementById("luxReadout"),
-  reactBands: document.getElementById("reactBands"),
-  reactBandsField: document.getElementById("reactBandsField"),
-  reactColorMode: document.getElementById("reactColorMode"),
-  reactColorPair: document.getElementById("reactColorPair"),
-  reactColorA: document.getElementById("reactColorA"),
-  reactColorB: document.getElementById("reactColorB"),
-  reactColorASlot: document.getElementById("reactColorASlot"),
-  reactColorBSlot: document.getElementById("reactColorBSlot"),
-  reactColorALabel: document.getElementById("reactColorALabel"),
-  reactColorBLabel: document.getElementById("reactColorBLabel"),
-  reactColorHint: document.getElementById("reactColorHint"),
-  eqPanel: document.getElementById("eqPanel"),
-  eqBandCount: document.getElementById("eqBandCount"),
-  eqSummary: document.getElementById("eqSummary"),
-  eqCanvas: document.getElementById("eqCanvas"),
-  eqFaders: document.getElementById("eqFaders"),
-  eqDetail: document.getElementById("eqDetail"),
-  eqDetailTitle: document.getElementById("eqDetailTitle"),
-  eqType: document.getElementById("eqType"),
-  eqSlopeField: document.getElementById("eqSlopeField"),
-  eqSlope: document.getElementById("eqSlope"),
-  eqSlopeOut: document.getElementById("eqSlopeOut"),
-  eqSolo: document.getElementById("eqSolo"),
-  eqFreq: document.getElementById("eqFreq"),
-  eqFreqOut: document.getElementById("eqFreqOut"),
-  eqQ: document.getElementById("eqQ"),
-  eqQOut: document.getElementById("eqQOut"),
-  eqQField: document.getElementById("eqQField"),
-  eqGain: document.getElementById("eqGain"),
-  eqGainOut: document.getElementById("eqGainOut"),
-  eqLamp: document.getElementById("eqLamp"),
-  reactAuto: document.getElementById("reactAuto"),
-  reactAutoHint: document.getElementById("reactAutoHint"),
-  reactActiveBands: document.getElementById("reactActiveBands"),
-  samplingSelect: document.getElementById("samplingSelect"),
-  sampleStage: document.getElementById("sampleStage"),
-  colorStage: document.getElementById("colorStage"),
-  sendStage: document.getElementById("sendStage"),
-  samplingManual: document.getElementById("samplingManual"),
-  samplingFps: document.getElementById("samplingFps"),
-  samplingFpsOut: document.getElementById("samplingFpsOut"),
-  samplingGrid: document.getElementById("samplingGrid"),
-  samplingBlock: document.getElementById("samplingBlock"),
-  samplingCapture: document.getElementById("samplingCapture"),
-  layoutSelect: document.getElementById("layoutSelect"),
-  layoutHint: document.getElementById("layoutHint"),
-  brightness: document.getElementById("brightness"),
-  brightnessOut: document.getElementById("brightnessOut"),
-  vibrance: document.getElementById("vibrance"),
-  vibranceOut: document.getElementById("vibranceOut"),
-  whiteLeds: document.getElementById("whiteLeds"),
-  dryRun: document.getElementById("dryRun"),
-  controlCard: document.getElementById("controlCard"),
-  log: document.getElementById("log"),
-  logCard: document.getElementById("logCard"),
-  clearLog: document.getElementById("clearLog"),
-  configPath: document.getElementById("configPath"),
-  perf: document.getElementById("perf"),
-  perfMeta: document.getElementById("perfMeta"),
-  perfLegend: document.getElementById("perfLegend"),
-  perfSvg: document.getElementById("perfSvg"),
-  rooms: document.getElementById("rooms"),
-  newRoomBtn: document.getElementById("newRoomBtn"),
-  roomList: document.getElementById("roomList"),
-  roomEditor: document.getElementById("roomEditor"),
-  roomName: document.getElementById("roomName"),
-  roomMembers: document.getElementById("roomMembers"),
-  roomSaveBtn: document.getElementById("roomSaveBtn"),
-  roomCancelBtn: document.getElementById("roomCancelBtn"),
-  saveColorBtn: document.getElementById("saveColorBtn"),
-  colorChips: document.getElementById("colorChips"),
-  toast: document.getElementById("toast"),
-};
-
-const TOKEN = document.querySelector('meta[name="wiz-token"]')?.content || "";
-
-const state = {
-  snapshot: null,
-  cards: new Map(),
-  poll: null,
-  logFrom: 0,
-  busy: false,
-  closed: false,
-  scenesSignature: "",
-  perfAt: 0,
-  perf: { mpvCpu: [], wizCpu: [], mpvRam: [], wizRam: [], udp: [] },
-  perfTimes: [],
-  roomsSignature: "",
-  roomArmed: null,
-  eq: {
-    bands: [],
-    lamps: [],
-    limits: null,
-    selected: 0,
-    signature: "",
-    dragging: null,
-  },
-};
-
-// --------------------------------------------------------------------- utils
-
-function toast(message, isError) {
-  refs.toast.textContent = message;
-  refs.toast.classList.toggle("error", Boolean(isError));
-  refs.toast.classList.remove("hidden");
-  window.clearTimeout(toast.timer);
-  toast.timer = window.setTimeout(() => refs.toast.classList.add("hidden"), 4200);
-}
-
-async function api(path, body) {
-  const response = await fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Wiz-Token": TOKEN },
-    body: JSON.stringify(body || {}),
-  });
-  const data = await response.json().catch(() => ({}));
-  if (response.status === 403) {
-    throw new Error("The panel was restarted or the request was blocked — reload the page.");
-  }
-  if (!response.ok || data.error) throw new Error(data.error || `HTTP ${response.status}`);
-  return data;
-}
-
-async function action(path, body, message, button = null) {
-  if (state.busy) return;
-  state.busy = true;
-  if (button) button.classList.add("loading");
-  try {
-    const data = await api(path, body);
-    if (data && data.lights) apply(data);
-    if (data && data.warning) toast(data.warning, true);
-    else if (message) toast(message);
-    return data;
-  } catch (error) {
-    toast(error.message, true);
-  } finally {
-    state.busy = false;
-    if (button) button.classList.remove("loading");
-  }
-}
-
-function zoneLabel(zone) {
-  const labels = {
-    all: "whole frame",
-    left: "left edge",
-    right: "right edge",
-    top: "top edge",
-    bottom: "bottom edge",
-    t1: "left third",
-    t2: "middle third",
-    t3: "right third",
+  const TYPE_SHORT = {
+    highpass: "LO CUT",
+    bandpass: "BAND",
+    bell: "BELL",
+    notch: "NOTCH",
+    lowpass: "HI CUT",
+    flat: "FLAT",
   };
-  return labels[zone] || zone;
-}
+  const EQ_ICONS = {
+    highpass: '<path d="M2 13 L6 9 Q10 2 22 2"/>',
+    lowpass: '<path d="M2 2 Q14 2 18 9 L22 13"/>',
+    bell: '<path d="M2 11 Q8 3 12 3 Q16 3 22 11"/>',
+    notch: '<path d="M2 4 L8 4 Q11 4 12 12 Q13 4 16 4 L22 4"/>',
+    bandpass: '<path d="M2 11 Q7 3 9 3 L15 3 Q17 3 22 11"/>',
+    flat: '<path d="M2 8 L22 8"/>',
+  };
+  const SAMPLING_OPTIONS = [
+    ["auto", "Auto — follows the video"],
+    ["lean", "Lean — 48 grid · 10 fps"],
+    ["balanced", "Balanced — 80 grid · 15 fps"],
+    ["quality", "Quality — 120 grid · 30 fps"],
+    ["manual", "Manual — explicit flags"],
+  ];
+  const COMP_DEFAULTS = { threshold: -18, punch: 3, attack: 1, release: 55 };
+  const GROUP_UI_KEY = "wiz.groups.ui.v1";
+  const EQ_MEMORY_KEY = "wiz.eq.memory.v1";
 
-function rgbCss(light) {
-  const dim = Math.max(0.08, Math.min(1, (light.dimming || 100) / 100));
-  const scale = 0.25 + 0.75 * dim;
-  const channel = (value) => Math.round((Number(value) || 0) * scale);
-  if (typeof light.r === "number" && typeof light.g === "number" && typeof light.b === "number") {
-    return `rgb(${channel(light.r)}, ${channel(light.g)}, ${channel(light.b)})`;
+  const esc = (value) =>
+    String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    })[ch]);
+  function setText(node, value) {
+    if (!node) return;
+    const text = String(value);
+    if (node.textContent !== text) node.textContent = text;
   }
-  // White bulbs report a temperature, not RGB; approximate it for the swatch.
-  const value = Number.parseInt(kelvinToHex(light.temp || 3000).slice(1), 16);
-  return `rgb(${channel((value >> 16) & 255)}, ${channel((value >> 8) & 255)}, ${channel(value & 255)})`;
-}
 
-const HEX_RE = /^#?[0-9a-fA-F]{6}$/;
-
-function normalizeHex(value) {
-  const text = String(value || "").trim();
-  if (!HEX_RE.test(text)) return null;
-  return (text.startsWith("#") ? text : `#${text}`).toLowerCase();
-}
-
-/* A warm-white bulb at 3000 K looks like #ffb16e on screen, not white. This
-   follows Tanner Helland's fit so the hex field tracks the White slider; the
-   bulb itself still receives the Kelvin number. */
-function kelvinToHex(kelvin) {
-  const temp = Math.max(1000, Math.min(40000, Number(kelvin) || 3000)) / 100;
-  let r;
-  let g;
-  let b;
-  if (temp <= 66) {
-    r = 255;
-    g = 99.4708025861 * Math.log(temp) - 161.1195681661;
-    b = temp <= 19 ? 0 : 138.5177312231 * Math.log(temp - 10) - 305.0447927307;
-  } else {
-    r = 329.698727446 * (temp - 60) ** -0.1332047592;
-    g = 288.1221695283 * (temp - 60) ** -0.0755148492;
-    b = 255;
+  function setVar(node, prop, value) {
+    if (!node) return;
+    if (node.style.getPropertyValue(prop) !== value) node.style.setProperty(prop, value);
   }
-  const channel = (value) =>
-    Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, "0");
-  return `#${channel(r)}${channel(g)}${channel(b)}`;
-}
 
-function targetIp() {
-  return refs.targetSelect.value || "all";
-}
-
-function targetLights(snapshot) {
-  const value = targetIp();
-  const lights = snapshot?.lights || [];
-  if (value === "all") return lights;
-  if (value.startsWith("group:")) {
-    const ips = snapshot?.config?.groups?.[value.slice(6)] || [];
-    return lights.filter((light) => ips.includes(light.ip));
+  function setAttr(node, name, value) {
+    if (!node) return;
+    const text = String(value);
+    if (node.getAttribute(name) !== text) node.setAttribute(name, text);
   }
-  return lights.filter((light) => light.ip === value);
-}
 
-function targetLight(snapshot) {
-  return targetLights(snapshot)[0] || null;
-}
-
-function targetName(snapshot) {
-  const value = targetIp();
-  if (value.startsWith("group:")) return value.slice(6);
-  const light = targetLight(snapshot);
-  if (light) return light.name || light.ip;
-  return "all lights";
-}
-
-
-// --------------------------------------------------------------------- lights
-
-function buildCard(light) {
-  const root = el("article", "light");
-  const swatch = el("div", "swatch");
-  const name = el("input", "name-input");
-  name.type = "text";
-  name.placeholder = "Unnamed light";
-  name.maxLength = 40;
-  name.spellcheck = false;
-  name.setAttribute("aria-label", "Light name");
-
-  const meta = el("div", "meta");
-  const online = el("span", "online-dot");
-  const ipLabel = el("span", "ip");
-  ipLabel.tabIndex = 0;
-  const modelLabel = el("span", "model");
-  const hexChip = el("button", "hex-chip");
-  hexChip.type = "button";
-  hexChip.title = "Send this color to the target";
-  hexChip.setAttribute("aria-label", "Use this light's color in direct control");
-  hexChip.classList.add("hidden");
-  const extraLabel = el("span", "extra");
-  meta.append(online, ipLabel, modelLabel, hexChip, extraLabel);
-
-  const main = el("div", "light-main");
-  main.append(name, meta);
-
-  const controls = el("div", "light-controls");
-  const zonePick = el("div", "zone-pick");
-  const zonePreview = el("span", "zone-preview");
-  zonePreview.setAttribute("aria-hidden", "true");
-  const zone = el("select", "zone");
-  zone.setAttribute("aria-label", "Zone for this light");
-  const auto = el("option", "", "Auto zone");
-  auto.value = "";
-  zone.append(auto);
-  zonePick.append(zonePreview, zone);
-
-  const identify = el("button", "icon-btn identify", "✦");
-  identify.type = "button";
-  identify.title = "Flash this bulb";
-  identify.setAttribute("aria-label", "Identify light");
-
-  const forget = el("button", "icon-btn forget", "×");
-  forget.type = "button";
-  forget.title = "Forget this light";
-  forget.setAttribute("aria-label", "Forget light");
-  let forgetArmed = false;
-  let forgetTimer = null;
-  const disarmForget = () => {
-    forgetArmed = false;
-    forget.textContent = "×";
-    forget.classList.remove("armed");
-    forget.title = "Forget this light";
-    if (forgetTimer) {
-      window.clearTimeout(forgetTimer);
-      forgetTimer = null;
+  function paintColors(root = document) {
+    root.querySelectorAll("[data-c]").forEach((node) => {
+      if (node.dataset.c && node.style.getPropertyValue("--c") !== node.dataset.c) {
+        node.style.setProperty("--c", node.dataset.c);
+      }
+    });
+  }
+  const hex = (value, fallback) => (/^#[0-9a-fA-F]{6}$/.test(String(value || "")) ? value : fallback);
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  const round1 = (value) => Math.round(Number(value) * 10) / 10;
+  const loadJson = (key, fallback) => {
+    try {
+      const value = JSON.parse(localStorage.getItem(key) || "null");
+      return value && typeof value === "object" ? value : fallback;
+    } catch (_) {
+      return fallback;
     }
   };
-  forget.addEventListener("click", () => {
-    if (!forgetArmed) {
-      forgetArmed = true;
-      forget.textContent = "!";
-      forget.classList.add("armed");
-      forget.title = "Press again to forget this light";
-      forgetTimer = window.setTimeout(disarmForget, 3000);
+  const saveJson = (key, value) => {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch (_) {
+      /* private mode */
+    }
+  };
+
+  const state = {
+    snapshot: null,
+    selectedIp: null,
+    online: true,
+    busy: false,
+    groupUi: loadJson(GROUP_UI_KEY, {}),
+    scene: { playing: null, groups: {} },
+    eq: {
+      bands: [],
+      selected: 0,
+      scale: 100,
+      adaptive: true,
+      output: 0,
+      mode: 0,
+      memory: "A",
+      memories: loadJson(EQ_MEMORY_KEY, {}),
+      pending: false,
+      scheduled: 0,
+      dragging: null,
+      signature: "",
+    },
+    comp: { ...COMP_DEFAULTS },
+    meter: { at: 0, active: false, db: null, rms: null, peak: null, bands: [] },
+    bulbSolo: new Set(),
+    bulbMute: new Set(),
+    perf: [],
+    perfAt: 0,
+    dialogs: { group: null, scene: null },
+    rangeDrag: false,
+    closed: false,
+  };
+
+  // ------------------------------------------------------------------ api
+
+  function toast(message, isError) {
+    const node = $("toast");
+    node.textContent = message;
+    node.classList.toggle("error", Boolean(isError));
+    node.classList.remove("hidden");
+    window.clearTimeout(toast.timer);
+    toast.timer = window.setTimeout(() => node.classList.add("hidden"), 4600);
+  }
+
+  async function api(path, body) {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Wiz-Token": TOKEN },
+      body: JSON.stringify(body || {}),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (response.status === 403) {
+        throw new Error("The panel was restarted or the token changed — reload the page.");
+      }
+      throw new Error(data.error || `Request failed (${response.status})`);
+    }
+    return data;
+  }
+
+  async function action(path, body, message, button) {
+    if (state.busy) return null;
+    state.busy = true;
+    const original = button ? button.textContent : null;
+    if (button) {
+      button.disabled = true;
+      button.textContent = "…";
+    }
+    try {
+      const data = await api(path, body);
+      if (data && data.config) applySnapshot(data);
+      if (message) toast(message);
+      if (data && data.warning) toast(data.warning, true);
+      return data;
+    } catch (error) {
+      toast(error.message, true);
+      return null;
+    } finally {
+      state.busy = false;
+      if (button) {
+        button.disabled = false;
+        if (original !== null) button.textContent = original;
+      }
+    }
+  }
+
+  function applySnapshot(data) {
+    if (!data || !data.config) return;
+    state.snapshot = data;
+    if (data.warning) toast(data.warning, true);
+    if (!state.selectedIp || !data.lights.some((light) => light.ip === state.selectedIp)) {
+      state.selectedIp = data.lights[0]?.ip || null;
+    }
+    syncEqFromSnapshot();
+    syncCompFromSnapshot();
+    renderAll();
+  }
+
+  // --------------------------------------------------------------- helpers
+
+  function config() {
+    return state.snapshot?.config || {};
+  }
+
+  function lights() {
+    return state.snapshot?.lights || [];
+  }
+
+  function lightByIp(ip) {
+    return lights().find((light) => light.ip === ip) || null;
+  }
+
+  function selectedLight() {
+    return lightByIp(state.selectedIp) || lights()[0] || null;
+  }
+
+  function groups() {
+    const cfg = config();
+    const colors = cfg.group_colors || {};
+    const dims = cfg.group_dims || {};
+    return Object.entries(cfg.groups || {}).map(([name, ips], index) => ({
+      name,
+      ips: Array.isArray(ips) ? ips : [],
+      color: hex(colors[name], GROUP_COLORS[index % GROUP_COLORS.length]),
+      dim: clamp(Number(dims[name] ?? 100), 0, 100),
+    }));
+  }
+
+  function groupByName(name) {
+    return groups().find((group) => group.name === name) || null;
+  }
+
+  function groupOfIp(ip) {
+    return groups().find((group) => group.ips.includes(ip)) || null;
+  }
+
+  function ungrouped() {
+    const member = new Set(groups().flatMap((group) => group.ips));
+    return lights().filter((light) => !member.has(light.ip));
+  }
+
+  function groupUi(name) {
+    if (!state.groupUi[name]) {
+      state.groupUi[name] = { collapsed: false, on: true, solo: false, mute: false };
+    }
+    return state.groupUi[name];
+  }
+
+  function uiGroups() {
+    return groups().map((group) => ({ ...group, ui: groupUi(group.name) }));
+  }
+
+  function anySolo() {
+    return groups().some((group) => groupUi(group.name).solo);
+  }
+
+  function groupAudible(name) {
+    const flags = groupUi(name);
+    if (!flags.on || flags.mute) return false;
+    if (anySolo()) return flags.solo;
+    return true;
+  }
+
+  function baseDim(light) {
+    if (!light) return 62;
+    const group = groupOfIp(light.ip);
+    const trim = group ? clamp(group.dim, 0, 100) / 100 : 1;
+    const current = Number(light.dimming);
+    if (!Number.isFinite(current) || current <= 0) return 62;
+    if (trim <= 0.1) return clamp(Math.round(current), 10, 100);
+    return clamp(Math.round(current / Math.max(0.1, trim)), 10, 100);
+  }
+
+  function effectiveDim(light, base = baseDim(light)) {
+    const group = groupOfIp(light.ip);
+    const trim = group ? clamp(group.dim, 0, 100) / 100 : 1;
+    return clamp(Math.round(base * trim), 10, 100);
+  }
+
+  function groupAllows(ip) {
+    const group = groupOfIp(ip);
+    return group ? groupAudible(group.name) : true;
+  }
+
+  function colorOf(light) {
+    return hex(light?.hex, "#6b6b70");
+  }
+
+  function fmtFreq(freq) {
+    const value = Number(freq) || 20;
+    if (value >= 1000) return `${round1(value / 1000)}k`;
+    return value >= 100 ? String(Math.round(value)) : round1(value);
+  }
+
+  function minus(value) {
+    return String(value).replace(/-/g, MINUS);
+  }
+
+  function bandAllowsGain(band) {
+    return EQ_GAIN_TYPES.has(band.type || "bell");
+  }
+
+  function effectiveQ(band) {
+    const q = clamp(Number(band.q) || 1.4, 0.1, 18);
+    if (!state.eq.adaptive) return q;
+    const gain = bandAllowsGain(band) ? Math.abs(Number(band.gain) || 0) : 0;
+    return q * (1 + gain / 14);
+  }
+
+  // --------------------------------------------------------------- render
+
+  // A render pass used to rebuild every list on each poll, which recreated the
+  // faders and made them blink. Containers now remember the data they were
+  // built from and only re-mount when it really changes; volatile values are
+  // painted in place.
+  const RENDER_KEYS = new WeakMap();
+
+  function sameRender(root, key) {
+    return RENDER_KEYS.get(root) === key;
+  }
+
+  function mountHTML(root, html, key) {
+    if (sameRender(root, key)) return false;
+    const top = root.scrollTop;
+    const left = root.scrollLeft;
+    root.innerHTML = html;
+    RENDER_KEYS.set(root, key);
+    if (top) root.scrollTop = top;
+    if (left) root.scrollLeft = left;
+    return true;
+  }
+
+  function mountNodes(root, nodes, key) {
+    if (sameRender(root, key)) return false;
+    const top = root.scrollTop;
+    const left = root.scrollLeft;
+    root.replaceChildren(...nodes);
+    RENDER_KEYS.set(root, key);
+    if (top) root.scrollTop = top;
+    if (left) root.scrollLeft = left;
+    return true;
+  }
+
+  function setColor(node, color) {
+    if (!node || node.dataset.c === color) return;
+    node.dataset.c = color;
+    node.style.setProperty("--c", color);
+  }
+
+  function renderAll() {
+    if (!state.snapshot) return;
+    renderTransport();
+    renderBrowserLights();
+    renderGroupList();
+    renderSceneList();
+    renderColorList();
+    renderSessionBoard();
+    renderQuickScenes();
+    renderQuickGroups();
+    renderInspector();
+    renderLook();
+    renderChannels();
+    renderEqBands();
+    renderEqControls();
+    renderMapper();
+    renderSpec();
+    updateTransportPerf();
+    paintColors();
+    if (!document.hidden) {
+      drawEq();
+      drawScope();
+    }
+  }
+
+  function renderTransport() {
+    const snapshot = state.snapshot;
+    const running = Boolean(snapshot.session?.running);
+    const cfg = config();
+    setText($("subtitle"), `local control panel · v${snapshot.version || "—"}`);
+    setText($("versionBadge"), `v${snapshot.version || "—"}`);
+    $("demoBadge").classList.toggle("hidden", !snapshot.demo);
+    $("syncState").classList.toggle("live", running);
+    setText($("syncLabel"), running ? "SYNC LIVE" : "STOPPED");
+    const enabled = lights().filter((light) => light.enabled).length;
+    setText($("syncMeta"), `${cfg.mode || "attach"} · ${enabled} ${enabled === 1 ? "bulb" : "bulbs"}`);
+    $("playBtn").classList.toggle("active", running);
+    $("stopBtn").classList.toggle("active", !running);
+    $("statusDot").classList.toggle("crazy", Boolean(snapshot.crazy?.active));
+    const mode = String(cfg.mode || "attach").toUpperCase();
+    setText($("modeTag"), mode);
+    const media = String(cfg.media || "").split("/").filter(Boolean).pop() || "";
+    const scene = state.scene.playing !== null ? snapshot.scenes?.[state.scene.playing]?.name : null;
+    let name;
+    if (mode === "LAUNCH") {
+      name = media || "Choose a video file";
+    } else {
+      name = media ? `attach · ${media}` : "attach · mpv is the source";
+    }
+    if (scene) name += ` · scene: ${scene}`;
+    setText($("mediaName"), name);
+    setText($("networkText"), (snapshot.network || []).join(" · ") || "no network");
+  }
+
+  function updateTransportPerf() {
+    const res = state.snapshot?.resources || {};
+    setText($("cpuVal"), Number.isFinite(res.cpu) ? `${round1(res.cpu)}%` : "—");
+    setText($("ramVal"), Number.isFinite(res.ram_mb) ? `${Math.round(res.ram_mb)} MB` : "—");
+    setText($("udpVal"), Number.isFinite(res.udp_kbps) ? `${round1(res.udp_kbps)} KB/s` : "—");
+  }
+
+  // --------------------------------------------------------------- browser
+
+  function renderBrowserLights() {
+    const root = $("lightList");
+    const rows = [];
+    const cfg = config();
+    for (const group of uiGroups()) {
+      const ui = group.ui;
+      rows.push(
+        `<button class="group-row" data-group="${esc(group.name)}" data-toggle-group="1" data-c="${group.color}" aria-expanded="${!ui.collapsed}" title="${esc(group.name)} group — click to ${ui.collapsed ? "expand" : "collapse"}">
+          <span class="fold">${ui.collapsed ? "▸" : "▾"}</span>
+          <span class="dot"></span>
+          <span class="gname">${esc(group.name)}</span>
+          <span class="gcount">${group.ips.length}</span>
+          <span class="gval">${group.dim}</span>
+        </button>`,
+      );
+      if (ui.collapsed) continue;
+      for (const ip of group.ips) {
+        const light = lightByIp(ip);
+        if (!light) continue;
+        rows.push(lightRow(light, true));
+      }
+    }
+    for (const light of ungrouped()) rows.push(lightRow(light, false));
+    const key = JSON.stringify({
+      groups: uiGroups().map((group) => [group.name, group.color, group.ui.collapsed, group.ips, group.dim]),
+      rest: ungrouped().map((light) => [light.ip, light.name || light.ip, light.zone || "auto", light.enabled, light.state, light.online]),
+      selected: state.selectedIp,
+    });
+    const mounted = mountHTML(root, rows.join("") || '<div class="empty">No bulbs yet. <b>Scan network</b> to find them.</div>', key);
+    if (!mounted) {
+      root.querySelectorAll(".light-row[data-ip]").forEach((row) => {
+        const light = lightByIp(row.dataset.ip);
+        if (light) setColor(row.querySelector(".dot"), colorOf(light));
+      });
+    }
+    const online = lights().filter((light) => light.online).length;
+    setText($("browserCount"), `${online} / ${lights().length} online`);
+    setText($("enabledCount"), String(lights().filter((light) => light.enabled).length));
+    filterLights();
+    paintColors(root);
+  }
+
+  function lightRow(light, nested) {
+    const group = groupOfIp(light.ip);
+    const suffix = group ? ` · ${group.name}` : "";
+    const stateText = light.online ? (light.state ? "on" : "standby") : "offline";
+    return `<div class="light-row${nested ? " nested" : ""}${light.ip === state.selectedIp ? " selected" : ""}" data-ip="${esc(light.ip)}" tabindex="0" role="button">
+      <span class="dot" data-c="${colorOf(light)}"></span>
+      <span><span class="name">${esc(light.name || light.ip)}</span><span class="meta">${esc(light.ip)} · ${esc(light.zone || "auto")}${esc(suffix)} · ${stateText}</span></span>
+      <span class="mini-meter"><i data-meter-ip="${esc(light.ip)}"></i></span>
+      <button class="power ${light.state ? "on" : ""}" data-power-ip="${esc(light.ip)}" aria-label="Power ${esc(light.name || light.ip)}" aria-pressed="${Boolean(light.state)}"><i></i></button>
+    </div>`;
+  }
+
+  function filterLights() {
+    const query = ($("search").value || "").trim().toLowerCase();
+    document.querySelectorAll(".light-row").forEach((row) => {
+      const light = lightByIp(row.dataset.ip);
+      if (!light) return;
+      const group = groupOfIp(light.ip);
+      const hay = `${light.name} ${light.ip} ${light.zone} ${group ? group.name : ""}`.toLowerCase();
+      row.classList.toggle("hidden", Boolean(query) && !hay.includes(query));
+    });
+    document.querySelectorAll(".group-row").forEach((row) => {
+      const group = groupByName(row.dataset.group);
+      if (!group) return;
+      const match = !query || group.ips.some((ip) => {
+        const light = lightByIp(ip);
+        return light && `${light.name} ${light.ip} ${light.zone} ${group.name}`.toLowerCase().includes(query);
+      });
+      row.classList.toggle("hidden", !match);
+    });
+  }
+
+  function renderGroupList() {
+    if (state.rangeDrag) return;
+    const root = $("groupList");
+    const list = uiGroups();
+    setText($("groupCount"), String(list.length));
+    if (!list.length) {
+      mountHTML(root, '<div class="empty">No groups yet. <b>+ New group</b> to build one, then drag its fader in the mixer.</div>', "empty");
+    } else {
+      const html = list.map((group) => {
+        const ui = group.ui;
+        const members = group.ips.map((ip) => lightByIp(ip)).filter(Boolean);
+        return `<div class="group-card${ui.collapsed ? " collapsed" : ""}" data-group="${esc(group.name)}" data-c="${group.color}">
+          <div class="gc-head">
+            <button class="gc-fold" data-group-fold="${esc(group.name)}" aria-expanded="${!ui.collapsed}" title="Collapse group" aria-label="${ui.collapsed ? "Expand" : "Collapse"} ${esc(group.name)}">${ui.collapsed ? "▸" : "▾"}</button>
+            <span class="dot"></span>
+            <button class="gc-name" data-group-edit="${esc(group.name)}" title="Rename, recolour or edit members">${esc(group.name)}</button>
+            <span class="sub">${members.length} ${members.length === 1 ? "bulb" : "bulbs"}</span>
+            <span class="gc-val" data-group-val="${esc(group.name)}">${group.dim}</span>
+            <button class="power ${ui.on ? "on" : ""}" data-group-power="${esc(group.name)}" aria-label="Power ${esc(group.name)}" aria-pressed="${ui.on}"><i></i></button>
+          </div>
+          <input class="slider gc-slider" type="range" min="0" max="100" value="${group.dim}" data-group-dim="${esc(group.name)}" aria-label="${esc(group.name)} group brightness">
+          <div class="gc-members">
+            ${members.map((light) => `<button data-select-ip="${esc(light.ip)}"><i data-c="${colorOf(light)}"></i>${esc(light.name || light.ip)}</button>`).join("") || '<span class="sub">empty group</span>'}
+          </div>
+          <div class="gc-btns">
+            <button data-group-solo="${esc(group.name)}" class="${ui.solo ? "on" : ""}" aria-pressed="${ui.solo}">Solo</button>
+            <button data-group-mute="${esc(group.name)}" class="${ui.mute ? "on" : ""}" aria-pressed="${ui.mute}">Mute</button>
+            <button data-group-edit="${esc(group.name)}">Edit</button>
+          </div>
+        </div>`;
+      }).join("");
+      const key = JSON.stringify({
+        groups: list.map((group) => [group.name, group.color, group.ui.collapsed, group.ips, group.dim, group.ui.on, group.ui.solo, group.ui.mute]),
+        members: list.map((group) => group.ips.map((ip) => {
+          const light = lightByIp(ip);
+          return light ? [light.ip, light.name || light.ip] : null;
+        })),
+      });
+      if (!mountHTML(root, html, key)) {
+        root.querySelectorAll("[data-select-ip]").forEach((button) => {
+          const light = lightByIp(button.dataset.selectIp);
+          if (light) setColor(button.querySelector("i"), colorOf(light));
+        });
+      }
+    }
+    renderQuickGroups();
+    paintColors();
+  }
+
+  function renderQuickGroups() {
+    if (state.rangeDrag) return;
+    const root = $("quickGroups");
+    const list = uiGroups();
+    setText($("quickGroupCount"), String(list.length));
+    const html = list.map((group) => `<div class="quick-group" data-c="${group.color}">
+      <span class="dot"></span>
+      <span class="qg-name">${esc(group.name)}</span>
+      <input type="range" min="0" max="100" value="${group.dim}" data-group-dim="${esc(group.name)}" aria-label="${esc(group.name)} group brightness">
+      <span class="qg-val" data-group-val="${esc(group.name)}">${group.dim}</span>
+      <button class="${group.ui.solo ? "on" : ""}" data-group-solo="${esc(group.name)}" aria-pressed="${group.ui.solo}" title="Solo ${esc(group.name)}" aria-label="Solo ${esc(group.name)}">S</button>
+      <button class="${group.ui.mute ? "on" : ""}" data-group-mute="${esc(group.name)}" aria-pressed="${group.ui.mute}" title="Mute ${esc(group.name)}" aria-label="Mute ${esc(group.name)}">M</button>
+    </div>`).join("");
+    const key = JSON.stringify(list.map((group) => [group.name, group.color, group.dim, group.ui.solo, group.ui.mute]));
+    mountHTML(root, html, key);
+    paintColors(root);
+  }
+
+  function sceneEntries() {
+    return state.snapshot?.scenes || [];
+  }
+
+  function renderSceneList() {
+    const root = $("sceneList");
+    const scenes = sceneEntries();
+    setText($("sceneCount"), String(scenes.length));
+    if (!scenes.length) {
+      mountHTML(root, '<div class="empty">No scenes stored. <b>Capture</b> what the bulbs show right now.</div>', "empty");
+      paintColors(root);
       return;
     }
-    const label = card.light?.name || card.light?.ip || "light";
-    disarmForget();
-    action(
-      "/api/light/delete",
-      { ip: light.ip },
-      `Forgot ${label}. A scan can add a reachable bulb back.`,
-      forget,
-    );
-  });
-
-  const toggle = el("label", "switch");
-  toggle.title = "Include this light in ambilight";
-  const toggleInput = document.createElement("input");
-  toggleInput.type = "checkbox";
-  toggleInput.setAttribute("aria-label", "Include light");
-  toggle.append(toggleInput, el("span"));
-
-  controls.append(zonePick, identify, toggle, forget);
-  root.append(swatch, main, controls);
-
-  name.addEventListener("change", () => {
-    const value = name.value.trim();
-    if (value === (card.light?.name || "")) return;
-    action("/api/light", { ip: light.ip, name: value });
-  });
-  name.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") name.blur();
-    if (event.key === "Escape") {
-      name.value = card.light?.name || "";
-      name.blur();
-    }
-  });
-  toggleInput.addEventListener("change", () => {
-    if (toggleInput.checked === Boolean(card.light?.enabled)) return;
-    action("/api/light", { ip: light.ip, enabled: toggleInput.checked });
-  });
-  zone.addEventListener("change", () => {
-    if (zone.value === (card.light?.zone || "")) return;
-    action("/api/light", { ip: light.ip, zone: zone.value });
-  });
-  identify.addEventListener("click", () => {
-    action("/api/identify", { ip: light.ip }, "Flashing the bulb…", identify);
-  });
-  hexChip.addEventListener("click", () => {
-    if (!card.light) return;
-    const value = normalizeHex(card.light.hex) || "#ffffff";
-    refs.targetSelect.value = card.light.ip;
-    if (state.snapshot) renderControl(state.snapshot);
-    if (document.activeElement !== refs.controlColor) refs.controlColor.value = value;
-    refs.controlHex.value = value;
-    refs.controlHex.focus();
-    refs.controlHex.select();
-    toast(`Target: ${card.light.name || card.light.ip}. Press Apply to send ${value}.`);
-  });
-
-  const card = {
-    root,
-    swatch,
-    name,
-    online,
-    ipLabel,
-    modelLabel,
-    hexChip,
-    extraLabel,
-    zone,
-    zonePreview,
-    toggleInput,
-    identify,
-    forget,
-    light: null,
-  };
-  return card;
-}
-
-function updateCard(card, light) {
-  card.light = light;
-  card.root.classList.toggle("on", light.state);
-  card.root.classList.toggle("enabled", light.enabled);
-  card.root.classList.toggle("offline", !light.online);
-  if (document.activeElement !== card.name) card.name.value = light.name;
-
-  card.online.className = `online-dot ${light.online ? "up" : "down"}`;
-  card.online.title = light.online ? "Online" : "Offline";
-  card.ipLabel.textContent = light.ip;
-  card.ipLabel.dataset.hw = [light.model || "unknown model", light.firmware && `fw ${light.firmware}`]
-    .filter(Boolean)
-    .join(" · ");
-  card.ipLabel.setAttribute("aria-label", `${light.ip} · ${card.ipLabel.dataset.hw}`);
-  card.modelLabel.textContent = light.model || "unknown model";
-  card.root.dataset.search = [light.name, light.ip, light.model].filter(Boolean).join(" ").toLowerCase();
-  card.extraLabel.textContent = light.online
-    ? (light.state ? `on · ${light.dimming ?? "?"}%` : "off")
-    : "offline";
-  card.zonePreview.dataset.zone = light.effective_zone;
-  card.zonePreview.title = `Samples the ${zoneLabel(light.effective_zone)} of the video`;
-  const hexValue = normalizeHex(light.hex);
-  card.hexChip.classList.toggle("hidden", !hexValue || !light.online);
-  if (hexValue) {
-    card.hexChip.textContent = hexValue;
-    card.hexChip.title = `Use ${hexValue} from ${light.name || light.ip} in direct control`;
+    const html = scenes.map((scene) => `<div class="scene-chip" data-scene-row="${esc(scene.name)}">
+      <button class="ghost" data-scene-apply="${esc(scene.name)}" data-scene-target="all" class="scene-launch">▶ ${esc(scene.name)}</button>
+      <span class="sub">${scene.count} ${scene.count === 1 ? "bulb" : "bulbs"}</span>
+      <button class="ghost" data-scene-delete="${esc(scene.name)}" title="Delete scene">×</button>
+    </div>`).join("");
+    mountHTML(root, html, JSON.stringify(scenes.map((scene) => [scene.name, scene.count])));
+    paintColors(root);
   }
 
-  if (document.activeElement !== card.zone) {
-    const known = new Set(["", ...card.zone.dataset.zones.split(",")]);
-    if (!known.has(light.zone)) {
-      const fallback = el("option", "", zoneLabel(light.zone));
-      fallback.value = light.zone;
-      card.zone.append(fallback);
-      card.zone.dataset.zones += `,${light.zone}`;
-    }
-    card.zone.value = light.zone;
+  function renderColorList() {
+    const root = $("colorList");
+    const colors = (config().colors || []).map((item) => (typeof item === "string" ? { hex: item, brightness: 100 } : item));
+    setText($("colorCount"), String(colors.length));
+    const html = colors.map((item) => `<i data-color="${esc(item.hex)}" data-brightness="${Number(item.brightness) || 100}" class="color-chip-lg" data-c="${hex(item.hex, "#888")}" title="${esc(item.hex)} · ${Number(item.brightness) || 100}% — click to send, Alt-click to remove"></i>`).join("") ||
+      '<span class="sub">No saved colors yet.</span>';
+    mountHTML(root, html, JSON.stringify(colors.map((item) => [item.hex, item.brightness])));
+    renderPalette();
+    paintColors(root);
   }
-  if (document.activeElement !== card.toggleInput) card.toggleInput.checked = light.enabled;
-  const shown = light.state ? rgbCss(light) : "#24212d";
-  card.swatch.style.background = shown;
-  card.swatch.style.color = light.state ? shown : "transparent";
-  card.swatch.classList.toggle("on", light.state && light.enabled);
-  card.identify.disabled = !light.online;
-  card.forget.setAttribute("aria-label", `Forget ${light.name || light.ip}`);
-}
 
-function renderLights(lights, zones) {
-  const seen = new Set();
-  for (const light of lights) {
-    seen.add(light.ip);
-    let card = state.cards.get(light.ip);
-    if (!card) {
-      card = buildCard(light);
-      card.zone.dataset.zones = zones.join(",");
-      for (const name of zones) {
-        const option = el("option", "", zoneLabel(name));
-        option.value = name;
-        card.zone.append(option);
+  function renderPalette() {
+    const cfg = config();
+    const active = new Set([String(cfg.react_color_a || "").toLowerCase(), String(cfg.react_color_b || "").toLowerCase()]);
+    const html = PALETTE.map((color) => `<i data-palette="${color}" class="${active.has(color) ? "active" : ""}" data-c="${color}" title="${color} — click for color A, Alt-click for color B"></i>`).join("");
+    const key = `${PALETTE.join(",")}|${cfg.react_color_a || ""}|${cfg.react_color_b || ""}`;
+    if (mountHTML($("palette"), html, key)) paintColors($("palette"));
+  }
+
+  // --------------------------------------------------------------- session
+
+  function boardGroups() {
+    const list = uiGroups();
+    const rest = ungrouped();
+    if (rest.length) {
+      list.push({
+        name: "Ungrouped",
+        ips: rest.map((light) => light.ip),
+        color: "#7d7a74",
+        dim: 100,
+        pseudo: true,
+        ui: { collapsed: false, on: true, solo: false, mute: false },
+      });
+    }
+    return list;
+  }
+
+  function renderSessionBoard() {
+    const board = $("sceneBoard");
+    const list = boardGroups();
+    const scenes = sceneEntries();
+    if (!list.length) {
+      if (RENDER_KEYS.get(board) !== "empty") {
+        board.style.gridTemplateColumns = "1fr";
+        board.innerHTML = '<div class="empty">No groups yet. Create one in the browser, then capture a scene.</div>';
+        RENDER_KEYS.set(board, "empty");
       }
-      state.cards.set(light.ip, card);
-      refs.lights.append(card.root);
+      $("sceneStatus").textContent = "no groups";
+      return;
     }
-    updateCard(card, light);
-  }
-  for (const [ip, card] of state.cards) {
-    if (!seen.has(ip)) {
-      card.root.remove();
-      state.cards.delete(ip);
+    const columns = list.reduce((total, group) => total + 1 + group.ips.length, 0);
+    const cells = [];
+    const corner = document.createElement("div");
+    corner.className = "scene-cell corner";
+    corner.style.gridRow = "span 2";
+    corner.textContent = "SCENE";
+    cells.push(corner);
+    for (const group of list) {
+      const head = document.createElement("div");
+      head.className = "scene-cell group-head";
+      head.dataset.boardGroup = group.name;
+      head.style.gridColumn = `span ${1 + group.ips.length}`;
+      head.style.setProperty("--c", group.color);
+      head.textContent = `${group.name} · ${group.ips.length}`;
+      cells.push(head);
     }
-  }
-  refs.lightsEmpty.classList.toggle("hidden", lights.length > 0);
-  const online = lights.filter((light) => light.online).length;
-  refs.lightsPill.textContent = lights.length ? `${online}/${lights.length}` : "0";
-  refs.lightsPill.classList.toggle("warn", lights.length > 0 && online < lights.length);
-  applyLightFilter();
-}
-
-/* Client-side only: the panel already knows every bulb it may talk to. */
-function applyLightFilter() {
-  const needle = (refs.lightFilter?.value || "").trim().toLowerCase();
-  let shown = 0;
-  for (const card of state.cards.values()) {
-    const match = !needle || (card.root.dataset.search || "").includes(needle);
-    card.root.classList.toggle("hidden", !match);
-    if (match) shown += 1;
-  }
-  if (!refs.lightsEmpty) return;
-  const empty = state.cards.size === 0;
-  if (needle && !empty && shown === 0) {
-    refs.lightsEmpty.textContent = `No light matches “${refs.lightFilter.value.trim()}”.`;
-    refs.lightsEmpty.classList.remove("hidden");
-  } else {
-    refs.lightsEmpty.classList.toggle("hidden", !empty);
-  }
-}
-
-// --------------------------------------------------------------------- panels
-
-function renderSession(snapshot) {
-  const session = snapshot.session;
-  const running = session.running;
-  refs.statusDot.classList.toggle("live", running);
-  refs.sessionPill.textContent = running
-    ? `running · ${session.adopted ? "adopted " : ""}pid ${session.pid}`
-    : "stopped";
-  refs.sessionPill.classList.toggle("live", running);
-  refs.stopBtn.disabled = !running;
-
-  if (running && session.started) {
-    const when = new Date(session.started * 1000).toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-    refs.sessionDetail.textContent = `Started at ${when} · changing settings restarts the sync.`;
-  }
-  refs.sessionDetail.classList.toggle("hidden", !running || !session.started);
-
-  const enabled = snapshot.lights.filter((light) => light.enabled).length;
-  const online = snapshot.lights.filter((light) => light.online).length;
-  refs.subtitle.textContent = snapshot.demo
-    ? "Demo mode — no packets are sent"
-    : `${online} of ${snapshot.lights.length} lights online · ${enabled} in the show`;
-
-  refs.enableAllBtn.disabled = snapshot.lights.length === 0 || enabled === snapshot.lights.length;
-  refs.enableNoneBtn.disabled = enabled === 0;
-
-  const mode = snapshot.config.mode;
-  for (const button of document.querySelectorAll(".mode")) {
-    button.classList.toggle("active", button.dataset.mode === mode);
-  }
-  refs.mediaField.classList.toggle("hidden", mode !== "launch");
-  if (document.activeElement !== refs.mediaInput) refs.mediaInput.value = snapshot.config.media || "";
-  refs.startBtn.textContent = running ? "Restart" : "Start Ambilight";
-  refs.startBtn.disabled = enabled === 0 || (mode === "launch" && !snapshot.config.media.trim());
-}
-
-function fillSelect(select, values) {
-  if (select.options.length === values.length) return;
-  select.replaceChildren();
-  for (const value of values) {
-    const label = value === "auto" ? "Auto (by bulb count)" : zoneLabel(value).replace(/-/g, " / ");
-    const option = el("option", "", label.charAt(0).toUpperCase() + label.slice(1));
-    option.value = value;
-    select.append(option);
-  }
-}
-
-const SAMPLING_OPTIONS = [
-  ["auto", "Auto — follows the video size"],
-  ["lean", "Lean — lightest read"],
-  ["balanced", "Balanced — middle ground"],
-  ["quality", "Quality — most detail"],
-  ["manual", "Manual — pick every knob"],
-];
-
-/* Mirrors SAMPLING_PROFILES in mpv_ambilight.py, minus the numbers the panel
-   shows in the spec strip: the strip explains what each preset actually reads. */
-const SAMPLING_PROFILES = {
-  lean: { grid: 48, block: 1, capture: "scaled", cap: 10 },
-  balanced: { grid: 80, block: 2, capture: "scaled", cap: 15 },
-  quality: { grid: 120, block: 3, capture: "source", cap: 30 },
-};
-
-/* Mirrors auto_sampling() in lua/wiz_ambilight.lua: the cap follows the
-   height of the frame that was actually captured, not the video's height. */
-function autoSampling(height) {
-  if (!height) return null;
-  if (height <= 1200) return { grid: 80, block: 1, capture: "scaled", cap: 30 };
-  if (height <= 1600) return { grid: 96, block: 2, capture: "scaled", cap: 12 };
-  return { grid: 112, block: 2, capture: "scaled", cap: 8 };
-}
-
-function renderStage(list, rows) {
-  if (!list) return;
-  while (list.children.length < rows.length) {
-    const row = el("div", "kv-row");
-    row.append(el("dt", "", ""), el("dd", "", ""));
-    list.append(row);
-  }
-  while (list.children.length > rows.length) list.lastElementChild.remove();
-  rows.forEach(([label, value, title], index) => {
-    const row = list.children[index];
-    const [term, detail] = row.children;
-    if (term.textContent !== label) term.textContent = label;
-    if (detail.textContent !== value) detail.textContent = value;
-    row.title = title || "";
-  });
-}
-
-function formatFps(value) {
-  const rounded = Math.round(value * 10) / 10;
-  return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)} fps`;
-}
-
-function fillSamplingSelect() {
-  if (refs.samplingSelect.options.length === SAMPLING_OPTIONS.length) return;
-  refs.samplingSelect.replaceChildren();
-  for (const [value, label] of SAMPLING_OPTIONS) {
-    const option = el("option", "", label);
-    option.value = value;
-    refs.samplingSelect.append(option);
-  }
-}
-
-/* The reaction list arrives from the core so the panel and the CLI can never
-   disagree about the modes. Video and audio stay in separate optgroups: the
-   same control says how the lights react and what they react to. */
-function fillReactionSelect(snapshot) {
-  const reactions = snapshot.reactions || [];
-  const groups = snapshot.reaction_groups || [];
-  const signature = JSON.stringify([
-    reactions.map((reaction) => [
-      reaction.id,
-      reaction.label,
-      reaction.group,
-      reaction.hint,
-      reaction.detail,
-      reaction.audio,
-      reaction.profiles?.map((profile) => [
-        profile.id,
-        profile.label,
-        profile.hint,
-      ]),
-    ]),
-    groups.map((group) => [group.id, group.label]),
-  ]);
-  if (refs.reactSelect.dataset.signature === signature) return;
-  refs.reactSelect.replaceChildren();
-  for (const group of groups) {
-    const members = reactions.filter((reaction) => reaction.group === group.id);
-    if (!members.length) continue;
-    const optgroup = el("optgroup");
-    optgroup.label = group.label;
-    for (const reaction of members) {
-      const option = el("option", "", reaction.label);
-      option.value = reaction.id;
-      option.title = reaction.hint || "";
-      optgroup.append(option);
-    }
-    refs.reactSelect.append(optgroup);
-  }
-  refs.reactSelect.dataset.signature = signature;
-  refs.reactSelect.dataset.hints = JSON.stringify(
-    Object.fromEntries(
-      reactions.map((reaction) => [reaction.id, reaction.hint || ""]),
-    ),
-  );
-  refs.reactSelect.dataset.details = JSON.stringify(
-    Object.fromEntries(
-      reactions.map((reaction) => [
-        reaction.id,
-        reaction.detail || reaction.hint || "",
-      ]),
-    ),
-  );
-}
-
-function reactionById(snapshot, id) {
-  return (snapshot?.reactions || []).find((reaction) => reaction.id === id) || null;
-}
-
-function renderReactionHint(reaction) {
-  let details = {};
-  try {
-    details = JSON.parse(refs.reactSelect.dataset.details || "{}");
-  } catch {
-    details = {};
-  }
-  refs.reactHint.textContent = details[reaction] || "";
-  refs.reactHint.title =
-    "Reactions scale with the strength slider and the style; audio modes " +
-    "add a dynamic EQ analyser only while selected";
-}
-
-function fillProfileSelect(reaction) {
-  const profiles = reaction?.profiles || [];
-  refs.reactProfileField.classList.toggle("hidden", profiles.length === 0);
-  if (!profiles.length) return;
-  const signature = JSON.stringify(
-    profiles.map((profile) => [profile.id, profile.label, profile.hint]),
-  );
-  if (refs.reactProfile.dataset.signature !== signature) {
-    refs.reactProfile.replaceChildren();
-    for (const profile of profiles) {
-      const option = el("option", "", profile.label);
-      option.value = profile.id;
-      option.title = profile.hint || "";
-      refs.reactProfile.append(option);
-    }
-    refs.reactProfile.dataset.signature = signature;
-    refs.reactProfile.dataset.hints = JSON.stringify(
-      Object.fromEntries(
-        profiles.map((profile) => [profile.id, profile.hint || ""]),
-      ),
-    );
-  }
-}
-
-function renderProfileHint() {
-  let hints = {};
-  try {
-    hints = JSON.parse(refs.reactProfile.dataset.hints || "{}");
-  } catch {
-    hints = {};
-  }
-  refs.reactProfileHint.textContent = hints[refs.reactProfile.value] || "";
-}
-
-function fillDynamicsSelect(snapshot) {
-  const presets = snapshot.dynamics || [];
-  const signature = JSON.stringify(
-    presets.map((preset) => [
-      preset.id,
-      preset.label,
-      preset.hint,
-      preset.threshold,
-      preset.attack,
-      preset.release,
-      preset.punch,
-    ]),
-  );
-  if (refs.reactDynamics.dataset.signature === signature) return;
-  refs.reactDynamics.replaceChildren();
-  for (const preset of presets) {
-    const option = el("option", "", preset.label);
-    option.value = preset.id;
-    option.title = preset.hint || "";
-    refs.reactDynamics.append(option);
-  }
-  const custom = el("option", "", "Custom");
-  custom.value = "custom";
-  refs.reactDynamics.append(custom);
-  refs.reactDynamics.dataset.signature = signature;
-  refs.reactDynamics.dataset.hints = JSON.stringify(
-    Object.fromEntries(presets.map((preset) => [preset.id, preset.hint || ""])),
-  );
-  refs.reactDynamics.dataset.presets = JSON.stringify(
-    Object.fromEntries(
-      presets.map((preset) => [
-        preset.id,
-        {
-          threshold: preset.threshold,
-          attack: preset.attack,
-          release: preset.release,
-          punch: preset.punch,
-        },
-      ]),
-    ),
-  );
-}
-
-function renderDynamicsHint() {
-  let hints = {};
-  try {
-    hints = JSON.parse(refs.reactDynamics.dataset.hints || "{}");
-  } catch {
-    hints = {};
-  }
-  refs.reactDynamicsHint.textContent =
-    refs.reactDynamics.value === "custom"
-      ? "Your own four values; pick a preset for a starting point."
-      : hints[refs.reactDynamics.value] ||
-        "A starting point for the four knobs; adjust any of them freely.";
-}
-
-function setRangeOutput(input, output, value, label) {
-  if (document.activeElement !== input) {
-    input.value = String(value);
-    paintRange(input);
-  }
-  output.value = label(value);
-}
-
-function matchingDynamics(config) {
-  let presets = {};
-  try {
-    presets = JSON.parse(refs.reactDynamics.dataset.presets || "{}");
-  } catch {
-    presets = {};
-  }
-  const values = {
-    threshold: Number(config.react_threshold),
-    attack: Number(config.react_attack),
-    release: Number(config.react_release),
-    punch: Number(config.react_punch),
-  };
-  for (const [id, preset] of Object.entries(presets)) {
-    const close = Object.keys(values).every(
-      (key) => Math.abs(values[key] - Number(preset[key])) < 0.51,
-    );
-    if (close) return id;
-  }
-  return "custom";
-}
-
-function syncDynamicsFields(snapshot, config, reaction) {
-  const audio = Boolean(reaction?.audio);
-  refs.dynamicsPanel.classList.toggle("hidden", !audio);
-  // Audio modes use the dynamics preset; video modes keep the profile.
-  refs.reactProfileField.classList.toggle(
-    "hidden",
-    audio || !(reaction?.profiles || []).length,
-  );
-  if (!audio) {
-    stopMeter();
-    return;
-  }
-  fillDynamicsSelect(snapshot);
-  if (document.activeElement !== refs.reactDynamics) {
-    refs.reactDynamics.value = matchingDynamics(config);
-  }
-  renderDynamicsHint();
-  buildAutoRelease(snapshot);
-  if (document.activeElement !== refs.reactAuto) {
-    refs.reactAuto.value = config.react_auto || "off";
-  }
-  renderAutoHint(snapshot);
-  const threshold = Number(config.react_threshold);
-  const attack = Number(config.react_attack);
-  const release = Number(config.react_release);
-  const punch = Number(config.react_punch);
-  setRangeOutput(
-    refs.reactThreshold,
-    refs.reactThresholdOut,
-    Number.isFinite(threshold) ? threshold : -18,
-    (value) => `${Math.round(value)} dB`,
-  );
-  setRangeOutput(
-    refs.reactAttack,
-    refs.reactAttackOut,
-    Number.isFinite(attack) ? attack : 1,
-    (value) => `${Math.round(value)} ms`,
-  );
-  setRangeOutput(
-    refs.reactRelease,
-    refs.reactReleaseOut,
-    Number.isFinite(release) ? release : 55,
-    (value) => `${Math.round(value)} ms`,
-  );
-  setRangeOutput(
-    refs.reactPunch,
-    refs.reactPunchOut,
-    Math.round((Number.isFinite(punch) ? punch : 3) * 100),
-    (value) => `${(value / 100).toFixed(1)}×`,
-  );
-  startMeter();
-}
-
-/* The timeline matches the Pro-C 2 style: a −36 dBFS floor, an amber input
-   trace, and a red area that hangs from the top for the light drive. The
-   threshold knob's ring uses the same −36…0 dB scale as the timeline. */
-const SCOPE_MIN_DB = -36;
-const SCOPE_MAX_DB = 0;
-const KNOB_MIN_DB = -36;
-const SCOPE_WINDOW_MS = 5000;
-const SCOPE_POLL_MS = 40;
-const SCOPE_COLORS = {
-  amber: "#fcbe11",
-  drive: "#ff6b5e",
-  grid: "#1c1c1c",
-  time: "rgba(255, 255, 255, .035)",
-  label: "#6f6b62",
-};
-
-const vu = {
-  timer: null,
-  busy: false,
-  history: [],
-  lastDb: null,
-  ceiling: -6,
-  window: 12,
-  plot: null,
-  dragging: false,
-};
-
-function thresholdValue() {
-  const value = Number(refs.reactThreshold?.value);
-  return Number.isFinite(value) ? value : -18;
-}
-
-function punchValue() {
-  const value = Number(refs.reactPunch?.value) / 100;
-  return Number.isFinite(value) && value >= 1 ? value : 3;
-}
-
-function ceilingValue() {
-  const value = Number(vu.ceiling);
-  return Number.isFinite(value) ? value : -6;
-}
-
-function windowValue() {
-  const value = Number(vu.window);
-  return Number.isFinite(value) && value > 0 ? value : 12;
-}
-
-/* Mirrors pulse_level() in mpv_ambilight.py: gate at the threshold, full
-   brightness once the level reaches the profile ceiling, with a minimum
-   window so a high threshold keeps a usable range. Punch then raises the
-   middle of that window. The result is the bulb brightness the song asks
-   for. */
-function activationLevel(db, threshold = thresholdValue()) {
-  if (db === null || !Number.isFinite(db)) return 0;
-  const low = threshold;
-  const high = Math.max(low + windowValue(), ceilingValue());
-  const raw = (db - low) / (high - low);
-  const clamped = Math.max(0, Math.min(1, raw));
-  return clamped ** (1 / Math.max(1, punchValue()));
-}
-
-function dbToY(db, top, height) {
-  const clamped = Math.max(SCOPE_MIN_DB, Math.min(SCOPE_MAX_DB, db));
-  return top + ((SCOPE_MAX_DB - clamped) / -SCOPE_MIN_DB) * height;
-}
-
-function meterDb() {
-  const value = Number(vu.lastDb);
-  return Number.isFinite(value) ? value : null;
-}
-
-function renderLightReadout(db, threshold) {
-  const output = refs.vuOverOut;
-  if (!output) return;
-  const percent = Math.round(activationLevel(db, threshold) * 100);
-  output.textContent = `LIGHT ${percent}%`;
-  output.classList.toggle("over", percent > 0);
-}
-
-/* The threshold knob carries the live input on an outer ring, red once the
-   input is above the gate, the way Pro-C 2 tracks its side-chain level. The
-   ring spans −36…0 dB, so the dot walks toward 0 as the song gets louder;
-   the amber tick marks the threshold on the same scale. */
-function updateThresholdRing(db, threshold) {
-  const knob = refs.thresholdKnob;
-  if (!knob) return;
-  const value = Number.isFinite(db) ? db : KNOB_MIN_DB;
-  const ratio = Math.max(
-    0,
-    Math.min(1, (value - KNOB_MIN_DB) / (SCOPE_MAX_DB - KNOB_MIN_DB)),
-  );
-  knob.style.setProperty("--level", ratio.toFixed(4));
-  knob.classList.toggle("hot", db !== null && Number.isFinite(db) && db > threshold);
-}
-
-function sizeScope(canvas) {
-  const rect = canvas.getBoundingClientRect();
-  const width = Math.max(1, Math.round(rect.width));
-  const height = Math.max(1, Math.round(rect.height));
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const pixelWidth = Math.round(width * dpr);
-  const pixelHeight = Math.round(height * dpr);
-  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-    canvas.width = pixelWidth;
-    canvas.height = pixelHeight;
-  }
-  const ctx = canvas.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, width, height);
-  return { ctx, width, height };
-}
-
-function drawTimeline(db = meterDb()) {
-  const canvas = refs.vuMeter;
-  if (!canvas || !canvas.getContext) return;
-  const { ctx, width, height } = sizeScope(canvas);
-  if (width < 40 || height < 40) return;
-
-  const left = width < 340 ? 26 : 30;
-  const right = width - 8;
-  const top = 1;
-  const bottom = height - 15;
-  const plotWidth = Math.max(1, right - left);
-  const plotHeight = Math.max(1, bottom - top);
-  const threshold = thresholdValue();
-  const now = performance.now();
-
-  ctx.fillStyle = "#090909";
-  ctx.fillRect(0, 0, width, height);
-  ctx.textBaseline = "middle";
-  ctx.font = "8.5px ui-monospace, Menlo, Consolas, monospace";
-
-  // dBFS grid: 6 dB steps across the −36…0 window, like a compressor meter.
-  ctx.textAlign = "right";
-  for (const mark of [0, -6, -12, -18, -24, -30, -36]) {
-    const y = dbToY(mark, top, plotHeight);
-    ctx.strokeStyle = SCOPE_COLORS.grid;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(left, y + 0.5);
-    ctx.lineTo(right, y + 0.5);
-    ctx.stroke();
-    ctx.fillStyle = mark === 0 ? "#8a857b" : SCOPE_COLORS.label;
-    ctx.fillText(String(mark), left - 5, Math.max(5, y));
-  }
-
-  // Time grid: one line per second across the five-second window.
-  ctx.textAlign = "center";
-  for (let second = 1; second <= 4; second += 1) {
-    const x = right - (second * 1000 * plotWidth) / SCOPE_WINDOW_MS;
-    ctx.strokeStyle = SCOPE_COLORS.time;
-    ctx.beginPath();
-    ctx.moveTo(x + 0.5, top);
-    ctx.lineTo(x + 0.5, bottom);
-    ctx.stroke();
-    ctx.fillStyle = SCOPE_COLORS.label;
-    ctx.fillText(`−${second}s`, x, bottom + 8);
-  }
-  ctx.fillStyle = SCOPE_COLORS.label;
-  ctx.textAlign = "right";
-  ctx.fillText("now", right, bottom + 8);
-
-  const points = vu.history.filter((point) => now - point.t <= SCOPE_WINDOW_MS);
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(left, top, plotWidth, plotHeight);
-  ctx.clip();
-
-  if (points.length >= 2) {
-    const xFor = (point) =>
-      right - Math.min(1, (now - point.t) / SCOPE_WINDOW_MS) * plotWidth;
-
-    // Soft body under the input trace so level reads at a glance.
-    ctx.beginPath();
-    ctx.moveTo(xFor(points[0]), bottom);
-    for (const point of points) {
-      ctx.lineTo(xFor(point), dbToY(point.db, top, plotHeight));
-    }
-    ctx.lineTo(xFor(points[points.length - 1]), bottom);
-    ctx.closePath();
-    const fill = ctx.createLinearGradient(0, top, 0, bottom);
-    fill.addColorStop(0, "rgba(252, 190, 17, .20)");
-    fill.addColorStop(1, "rgba(252, 190, 17, .02)");
-    ctx.fillStyle = fill;
-    ctx.fill();
-
-    // Red light drive, inverted from the top: the curtain is attached to the
-    // top border and hangs down by the drive amount, so its depth is the
-    // brightness percentage the bulbs receive, not another level.
-    ctx.beginPath();
-    ctx.moveTo(xFor(points[0]), top);
-    for (const point of points) {
-      const drive = activationLevel(point.db, threshold);
-      ctx.lineTo(xFor(point), top + drive * plotHeight);
-    }
-    ctx.lineTo(xFor(points[points.length - 1]), top);
-    ctx.closePath();
-    const driveFill = ctx.createLinearGradient(0, top, 0, bottom);
-    driveFill.addColorStop(0, "rgba(255, 107, 94, .42)");
-    driveFill.addColorStop(0.5, "rgba(255, 107, 94, .22)");
-    driveFill.addColorStop(1, "rgba(255, 107, 94, .06)");
-    ctx.fillStyle = driveFill;
-    ctx.fill();
-
-    // A solid hairline on the top border makes the attachment explicit: the
-    // red area is a curtain hanging from the top, never a floating trace.
-    ctx.strokeStyle = "rgba(255, 107, 94, .55)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(left, top + 0.5);
-    ctx.lineTo(right, top + 0.5);
-    ctx.stroke();
-
-    // Redraw the amber input on top so red stays the drive, never the level.
-    ctx.lineJoin = "round";
-    ctx.lineWidth = 1.5;
-    ctx.strokeStyle = SCOPE_COLORS.amber;
-    ctx.beginPath();
-    for (let index = 0; index < points.length; index += 1) {
-      const point = points[index];
-      const x = xFor(point);
-      const y = dbToY(point.db, top, plotHeight);
-      if (index === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-
-    // A crisp edge on the drive curtain so the percentage is easy to read.
-    ctx.strokeStyle = "rgba(255, 107, 94, .95)";
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    for (let index = 0; index < points.length; index += 1) {
-      const point = points[index];
-      const x = xFor(point);
-      const y = top + activationLevel(point.db, threshold) * plotHeight;
-      if (index === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // The live edge: an amber dot on the input plus a red tick on the drive.
-  const fresh = points.length && now - points[points.length - 1].t < 400;
-  if (fresh) {
-    const level = points[points.length - 1].db;
-    const x = right;
-    const y = dbToY(level, top, plotHeight);
-    ctx.fillStyle = SCOPE_COLORS.amber;
-    ctx.beginPath();
-    ctx.arc(x, y, 2.6, 0, 2 * Math.PI);
-    ctx.fill();
-    ctx.strokeStyle = "rgba(252, 190, 17, .3)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(x, y, 5.5, 0, 2 * Math.PI);
-    ctx.stroke();
-
-    const driveY = top + activationLevel(level, threshold) * plotHeight;
-    ctx.strokeStyle = "rgba(255, 107, 94, .5)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(right - 0.5, top);
-    ctx.lineTo(right - 0.5, driveY);
-    ctx.stroke();
-    ctx.strokeStyle = SCOPE_COLORS.drive;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(right - 10, driveY + 0.5);
-    ctx.lineTo(right, driveY + 0.5);
-    ctx.stroke();
-  } else {
-    ctx.fillStyle = SCOPE_COLORS.label;
-    ctx.font = "10px ui-monospace, Menlo, Consolas, monospace";
-    ctx.textAlign = "center";
-    ctx.fillText("waiting for audio", left + plotWidth / 2, top + plotHeight / 2);
-  }
-
-  // Draggable threshold line and handle.
-  const thresholdY = dbToY(threshold, top, plotHeight);
-  ctx.strokeStyle = "rgba(252, 190, 17, .92)";
-  ctx.lineWidth = 1.2;
-  ctx.setLineDash([5, 3]);
-  ctx.beginPath();
-  ctx.moveTo(left, thresholdY + 0.5);
-  ctx.lineTo(right, thresholdY + 0.5);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  ctx.fillStyle = SCOPE_COLORS.amber;
-  ctx.beginPath();
-  ctx.moveTo(right - 7, thresholdY - 5);
-  ctx.lineTo(right, thresholdY);
-  ctx.lineTo(right - 7, thresholdY + 5);
-  ctx.closePath();
-  ctx.fill();
-
-  const label = `${Math.round(threshold)} dB`;
-  ctx.font = "9px ui-monospace, Menlo, Consolas, monospace";
-  const labelWidth = ctx.measureText(label).width;
-  const labelY = Math.max(top + 9, Math.min(bottom - 2, thresholdY - 5));
-  ctx.fillStyle = "rgba(8, 8, 8, .88)";
-  ctx.fillRect(right - labelWidth - 11, labelY - 10, labelWidth + 6, 11);
-  ctx.fillStyle = SCOPE_COLORS.amber;
-  ctx.textAlign = "right";
-  ctx.textBaseline = "middle";
-  ctx.fillText(label, right - 8, labelY - 4);
-
-  vu.plot = { left, right, top, bottom, plotHeight };
-  renderLightReadout(db, threshold);
-  updateThresholdRing(db, threshold);
-}
-
-function capturePointer(node, pointerId) {
-  try {
-    node.setPointerCapture?.(pointerId);
-  } catch {
-    // Synthetic or already-released pointers can still drive the math.
-  }
-}
-
-function releasePointer(node, pointerId) {
-  try {
-    if (node.hasPointerCapture?.(pointerId)) node.releasePointerCapture(pointerId);
-  } catch {
-    // The pointer may already be gone; dragging state is what matters.
-  }
-}
-
-function thresholdFromPointer(event) {
-  if (!vu.plot) return;
-  const rect = refs.vuMeter.getBoundingClientRect();
-  const y = Math.max(
-    vu.plot.top,
-    Math.min(vu.plot.bottom, event.clientY - rect.top),
-  );
-  const ratio = (y - vu.plot.top) / vu.plot.plotHeight;
-  const value = SCOPE_MAX_DB + ratio * SCOPE_MIN_DB;
-  const bounds = rangeBounds(refs.reactThreshold);
-  const min = Math.max(SCOPE_MIN_DB, bounds.min);
-  const max = Math.min(SCOPE_MAX_DB, bounds.max);
-  const step = Number(refs.reactThreshold.step) || 1;
-  const raw = Math.max(min, Math.min(max, value));
-  const snapped = Math.round(raw / step) * step;
-  refs.reactThreshold.value = String(snapped);
-  refs.reactThreshold.dispatchEvent(new Event("input", { bubbles: true }));
-  drawTimeline();
-}
-
-function endThresholdDrag(event) {
-  if (!vu.dragging) return;
-  vu.dragging = false;
-  refs.vuMeter.classList.remove("dragging");
-  releasePointer(refs.vuMeter, event.pointerId);
-  refs.reactThreshold.dispatchEvent(new Event("change", { bubbles: true }));
-}
-
-function bindScope() {
-  const canvas = refs.vuMeter;
-  if (!canvas) return;
-  canvas.addEventListener("pointerdown", (event) => {
-    if (event.button !== undefined && event.button !== 0) return;
-    if (!vu.plot) return;
-    refs.reactThreshold.focus({ preventScroll: true });
-    vu.dragging = true;
-    canvas.classList.add("dragging");
-    capturePointer(canvas, event.pointerId);
-    thresholdFromPointer(event);
-    event.preventDefault();
-  });
-  canvas.addEventListener("pointermove", (event) => {
-    if (!vu.dragging) return;
-    thresholdFromPointer(event);
-    event.preventDefault();
-  });
-  canvas.addEventListener("pointerup", endThresholdDrag);
-  canvas.addEventListener("pointercancel", endThresholdDrag);
-}
-
-function bindKnobs() {
-  document.querySelectorAll(".knob").forEach((knob) => {
-    const input = knob.querySelector(".knob-input");
-    if (!input) return;
-    let drag = null;
-
-    knob.addEventListener("pointerdown", (event) => {
-      if (event.button !== undefined && event.button !== 0) return;
-      const start = Number(input.value) || 0;
-      drag = { y: event.clientY, value: start, pointerId: event.pointerId };
-      input.focus({ preventScroll: true });
-      knob.classList.add("dragging");
-      capturePointer(knob, event.pointerId);
-      event.preventDefault();
-    });
-
-    knob.addEventListener("pointermove", (event) => {
-      if (!drag) return;
-      const { min, max } = rangeBounds(input);
-      const step = Number(input.step) || 1;
-      const fine = event.shiftKey ? 0.2 : 1;
-      const delta = ((drag.y - event.clientY) / 150) * (max - min) * fine;
-      const raw = Math.max(min, Math.min(max, drag.value + delta));
-      const snapped = Math.round((raw - min) / step) * step + min;
-      if (Number(input.value) !== snapped) {
-        input.value = String(Number(snapped.toFixed(4)));
-        input.dispatchEvent(new Event("input", { bubbles: true }));
+    for (const group of list) {
+      const groupCell = document.createElement("div");
+      groupCell.className = "scene-cell group-col";
+      groupCell.dataset.boardGroup = group.name;
+      groupCell.style.setProperty("--c", group.color);
+      groupCell.textContent = "GRP";
+      groupCell.title = `${group.name} group clips`;
+      cells.push(groupCell);
+      for (const ip of group.ips) {
+        const light = lightByIp(ip);
+        if (!light) continue;
+        const head = document.createElement("div");
+        head.className = "scene-cell head";
+        head.dataset.boardIp = light.ip;
+        head.style.setProperty("--c", colorOf(light));
+        head.textContent = light.name || ip;
+        head.title = `${light.name || ip} · ${ip}`;
+        cells.push(head);
       }
-      event.preventDefault();
+    }
+    if (!scenes.length) {
+      const note = document.createElement("div");
+      note.className = "scene-cell";
+      note.style.gridColumn = "1 / -1";
+      note.innerHTML = 'No scenes stored — <b class="amber">Capture</b> the current colours to start the board.';
+      cells.push(note);
+    }
+    scenes.forEach((scene) => {
+      const label = document.createElement("button");
+      label.className = "scene-cell name" + (state.scene.playing === scene.name ? " playing" : "");
+      label.dataset.sceneApply = scene.name;
+      label.dataset.sceneTarget = "all";
+      label.textContent = `${state.scene.playing === scene.name ? "▶ " : ""}${scene.name}`;
+      label.title = `Launch ${scene.name} on every group`;
+      cells.push(label);
+      for (const group of list) {
+        const playing = state.scene.groups[group.name] === scene.name;
+        const clip = document.createElement("button");
+        clip.className = "clip group-clip" + (playing ? " playing" : "");
+        clip.dataset.sceneApply = scene.name;
+        clip.dataset.sceneTarget = group.pseudo ? `ip:${group.ips[0] || ""}` : `group:${group.name}`;
+        clip.dataset.clipGroup = group.name;
+        clip.style.setProperty("--c", group.color);
+        clip.textContent = playing ? `▶ ${group.name}` : group.name;
+        clip.title = `${scene.name} → ${group.name}`;
+        if (group.pseudo) clip.disabled = group.ips.length === 0;
+        cells.push(clip);
+        for (const ip of group.ips) {
+          const light = lightByIp(ip);
+          if (!light) continue;
+          const bulbClip = document.createElement("button");
+          bulbClip.className = "clip" + (playing ? " playing" : "") + (!light.state ? " muted" : "");
+          bulbClip.dataset.sceneApply = scene.name;
+          bulbClip.dataset.sceneTarget = ip;
+          bulbClip.dataset.clipIp = light.ip;
+          bulbClip.style.setProperty("--c", colorOf(light));
+          bulbClip.textContent = playing ? `▶ ${scene.name}` : scene.name;
+          bulbClip.title = `${scene.name} → ${light.name || ip}`;
+          cells.push(bulbClip);
+        }
+      }
     });
+    const key = JSON.stringify({
+      groups: list.map((group) => [group.name, Boolean(group.pseudo), group.ips]),
+      bulbs: list.map((group) => group.ips.map((ip) => {
+        const light = lightByIp(ip);
+        return light ? [light.ip, light.name || light.ip] : null;
+      })),
+      scenes: scenes.map((scene) => scene.name),
+      playing: list.map((group) => state.scene.groups[group.name] || null),
+      all: state.scene.playing,
+    });
+    if (mountNodes(board, cells, key)) {
+      board.style.gridTemplateColumns = `86px repeat(${Math.max(1, columns)}, minmax(0, 1fr))`;
+    }
+    syncBoardColors(board);
+    const active = list.map((group) => state.scene.groups[group.name]).filter(Boolean);
+    const same = active.length > 0 && active.every((name) => name === active[0]);
+    const status = !active.length
+      ? "no scene playing"
+      : same
+        ? `${active[0]} · armed`
+        : `${list.map((group) => `${group.name} ${state.scene.groups[group.name] || "—"}`).join(" · ")}`;
+    if ($("sceneStatus").textContent !== status) $("sceneStatus").textContent = status;
+    renderQuickScenes();
+    updateTransportMedia();
+  }
 
-    const end = (event) => {
-      if (!drag) return;
-      drag = null;
-      knob.classList.remove("dragging");
-      releasePointer(knob, event.pointerId);
-      input.dispatchEvent(new Event("change", { bubbles: true }));
+  function syncBoardColors(board) {
+    board.querySelectorAll("[data-board-group]").forEach((node) => {
+      const group = groupByName(node.dataset.boardGroup);
+      if (group && node.style.getPropertyValue("--c") !== group.color) node.style.setProperty("--c", group.color);
+    });
+    board.querySelectorAll("[data-clip-group]").forEach((node) => {
+      const group = groupByName(node.dataset.clipGroup);
+      if (group && node.style.getPropertyValue("--c") !== group.color) node.style.setProperty("--c", group.color);
+    });
+    board.querySelectorAll("[data-board-ip]").forEach((node) => {
+      const color = colorOf(lightByIp(node.dataset.boardIp));
+      if (node.style.getPropertyValue("--c") !== color) node.style.setProperty("--c", color);
+    });
+    board.querySelectorAll("[data-clip-ip]").forEach((node) => {
+      const light = lightByIp(node.dataset.clipIp);
+      if (!light) return;
+      const color = colorOf(light);
+      if (node.style.getPropertyValue("--c") !== color) node.style.setProperty("--c", color);
+      node.classList.toggle("muted", !light.state);
+    });
+  }
+
+  function renderQuickScenes() {
+    const root = $("quickScenes");
+    const scenes = sceneEntries();
+    setText($("quickSceneCount"), String(scenes.length));
+    const groups = uiGroups();
+    const html = scenes.map((scene) => {
+      const dots = groups.map((group) => `<i class="${state.scene.groups[group.name] === scene.name ? "on" : ""}" data-c="${group.color}" title="${esc(group.name)}"></i>`).join("");
+      return `<button class="quick-scene${state.scene.playing === scene.name ? " playing" : ""}" data-scene-apply="${esc(scene.name)}" data-scene-target="all" title="${esc(scene.name)} · launch every group">
+        <span>${state.scene.playing === scene.name ? "▶ " : ""}${esc(scene.name)}</span><span class="dots">${dots}</span>
+      </button>`;
+    }).join("") || '<div class="rows-note">No scenes yet.</div>';
+    const key = JSON.stringify({
+      scenes: scenes.map((scene) => scene.name),
+      groups: groups.map((group) => [group.name, group.color, state.scene.groups[group.name] || null]),
+      all: state.scene.playing,
+    });
+    if (mountHTML(root, html, key)) paintColors(root);
+  }
+
+  async function applyScene(name, target) {
+    const scene = sceneEntries().find((item) => item.name === name);
+    if (!scene) return;
+    const data = await action("/api/scene/apply", { name, target }, `Scene “${name}” applied`);
+    if (!data) return;
+    if (target === "all") {
+      state.scene.playing = name;
+      for (const group of uiGroups()) state.scene.groups[group.name] = name;
+    } else if (target.startsWith("group:")) {
+      state.scene.groups[target.slice(6)] = name;
+      const names = uiGroups().map((group) => state.scene.groups[group.name]);
+      state.scene.playing = names.length && names.every((value) => value === names[0]) ? names[0] : null;
+    } else {
+      const group = groupOfIp(target);
+      if (group) state.scene.groups[group.name] = name;
+      state.scene.playing = null;
+    }
+    renderSessionBoard();
+    renderSceneList();
+  }
+
+  function updateTransportMedia() {
+    renderTransport();
+  }
+
+  // ------------------------------------------------------------- inspector
+
+  function renderInspector() {
+    const light = selectedLight();
+    const root = $("bulbPanel");
+    if (!light) {
+      $("bulbName").textContent = "No bulb";
+      $("bulbMeta").textContent = "scan the network to begin";
+      $("bulbOnline").textContent = "offline";
+      setColor($("bulbSwatch"), "#4a4a4d");
+      setColor($("bulbChip"), "#4a4a4d");
+      $("bulbHex").textContent = "—";
+      $("bulbDim").value = "62";
+      $("bulbDimOut").value = "62";
+      $("bulbPower").classList.remove("on");
+      setAttr($("bulbPower"), "aria-pressed", "false");
+      $("bulbGroup").innerHTML = '<i data-c="#555"></i>none';
+      $("bulbEnabled").checked = false;
+      $("bulbRssi").textContent = "RSSI —";
+      $("bulbFw").textContent = "FW —";
+      $("bulbModel").textContent = "—";
+      $("bulbZone").innerHTML = '<option>auto</option>';
+      $("bulbForget").disabled = true;
+      paintColors();
+      return;
+    }
+    $("bulbForget").disabled = false;
+    const color = colorOf(light);
+    const group = groupOfIp(light.ip);
+    setText($("bulbName"), light.name || light.ip);
+    setText($("bulbMeta"), `${light.ip} · ${light.zone || "auto"} · ${(light.model || "bulb").split("_")[0]}`);
+    setColor($("bulbSwatch"), color);
+    setColor($("bulbChip"), color);
+    setText($("bulbHex"), color);
+    $("bulbColorInput").value = hex(color, "#ff9227");
+    if (document.activeElement !== $("bulbDim")) {
+      $("bulbDim").value = String(baseDim(light));
+      $("bulbDimOut").value = String(baseDim(light));
+    }
+    $("bulbPower").classList.toggle("on", Boolean(light.state));
+    setAttr($("bulbPower"), "aria-pressed", String(Boolean(light.state)));
+    setText($("bulbOnline"), !light.online ? "offline" : light.state ? "online" : "standby");
+    const groupHtml = group
+      ? `<i data-c="${group.color}"></i>${esc(group.name)} · ${group.dim}%`
+      : '<i data-c="#555"></i>none';
+    const groupSig = group ? `${group.name}|${group.color}|${group.dim}` : "none";
+    if ($("bulbGroup").dataset.sig !== groupSig) {
+      $("bulbGroup").innerHTML = groupHtml;
+      $("bulbGroup").dataset.sig = groupSig;
+    }
+    const groupName = group ? group.name : "";
+    if ($("bulbGroup").dataset.group !== groupName) $("bulbGroup").dataset.group = groupName;
+    $("bulbEnabled").checked = Boolean(light.enabled);
+    setText($("bulbRssi"), "RSSI —");
+    setText($("bulbFw"), `FW ${light.firmware || "—"}`);
+    setText($("bulbModel"), light.model || "—");
+    const zones = ["auto", ...(state.snapshot?.zones || [])];
+    const zone = light.zone || "auto";
+    if ($("bulbZone").dataset.zone !== zone || $("bulbZone").options.length !== zones.length) {
+      $("bulbZone").innerHTML = zones.map((item) => `<option value="${esc(item)}"${item === zone ? " selected" : ""}>${esc(item === "auto" ? "Auto — from the layout" : item)}</option>`).join("");
+      $("bulbZone").dataset.zone = zone;
+    }
+    paintColors();
+  }
+
+  // ------------------------------------------------------------------ look
+
+  function fillSelect(select, options, value) {
+    const signature = JSON.stringify(options);
+    if (select.dataset.signature !== signature) {
+      select.innerHTML = options.map(([id, label]) => `<option value="${esc(id)}">${esc(label)}</option>`).join("");
+      select.dataset.signature = signature;
+    }
+    if (document.activeElement !== select) select.value = value;
+  }
+
+  function renderLook() {
+    const snapshot = state.snapshot;
+    if (!snapshot) return;
+    const cfg = config();
+    setText($("sourceModeTag"), String(cfg.mode || "attach").toUpperCase());
+    if (document.activeElement !== $("modeSelect")) $("modeSelect").value = cfg.mode === "launch" ? "launch" : "attach";
+    if (document.activeElement !== $("mediaInput")) $("mediaInput").value = cfg.media || "";
+    fillSelect(
+      $("reactionSelect"),
+      (snapshot.reactions || []).map((reaction) => [reaction.id, `${reaction.group.toUpperCase()} · ${reaction.label}`]),
+      cfg.react,
+    );
+    const reaction = (snapshot.reactions || []).find((item) => item.id === cfg.react);
+    setText($("reactTag"), reaction ? reaction.group.toUpperCase() : "—");
+    setText($("reactHintShort"), reaction?.audio ? "audio" : "video");
+    if (document.activeElement !== $("strength")) $("strength").value = String(Math.round((Number(cfg.react_amount) || 0) * 100));
+    setText($("strengthOut"), String(Math.round((Number(cfg.react_amount) || 0) * 100)));
+    setSwitch($("autoLux"), Boolean(cfg.auto_lux));
+    fillSelect($("colorMode"), (snapshot.color_modes || []).map((mode) => [mode.id, mode.label]), cfg.react_color_mode);
+    setText($("colorModeTag"), String(cfg.react_color_mode || "bands").toUpperCase());
+    setSwitch($("whiteLeds"), Boolean(cfg.white_leds));
+    fillSelect($("sampling"), SAMPLING_OPTIONS, cfg.sampling || "auto");
+    setText($("samplingTag"), String(cfg.sampling || "auto").toUpperCase());
+    fillSelect($("styleSelect"), (snapshot.styles || []).map((style) => [style, style]), cfg.style);
+    setText($("styleTag"), String(cfg.style || "").toUpperCase());
+    if (document.activeElement !== $("brightness")) $("brightness").value = String(Math.round(Number(cfg.brightness ?? 100)));
+    setText($("brightnessVal"), String(Math.round(Number(cfg.brightness ?? 100))));
+    const vibrance = Number(cfg.vibrance ?? 1);
+    if (document.activeElement !== $("vibrance")) $("vibrance").value = String(Math.round(clamp(vibrance, 0.1, 4) * 10));
+    setText($("vibranceVal"), `${vibrance.toFixed(1)}×`);
+    setSwitch($("dryRun"), Boolean(cfg.dry_run));
+    const lua = snapshot.lua || {};
+    setText($("luaTag"), lua.installed ? (lua.stale ? "stale" : "installed") : "missing");
+    renderPalette();
+  }
+
+  function setSwitch(node, on) {
+    node.classList.toggle("on", Boolean(on));
+    setAttr(node, "aria-checked", String(Boolean(on)));
+  }
+
+  // ---------------------------------------------------------------- mixer
+
+  function vfMarkup(options) {
+    const { min, max, step, value, reset, label, mix = false, bipolar = false } = options;
+    const attrs = [];
+    if (options.ip) attrs.push(`data-fader-ip="${esc(options.ip)}"`);
+    if (options.group) attrs.push(`data-fader-group="${esc(options.group)}"`);
+    if (options.master) attrs.push(`data-fader-master="1"`);
+    return `<div class="vf${mix ? " mix" : ""}${bipolar ? " bipolar" : ""}" role="slider" aria-orientation="vertical" tabindex="0" aria-label="${esc(label)}" data-min="${min}" data-max="${max}" data-step="${step}" data-value="${value}" data-reset="${reset}" ${attrs.join(" ")} aria-valuemin="${min}" aria-valuemax="${max}" aria-valuenow="${value}">
+      <div class="vf-body"><div class="vf-track"></div><div class="vf-fill"></div><div class="vf-cap"></div></div>
+    </div>`;
+  }
+
+  function vfPaint(vf) {
+    const min = Number(vf.dataset.min);
+    const max = Number(vf.dataset.max);
+    const value = Number(vf.dataset.value);
+    const pos = max === min ? 0 : clamp(((value - min) / (max - min)) * 100, 0, 100);
+    vf.style.setProperty("--pos", `${pos.toFixed(3)}%`);
+    setAttr(vf, "aria-valuenow", String(value));
+    const fill = vf.querySelector(".vf-fill");
+    if (!fill) return;
+    if (vf.classList.contains("bipolar")) {
+      fill.style.bottom = `${Math.min(pos, 50).toFixed(3)}%`;
+      fill.style.height = `${Math.abs(pos - 50).toFixed(3)}%`;
+    } else {
+      fill.style.bottom = "0%";
+      fill.style.height = `${pos.toFixed(3)}%`;
+    }
+  }
+
+  function vfInit(root) {
+    root.querySelectorAll(".vf").forEach((vf) => {
+      vf.value = Number(vf.dataset.value);
+      vfPaint(vf);
+    });
+  }
+
+  function vfSet(vf, next, emit = true) {
+    const min = Number(vf.dataset.min);
+    const max = Number(vf.dataset.max);
+    const step = Number(vf.dataset.step) || 1;
+    let value = min + Math.round((Number(next) - min) / step) * step;
+    value = clamp(Number(value.toFixed(6)), min, max);
+    vf.dataset.value = String(value);
+    vf.value = value;
+    vfPaint(vf);
+    if (emit) vf.dispatchEvent(new Event("input", { bubbles: true }));
+    return value;
+  }
+
+  function vfFromPointer(vf, clientY) {
+    const body = vf.querySelector(".vf-body") || vf;
+    const rect = body.getBoundingClientRect();
+    if (!rect.height) return Number(vf.dataset.value);
+    const min = Number(vf.dataset.min);
+    const max = Number(vf.dataset.max);
+    const ratio = 1 - (clientY - rect.top) / rect.height;
+    return min + clamp(ratio, 0, 1) * (max - min);
+  }
+
+  function channelStrip(light) {
+    const group = groupOfIp(light.ip);
+    const base = baseDim(light);
+    const channel = document.createElement("div");
+    channel.className = "channel child" + (light.ip === state.selectedIp ? " selected" : "") + (light.enabled ? "" : " off");
+    channel.dataset.ip = light.ip;
+    channel.tabIndex = 0;
+    channel.innerHTML = `
+      <div class="ch-head">
+        <span class="ch-dot" data-c="${colorOf(light)}"></span>
+        <span class="ch-name">${esc(light.name || light.ip)}</span>
+        <button class="power ${light.state ? "on" : ""}" data-power-ip="${esc(light.ip)}" aria-label="Power ${esc(light.name || light.ip)}" aria-pressed="${Boolean(light.state)}"><i></i></button>
+      </div>
+      <div class="ch-zone">${group ? `${esc(group.name)} · ` : ""}${esc(light.zone || "auto")} · ${esc(light.ip)}</div>
+      <div class="fader-row">
+        <div class="meter"><i data-meter-ip="${esc(light.ip)}"></i></div>
+        ${vfMarkup({ min: 10, max: 100, step: 1, value: base, reset: 62, label: `${light.name || light.ip} dimming`, mix: true, ip: light.ip })}
+      </div>
+      <div class="ch-val" data-dim-val="${esc(light.ip)}">${base}</div>
+      <div class="ch-btns">
+        <button class="${state.bulbSolo.has(light.ip) ? "on" : ""}" data-bulb-solo="${esc(light.ip)}" aria-pressed="${state.bulbSolo.has(light.ip)}" title="Solo ${esc(light.name || light.ip)}" aria-label="Solo ${esc(light.name || light.ip)}">S</button>
+        <button class="${state.bulbMute.has(light.ip) ? "on" : ""}" data-bulb-mute="${esc(light.ip)}" aria-pressed="${state.bulbMute.has(light.ip)}" title="Mute ${esc(light.name || light.ip)}" aria-label="Mute ${esc(light.name || light.ip)}">M</button>
+        <button class="swatch" data-bulb-color="${esc(light.ip)}" data-c="${colorOf(light)}" title="Colour ${esc(light.name || light.ip)}" aria-label="Colour ${esc(light.name || light.ip)}"></button>
+      </div>`;
+    return channel;
+  }
+
+  function groupStrip(group) {
+    const ui = group.ui;
+    const strip = document.createElement("div");
+    strip.className = "channel group" + (ui.collapsed ? " collapsed" : "") + (groupAudible(group.name) ? "" : " off");
+    strip.dataset.group = group.name;
+    strip.style.setProperty("--c", group.color);
+    strip.innerHTML = `
+      <div class="ch-head">
+        <button class="collapse" data-group-fold="${esc(group.name)}" aria-expanded="${!ui.collapsed}" title="${ui.collapsed ? "Expand" : "Collapse"} ${esc(group.name)}" aria-label="${ui.collapsed ? "Expand" : "Collapse"} ${esc(group.name)}">${ui.collapsed ? "▸" : "▾"}</button>
+        <span class="group-dot"></span>
+        <span class="ch-name">${esc(group.name)}</span>
+        <button class="power ${ui.on ? "on" : ""}" data-group-power="${esc(group.name)}" aria-label="Power ${esc(group.name)}" aria-pressed="${ui.on}"><i></i></button>
+      </div>
+      <div class="ch-zone">group · ${group.ips.length} ${group.ips.length === 1 ? "bulb" : "bulbs"}</div>
+      <div class="fader-row">
+        <div class="meter"><i data-group-meter="${esc(group.name)}"></i></div>
+        ${vfMarkup({ min: 0, max: 100, step: 1, value: group.dim, reset: 100, label: `${group.name} group brightness`, mix: true, group: group.name })}
+      </div>
+      <div class="ch-val" data-group-val="${esc(group.name)}">${group.dim}</div>
+      <div class="ch-btns">
+        <button class="${ui.solo ? "on" : ""}" data-group-solo="${esc(group.name)}" aria-pressed="${ui.solo}">S</button>
+        <button class="${ui.mute ? "on" : ""}" data-group-mute="${esc(group.name)}" aria-pressed="${ui.mute}">M</button>
+        <button class="swatch" data-group-edit="${esc(group.name)}" data-c="${group.color}" title="Edit ${esc(group.name)}"></button>
+      </div>`;
+    return strip;
+  }
+
+  function syncFader(vf, value) {
+    if (!vf) return;
+    if (Number(vf.dataset.value) === Number(value)) return;
+    vf.dataset.value = String(value);
+    vfPaint(vf);
+  }
+
+  function syncChannelValues(root) {
+    root.querySelectorAll(".channel.child[data-ip]").forEach((channel) => {
+      const light = lightByIp(channel.dataset.ip);
+      if (!light) return;
+      const base = baseDim(light);
+      channel.classList.toggle("selected", light.ip === state.selectedIp);
+      channel.classList.toggle("off", !light.enabled);
+      setColor(channel.querySelector(".ch-dot"), colorOf(light));
+      const power = channel.querySelector("[data-power-ip]");
+      if (power) {
+        power.classList.toggle("on", Boolean(light.state));
+        setAttr(power, "aria-pressed", String(Boolean(light.state)));
+      }
+      syncFader(channel.querySelector(".vf"), base);
+      const val = channel.querySelector("[data-dim-val]");
+      if (val && val.textContent !== String(base)) val.textContent = String(base);
+      const solo = channel.querySelector("[data-bulb-solo]");
+      if (solo) {
+        const on = state.bulbSolo.has(light.ip);
+        solo.classList.toggle("on", on);
+        setAttr(solo, "aria-pressed", String(on));
+      }
+      const mute = channel.querySelector("[data-bulb-mute]");
+      if (mute) {
+        const on = state.bulbMute.has(light.ip);
+        mute.classList.toggle("on", on);
+        setAttr(mute, "aria-pressed", String(on));
+      }
+      const swatch = channel.querySelector("[data-bulb-color]");
+      if (swatch) {
+        setColor(swatch, colorOf(light));
+        if (swatch.title !== colorOf(light)) swatch.title = colorOf(light);
+      }
+    });
+    root.querySelectorAll(".channel.group[data-group]").forEach((strip) => {
+      const group = groupByName(strip.dataset.group);
+      if (!group) return;
+      const ui = groupUi(group.name);
+      strip.classList.toggle("collapsed", Boolean(ui.collapsed));
+      strip.classList.toggle("off", !groupAudible(group.name));
+      if (strip.style.getPropertyValue("--c") !== group.color) strip.style.setProperty("--c", group.color);
+      const fold = strip.querySelector("[data-group-fold]");
+      if (fold) {
+        setText(fold, ui.collapsed ? "▸" : "▾");
+        if (fold.getAttribute("aria-expanded") !== String(!ui.collapsed)) setAttr(fold, "aria-expanded", String(!ui.collapsed));
+        const title = `${ui.collapsed ? "Expand" : "Collapse"} ${group.name}`;
+        if (fold.title !== title) fold.title = title;
+      }
+      const power = strip.querySelector("[data-group-power]");
+      if (power) {
+        power.classList.toggle("on", Boolean(ui.on));
+        setAttr(power, "aria-pressed", String(Boolean(ui.on)));
+      }
+      syncFader(strip.querySelector(".vf"), group.dim);
+      const val = strip.querySelector("[data-group-val]");
+      if (val && val.textContent !== String(group.dim)) val.textContent = String(group.dim);
+      const solo = strip.querySelector("[data-group-solo]");
+      if (solo) {
+        solo.classList.toggle("on", Boolean(ui.solo));
+        setAttr(solo, "aria-pressed", String(Boolean(ui.solo)));
+      }
+      const mute = strip.querySelector("[data-group-mute]");
+      if (mute) {
+        mute.classList.toggle("on", Boolean(ui.mute));
+        setAttr(mute, "aria-pressed", String(Boolean(ui.mute)));
+      }
+      const swatch = strip.querySelector("[data-group-edit]");
+      if (swatch) {
+        setColor(swatch, group.color);
+        const title = `Edit ${group.name}`;
+        if (swatch.title !== title) swatch.title = title;
+      }
+    });
+  }
+
+  function renderChannels() {
+    if (vfDrag) return;
+    const root = $("channelList");
+    const list = uiGroups();
+    const entries = [];
+    for (const group of list) {
+      entries.push(["group", group.name, group.color, group.ui.collapsed, group.ips]);
+      if (group.ui.collapsed) continue;
+      for (const ip of group.ips) {
+        const light = lightByIp(ip);
+        if (light) entries.push(["light", light.ip, light.name || light.ip, light.zone || "auto"]);
+      }
+    }
+    for (const light of ungrouped()) entries.push(["light", light.ip, light.name || light.ip, light.zone || "auto"]);
+    const key = JSON.stringify(entries);
+    if (!entries.length) {
+      if (RENDER_KEYS.get(root) !== "empty") {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.style.cssText = "margin:8px;align-self:center";
+        empty.innerHTML = "No bulbs or groups yet. <b>Scan network</b> first.";
+        root.replaceChildren(empty);
+        RENDER_KEYS.set(root, "empty");
+      }
+    } else if (!sameRender(root, key)) {
+      const nodes = [];
+      for (const group of list) {
+        nodes.push(groupStrip(group));
+        if (group.ui.collapsed) continue;
+        for (const ip of group.ips) {
+          const light = lightByIp(ip);
+          if (light) nodes.push(channelStrip(light));
+        }
+      }
+      for (const light of ungrouped()) nodes.push(channelStrip(light));
+      mountNodes(root, nodes, key);
+      vfInit(root);
+      paintColors(root);
+    }
+    syncChannelValues(root);
+    const master = $("masterFader");
+    const dims = lights().map((light) => baseDim(light));
+    const average = dims.length ? Math.round(dims.reduce((sum, value) => sum + value, 0) / dims.length) : 100;
+    if (!vfDrag || vfDrag.dataset.faderMaster !== "1") {
+      syncFader(master, average);
+      const out = $("masterVal");
+      if (out.textContent !== String(average)) out.textContent = String(average);
+    }
+  }
+
+  // -------------------------------------------------------------- actions
+
+  function canSend(ip) {
+    const group = groupOfIp(ip);
+    if (group && !groupAudible(group.name)) return false;
+    if (state.bulbMute.has(ip)) return false;
+    if (state.bulbSolo.size && !state.bulbSolo.has(ip)) return false;
+    return true;
+  }
+
+  async function sendControl(target, payload, message) {
+    if (target.startsWith("group:")) {
+      const group = groupByName(target.slice(6));
+      if (group && !groupAudible(group.name)) return null;
+    } else if (target !== "all") {
+      if (!canSend(target)) return null;
+    }
+    const data = await action("/api/control", { target, ...payload }, message);
+    return data;
+  }
+
+  async function setBulbDim(ip, base) {
+    const light = lightByIp(ip);
+    if (!light) return;
+    const effective = effectiveDim(light, base);
+    const node = document.querySelector(`[data-dim-val="${CSS.escape(ip)}"]`);
+    if (node) node.textContent = String(base);
+    await sendControl(ip, { brightness: effective });
+  }
+
+  async function setGroupDim(name, value) {
+    const group = groupByName(name);
+    if (!group) return;
+    const dim = clamp(Math.round(Number(value) || 0), 0, 100);
+    // Capture the untrimmed bulb dims before the new trim lands in the
+    // snapshot, or baseDim would divide the old output by the new trim.
+    const bases = new Map();
+    for (const ip of group.ips) {
+      const light = lightByIp(ip);
+      if (light) bases.set(ip, baseDim(light));
+    }
+    const snapshot = state.snapshot;
+    if (snapshot) {
+      snapshot.config.group_dims = snapshot.config.group_dims || {};
+      snapshot.config.group_dims[name] = dim;
+    }
+    document.querySelectorAll(`[data-group-val="${CSS.escape(name)}"]`).forEach((node) => { node.textContent = String(dim); });
+    document.querySelectorAll(`[data-group-dim="${CSS.escape(name)}"]`).forEach((node) => {
+      if (node !== document.activeElement) node.value = String(dim);
+    });
+    const fader = document.querySelector(`.channel.group[data-group="${CSS.escape(name)}"] .vf`);
+    if (fader) {
+      fader.dataset.value = String(dim);
+      vfPaint(fader);
+    }
+    await action("/api/group", { name, dim }, null);
+    for (const ip of group.ips) {
+      const light = lightByIp(ip);
+      if (!light || !canSend(ip)) continue;
+      const base = bases.get(ip) ?? baseDim(light);
+      const effective = clamp(Math.round(base * dim / 100), 10, 100);
+      await api("/api/control", { target: ip, brightness: effective }).catch(() => {});
+    }
+  }
+
+  async function setGroupPower(name, on) {
+    const group = groupByName(name);
+    if (!group) return;
+    const ui = groupUi(name);
+    ui.on = Boolean(on);
+    saveJson(GROUP_UI_KEY, state.groupUi);
+    await action("/api/control", { target: `group:${name}`, power: Boolean(on) }, `${name} ${on ? "on" : "off"}`);
+    renderGroupList();
+    renderBrowserLights();
+    renderChannels();
+  }
+
+  async function toggleBulbPower(ip) {
+    const light = lightByIp(ip);
+    if (!light) return;
+    const on = !light.state;
+    await sendControl(ip, { power: on }, `${light.name || ip} ${on ? "on" : "off"}`);
+  }
+
+  async function toggleMasterPower() {
+    const on = !lights().some((light) => light.state);
+    await action("/api/control", { target: "all", power: on }, `All bulbs ${on ? "on" : "off"}`, $("masterPower"));
+  }
+
+  let vfDrag = null;
+  document.addEventListener("pointerdown", (event) => {
+    const vf = event.target.closest?.(".vf");
+    if (!vf || event.button !== 0) return;
+    event.preventDefault();
+    vf.focus({ preventScroll: true });
+    vfSet(vf, vfFromPointer(vf, event.clientY));
+    vfDrag = vf;
+  });
+  window.addEventListener("pointermove", (event) => {
+    if (!vfDrag) return;
+    vfSet(vfDrag, vfFromPointer(vfDrag, event.clientY));
+  });
+  window.addEventListener("pointerup", () => {
+    if (!vfDrag) return;
+    const vf = vfDrag;
+    vfDrag = null;
+    commitVf(vf);
+  });
+
+  function commitVf(vf) {
+    const value = Number(vf.dataset.value);
+    if (vf.dataset.faderIp) {
+      setBulbDim(vf.dataset.faderIp, value);
+      return;
+    }
+    if (vf.dataset.faderGroup) {
+      setGroupDim(vf.dataset.faderGroup, value);
+      return;
+    }
+    if (vf.dataset.faderMaster) {
+      $("masterVal").textContent = String(value);
+      sendControl("all", { brightness: value }, null);
+    }
+  }
+
+  function groupEdit(name) {
+    const existing = name ? groupByName(name) : null;
+    const all = lights();
+    const taken = new Map();
+    for (const group of groups()) for (const ip of group.ips) taken.set(ip, group.name);
+    state.dialogs.group = {
+      previous: existing ? existing.name : null,
+      color: existing ? existing.color : GROUP_COLORS[groups().length % GROUP_COLORS.length],
+      ips: new Set(existing ? existing.ips : []),
     };
-    knob.addEventListener("pointerup", end);
-    knob.addEventListener("pointercancel", end);
-  });
-}
+    $("groupEditorTitle").textContent = existing ? `Edit ${existing.name}` : "New group";
+    $("groupName").value = existing ? existing.name : "";
+    $("groupColors").innerHTML = GROUP_COLORS.map((color) => `<button type="button" data-group-color="${color}" class="${color === state.dialogs.group.color ? "on" : ""}" data-c="${color}" aria-label="Colour ${color}"></button>`).join("");
+    $("groupMembers").innerHTML = all.map((light) => {
+      const owner = taken.get(light.ip);
+      const blocked = owner && owner !== (existing ? existing.name : null);
+      return `<label${blocked ? ' title="Already in ' + esc(owner) + '"' : ""}><input type="checkbox" value="${esc(light.ip)}"${state.dialogs.group.ips.has(light.ip) ? " checked" : ""}${blocked ? " disabled" : ""}> ${esc(light.name || light.ip)} <span class="sub">${esc(light.ip)}${owner ? ` · ${esc(owner)}` : ""}</span></label>`;
+    }).join("") || '<span class="sub">Scan the network to find bulbs first.</span>';
+    $("groupDelete").classList.toggle("hidden", !existing);
+    paintColors($("groupEditor"));
+    $("groupEditor").classList.remove("hidden");
+    $("groupName").focus();
+  }
 
-async function pollMeter() {
-  if (state.closed || document.hidden || vu.busy) return;
-  vu.busy = true;
-  try {
-    const response = await fetch("/api/meter", { cache: "no-store" });
-    if (!response.ok) return;
-    const data = await response.json();
-    const ceiling = Number(data.ceiling);
-    if (Number.isFinite(ceiling)) vu.ceiling = ceiling;
-    const windowSize = Number(data.window);
-    if (Number.isFinite(windowSize) && windowSize > 0) vu.window = windowSize;
-    const rawDb = data.db;
-    const numericDb = rawDb === null || rawDb === undefined ? NaN : Number(rawDb);
-    const db = Number.isFinite(numericDb) ? numericDb : null;
-    vu.lastDb = db;
-    if (db !== null) {
-      const now = performance.now();
-      vu.history.push({ t: now, db });
-      while (vu.history.length && vu.history[0].t < now - SCOPE_WINDOW_MS - 1000) {
-        vu.history.shift();
+  function closeGroupEditor() {
+    $("groupEditor").classList.add("hidden");
+    state.dialogs.group = null;
+  }
+
+  async function saveGroupEditor() {
+    const dialog = state.dialogs.group;
+    if (!dialog) return;
+    const name = $("groupName").value.trim();
+    if (!name) {
+      toast("Give the group a name.", true);
+      return;
+    }
+    const ips = [...document.querySelectorAll("#groupMembers input:checked")].map((input) => input.value);
+    if (!ips.length) {
+      toast("Pick at least one bulb.", true);
+      return;
+    }
+    const data = await action("/api/group", {
+      name,
+      previous: dialog.previous || "",
+      ips,
+      color: dialog.color,
+      dim: groupByName(dialog.previous || name)?.dim ?? 100,
+    }, null, $("groupSave"));
+    if (!data) return;
+    if (dialog.previous && dialog.previous !== name) {
+      delete state.groupUi[dialog.previous];
+      saveJson(GROUP_UI_KEY, state.groupUi);
+    }
+    closeGroupEditor();
+    toast(dialog.previous ? `Group “${name}” saved` : `Group “${name}” created`);
+    renderAll();
+  }
+
+  async function deleteGroup(name) {
+    if (!window.confirm(`Delete the group “${name}”? The bulbs stay paired.`)) return;
+    const data = await action("/api/group", { name, delete: true }, `Deleted group “${name}”`);
+    if (!data) return;
+    delete state.groupUi[name];
+    saveJson(GROUP_UI_KEY, state.groupUi);
+    closeGroupEditor();
+    renderAll();
+  }
+
+  function sceneEditor() {
+    $("sceneName").value = "";
+    $("sceneEditor").classList.remove("hidden");
+    $("sceneName").focus();
+  }
+
+  async function saveScene() {
+    const name = $("sceneName").value.trim();
+    if (!name) {
+      toast("Give the scene a name.", true);
+      return;
+    }
+    const data = await action("/api/scene/save", { name }, `Scene “${name}” captured`, $("sceneSave"));
+    if (!data) return;
+    $("sceneEditor").classList.add("hidden");
+    state.scene.playing = name;
+    for (const group of uiGroups()) state.scene.groups[group.name] = name;
+    renderAll();
+  }
+
+  async function deleteScene(name) {
+    if (!window.confirm(`Delete the scene “${name}”?`)) return;
+    const data = await action("/api/scene/delete", { name }, `Deleted scene “${name}”`);
+    if (!data) return;
+    if (state.scene.playing === name) state.scene.playing = null;
+    for (const group of uiGroups()) if (state.scene.groups[group.name] === name) delete state.scene.groups[group.name];
+    renderAll();
+  }
+
+  // -------------------------------------------------------------------- EQ
+
+  function eqBands() {
+    return state.eq.bands;
+  }
+
+  function currentBand() {
+    return eqBands()[state.eq.selected] || eqBands()[0] || null;
+  }
+
+  function syncEqFromSnapshot(force = false) {
+    const cfg = config();
+    if (!force && state.eq.pending) return;
+    const server = (state.snapshot?.bands || []).map((band) => ({ ...band }));
+    const signature = JSON.stringify(server.map((band) => [band.freq, band.type, band.gain, band.q, band.slope, band.enabled, band.solo, band.color]));
+    if (force || !state.eq.bands.length || signature !== state.eq.signature) {
+      state.eq.bands = server.map((band) => ({ ...band }));
+      state.eq.signature = signature;
+    }
+    state.eq.scale = clamp(Number(cfg.react_eq_scale ?? 100), 0, 200);
+    state.eq.adaptive = cfg.react_eq_adaptive !== false;
+    state.eq.selected = clamp(state.eq.selected, 0, Math.max(0, state.eq.bands.length - 1));
+  }
+
+  function bandGain(freq, band) {
+    if (band.enabled === false) return 0;
+    const centre = Math.max(20, Number(band.freq) || 1000);
+    const kind = band.type || "bell";
+    const scale = clamp(Number(state.eq.scale) || 0, 0, 200) / 100;
+    const gain = bandAllowsGain(band) ? (Number(band.gain) || 0) * scale : 0;
+    const q = effectiveQ(band);
+    const octaves = Math.log2(freq / centre);
+    const sigma = Math.max(0.045, 0.5 / q);
+    if (kind === "lowpass") {
+      const order = Math.max(1, Number(band.slope || 24) / 6);
+      return -24 * (1 - 1 / (1 + Math.pow(freq / centre, order)));
+    }
+    if (kind === "highpass") {
+      const order = Math.max(1, Number(band.slope || 24) / 6);
+      return -24 * (1 - 1 / (1 + Math.pow(centre / freq, order)));
+    }
+    if (kind === "notch") return -24 * Math.exp(-0.5 * Math.pow(octaves / sigma, 2));
+    if (kind === "flat") return 0;
+    if (kind === "bandpass") {
+      const order = Math.max(1, Number(band.slope || 24) / 6);
+      const edge = Math.pow(2, 0.5 / q);
+      const below = 1 / (1 + Math.pow(centre / edge / freq, order));
+      const above = 1 / (1 + Math.pow(freq / (centre * edge), order));
+      return -24 * (1 - below * above);
+    }
+    return gain * Math.exp(-0.5 * Math.pow(octaves / sigma, 2));
+  }
+
+  function curveGain(freq, bands) {
+    let total = 0;
+    for (const band of bands) total += bandGain(freq, band);
+    return clamp(total, -18, 18);
+  }
+
+  function bandDisplayGain(band) {
+    if (EQ_CUT_TYPES.has(band.type) || band.type === "bandpass") return bandGain(band.freq, band);
+    return bandAllowsGain(band) ? Number(band.gain) || 0 : 0;
+  }
+
+  function renderEqBands() {
+    const plan = JSON.stringify({
+      bands: eqBands().map((band) => [band.type, band.enabled, band.color]),
+      selected: state.eq.selected,
+    });
+    if (state.eq.bandPlan === plan) {
+      eqBands().forEach((_, index) => syncBandDom(index));
+      return;
+    }
+    state.eq.bandPlan = plan;
+    const host = $("eqBands");
+    host.innerHTML = eqBands().map((band, index) => {
+      const cut = EQ_CUT_TYPES.has(band.type);
+      const icon = EQ_ICONS[band.type] || EQ_ICONS.bell;
+      return `<div class="eq-band${index === state.eq.selected ? " selected" : ""}${band.enabled === false ? " off" : ""}${cut ? " cut" : ""}" data-band-index="${index}" tabindex="0">
+        <button class="band-power ${band.enabled === false ? "" : "on"}" data-band-power="${index}" title="Enable or mute band ${index + 1}" aria-pressed="${band.enabled !== false}">●</button>
+        <button class="type-btn" data-band-type="${index}" title="${esc(TYPE_LABEL[band.type] || band.type)} — click to cycle the shape"><svg viewBox="0 0 24 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">${icon}</svg></button>
+        <span class="read"><span class="freq" data-band-freq="${index}">${esc(fmtFreq(band.freq))} Hz</span><span class="gain" data-band-gain="${index}">${eqBandGainText(band)}</span></span>
+        <button class="slope-btn" data-band-slope="${index}" title="Slope — click to cycle">${Number(band.slope) || 24}</button>
+      </div>`;
+    }).join("");
+    eqBands().forEach((_, index) => syncBandDom(index));
+  }
+
+  function eqBandGainText(band) {
+    if (!bandAllowsGain(band)) return TYPE_SHORT[band.type] || "—";
+    const gain = Number(band.gain) || 0;
+    return `${gain >= 0 ? "+" : MINUS}${Math.abs(gain).toFixed(1)}`;
+  }
+
+  function syncBandDom(index) {
+    const band = eqBands()[index];
+    if (!band) return;
+    const column = document.querySelector(`.eq-band[data-band-index="${index}"]`);
+    if (!column) return;
+    const gain = column.querySelector(`[data-band-gain="${index}"]`);
+    const freq = column.querySelector(`[data-band-freq="${index}"]`);
+    const power = column.querySelector(`[data-band-power="${index}"]`);
+    const slope = column.querySelector(`[data-band-slope="${index}"]`);
+    if (freq) setText(freq, `${fmtFreq(band.freq)} Hz`);
+    if (gain) setText(gain, eqBandGainText(band));
+    if (power) {
+      power.classList.toggle("on", band.enabled !== false);
+      setAttr(power, "aria-pressed", String(band.enabled !== false));
+    }
+    if (slope) setText(slope, String(Number(band.slope) || 24));
+  }
+
+  function renderEqControls() {
+    const cfg = config();
+    const bands = eqBands();
+    const enabled = cfg.react_eq_enabled !== false;
+    const active = bands.filter((band) => band.enabled !== false).length;
+    $("eqDevice").classList.toggle("off", !enabled);
+    $("eqPower").classList.toggle("on", enabled);
+    setAttr($("eqPower"), "aria-pressed", String(enabled));
+    setText($("eqAssign"), `${bands.length} bands · ${active} active`);
+    setText($("routeEq"), `${bands.length} bands · ${enabled ? "on" : "bypassed"}`);
+    document.querySelectorAll("[data-count]").forEach((button) => {
+      button.classList.toggle("on", Number(button.dataset.count) === bands.length);
+    });
+    $("eqDetect").checked = Boolean(cfg.react_active_bands);
+    if (document.activeElement !== $("eqScale")) $("eqScale").value = String(Math.round(state.eq.scale / 5) * 5);
+    setText($("eqScaleOut"), `${Math.round(state.eq.scale)}%`);
+    $("eqAdaptive").classList.toggle("on", state.eq.adaptive);
+    setAttr($("eqAdaptive"), "aria-pressed", String(state.eq.adaptive));
+    const band = currentBand();
+    const audition = Boolean(band && band.solo);
+    $("eqAudition").classList.toggle("on", audition);
+    setAttr($("eqAudition"), "aria-pressed", String(audition));
+    if (document.activeElement !== $("eqOutput")) $("eqOutput").value = String(state.eq.output);
+    setText($("eqOutOut"), `${state.eq.output.toFixed(1)} dB`);
+    $("eqMode").selectedIndex = state.eq.mode;
+    document.querySelectorAll("[data-ab]").forEach((button) => {
+      button.classList.toggle("on", button.dataset.ab === state.eq.memory);
+    });
+    syncEqKnobs();
+    updateEqDetail();
+  }
+
+  function syncEqKnobs() {
+    const band = currentBand();
+    if (!band) return;
+    document.querySelectorAll(".eq-knob").forEach((knob) => {
+      const key = knob.dataset.eqknob;
+      const min = Number(knob.dataset.min);
+      const max = Number(knob.dataset.max);
+      const disabled = (key === "gain" && !bandAllowsGain(band)) || (key === "q" && EQ_CUT_TYPES.has(band.type));
+      knob.classList.toggle("disabled", disabled);
+      const value = Number(band[key]) || min;
+      const turn = String(clamp(
+        key === "freq"
+          ? Math.log(Math.max(min, value) / min) / Math.log(max / min)
+          : (value - min) / (max - min),
+        0,
+        1,
+      ));
+      if (knob.style.getPropertyValue("--turn") !== turn) knob.style.setProperty("--turn", turn);
+      setAttr(knob, "aria-valuenow", String(value));
+      setAttr(knob, "aria-disabled", String(disabled));
+    });
+    setText($("eqFreqOut"), band.freq >= 1000 ? `${round1(band.freq / 1000)}k` : String(Math.round(band.freq)));
+    setText($("eqGainOut"), bandAllowsGain(band) ? `${Number(band.gain) >= 0 ? "+" : MINUS}${Math.abs(Number(band.gain) || 0).toFixed(1)}` : "—");
+    setText($("eqQOut"), EQ_CUT_TYPES.has(band.type) ? "—" : Number(band.q).toFixed(2).replace(/0$/, ""));
+  }
+
+  function updateEqDetail() {
+    const band = currentBand();
+    if (!band) return;
+    setText($("detailIndex"), String(state.eq.selected + 1));
+    setText($("detailShape"), TYPE_LABEL[band.type] || band.type);
+    setText($("detailFreq"), `${fmtFreq(band.freq)} Hz`);
+    setText($("detailQ"), EQ_CUT_TYPES.has(band.type) ? "—" : Number(band.q).toFixed(2));
+    setText($("detailSlope"), EQ_SLOPE_TYPES.has(band.type) ? `${Number(band.slope) || 24} dB` : "—");
+    setText($("detailGain"), bandAllowsGain(band) ? `${Number(band.gain) >= 0 ? "+" : MINUS}${Math.abs(Number(band.gain) || 0).toFixed(1)} dB` : "—");
+    setText($("detailLamp"), band.enabled === false ? "Bypassed" : band.solo ? "Audition" : "On");
+  }
+
+  function selectBand(index) {
+    if (!eqBands()[index]) return;
+    state.eq.selected = index;
+    state.eq.bandPlan = "";
+    renderEqBands();
+    renderEqControls();
+    drawEq();
+  }
+
+  function setBandEnabled(index, enabled) {
+    const band = eqBands()[index];
+    if (!band) return;
+    band.enabled = Boolean(enabled);
+    if (band.enabled) state.eq.selected = index;
+    state.eq.bandPlan = "";
+    renderEqBands();
+    renderEqControls();
+    drawEq();
+    scheduleEqSave();
+  }
+
+  function cycleBandType(index) {
+    const band = eqBands()[index];
+    if (!band) return;
+    const types = EQ_TYPES.filter((type) => (state.snapshot?.eq_limits?.types || []).some((item) => item.id === type) || !state.snapshot?.eq_limits);
+    const order = types.length ? types : EQ_TYPES;
+    const current = order.indexOf(band.type);
+    band.type = order[(current + 1) % order.length] || "bell";
+    if (!bandAllowsGain(band)) band.gain = 0;
+    state.eq.selected = index;
+    state.eq.bandPlan = "";
+    renderEqBands();
+    renderEqControls();
+    drawEq();
+    scheduleEqSave();
+  }
+
+  function cycleBandSlope(index) {
+    const band = eqBands()[index];
+    if (!band || !EQ_SLOPE_TYPES.has(band.type)) return;
+    const slopes = state.snapshot?.eq_limits?.slopes || [12, 24, 48];
+    const current = slopes.indexOf(Number(band.slope));
+    band.slope = slopes[(current + 1) % slopes.length];
+    syncBandDom(index);
+    renderEqControls();
+    drawEq();
+    scheduleEqSave();
+  }
+
+  function scheduleEqSave(delay = 380) {
+    window.clearTimeout(state.eq.scheduled);
+    state.eq.pending = true;
+    state.eq.scheduled = window.setTimeout(persistEq, delay);
+  }
+
+  async function persistEq() {
+    // The core keeps bands sorted by frequency, so a drag can change the
+    // index of the selected band. Remember which frequency was selected and
+    // re-find it once the saved snapshot comes back.
+    const selectedFreq = eqBands()[state.eq.selected]?.freq;
+    const bands = eqBands().map((band) => ({
+      freq: Number(band.freq),
+      type: band.type,
+      gain: Number(band.gain) || 0,
+      q: Number(band.q) || 1.4,
+      slope: Number(band.slope) || 24,
+      lamp: Number.isInteger(band.lamp) ? band.lamp : -1,
+      solo: Boolean(band.solo),
+      enabled: band.enabled !== false,
+    }));
+    const payload = {
+      react_eq: bands,
+      react_eq_bands: bands.length,
+      react_eq_scale: state.eq.scale,
+      react_eq_adaptive: state.eq.adaptive,
+    };
+    try {
+      const data = await api("/api/config", payload);
+      if (data && data.config) {
+        state.snapshot = data;
+        state.eq.pending = false;
+        syncEqFromSnapshot(true);
+        if (Number.isFinite(selectedFreq)) {
+          let best = state.eq.selected;
+          let distance = Infinity;
+          state.eq.bands.forEach((band, index) => {
+            const gap = Math.abs(Math.log((Number(band.freq) || 1) / selectedFreq));
+            if (gap < distance) {
+              distance = gap;
+              best = index;
+            }
+          });
+          state.eq.selected = best;
+          renderEqBands();
+          renderEqControls();
+          drawEq();
+        }
+        renderAll();
+      }
+    } catch (error) {
+      toast(error.message, true);
+    } finally {
+      state.eq.pending = false;
+    }
+  }
+
+  function addBand(freq) {
+    const max = state.snapshot?.eq_limits?.max || 16;
+    if (eqBands().length >= max) {
+      toast(`${max} bands is the maximum.`, true);
+      return;
+    }
+    eqBands().push({
+      freq: clamp(freq || 1000, 20, 20000),
+      type: "bell",
+      gain: 0,
+      q: 1.4,
+      slope: 24,
+      lamp: -1,
+      solo: false,
+      enabled: true,
+      color: PALETTE[eqBands().length % PALETTE.length],
+    });
+    state.eq.selected = eqBands().length - 1;
+    state.eq.bandPlan = "";
+    renderEqBands();
+    renderEqControls();
+    drawEq();
+    scheduleEqSave(80);
+  }
+
+  function setBandCount(count) {
+    const next = clamp(Number(count) || 8, state.snapshot?.eq_limits?.min || 2, state.snapshot?.eq_limits?.max || 16);
+    const current = eqBands();
+    if (next === current.length) return;
+    if (next < current.length) {
+      state.eq.bands = current.slice(0, next);
+    } else {
+      for (let index = current.length; index < next; index += 1) {
+        const ratio = Math.pow(16000 / 32, index / (next - 1));
+        state.eq.bands.push({
+          freq: clamp(32 * ratio, 20, 20000),
+          type: "bell",
+          gain: 0,
+          q: 1.4,
+          slope: 24,
+          lamp: -1,
+          solo: false,
+          enabled: true,
+          color: PALETTE[index % PALETTE.length],
+        });
       }
     }
-    drawTimeline(db);
-    refs.vuDbOut.value = db === null ? "−∞ dB" : `${db.toFixed(1)} dB`;
-  } catch {
-    // The next tick retries; a closed or sleeping player is not an error.
-  } finally {
-    vu.busy = false;
+    state.eq.selected = clamp(state.eq.selected, 0, state.eq.bands.length - 1);
+    state.eq.bandPlan = "";
+    renderEqBands();
+    renderEqControls();
+    drawEq();
+    scheduleEqSave(60);
   }
-}
 
-function startMeter() {
-  if (vu.timer) return;
-  drawTimeline(null);
-  vu.timer = window.setInterval(pollMeter, SCOPE_POLL_MS);
-  pollMeter();
-}
-
-function stopMeter() {
-  if (vu.timer) {
-    window.clearInterval(vu.timer);
-    vu.timer = null;
+  function storeEqMemory(slot) {
+    state.eq.memories[slot] = {
+      bands: eqBands().map((band) => ({ ...band, solo: false })),
+      scale: state.eq.scale,
+      adaptive: state.eq.adaptive,
+    };
+    saveJson(EQ_MEMORY_KEY, state.eq.memories);
+    state.eq.memory = slot;
+    toast(`EQ memory ${slot} stored`);
+    renderEqControls();
   }
-  vu.history = [];
-  vu.lastDb = null;
-  vu.ceiling = -6;
-  vu.window = 12;
-  drawTimeline(null);
-  refs.vuDbOut.value = "−∞ dB";
-  updateThresholdRing(null, thresholdValue());
-}
 
-function buildBandInputs(snapshot) {
-  const bands = snapshot.bands || [];
-  const signature = JSON.stringify(bands.map((band) => [band.id, band.label]));
-  if (refs.reactBands.dataset.signature === signature) return;
-  refs.reactBands.replaceChildren();
-  // Eight swatches fit the Look column; wider EQ layouts wrap onto a second
-  // row instead of shrinking each swatch into a sliver.
-  const columns = Math.max(1, Math.min(8, bands.length));
-  refs.reactBands.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
-  for (const band of bands) {
-    const label = el("label", "band-color");
-    const input = document.createElement("input");
-    input.type = "color";
-    input.value = band.color;
-    input.dataset.band = band.id;
-    input.setAttribute("aria-label", `${band.label} band color`);
-    label.append(input, el("span", "", band.label));
-    refs.reactBands.append(label);
+  function recallEqMemory(slot) {
+    const memory = state.eq.memories[slot];
+    if (!memory) {
+      storeEqMemory(slot);
+      return;
+    }
+    state.eq.bands = memory.bands.map((band) => ({ ...band, solo: false }));
+    state.eq.scale = clamp(Number(memory.scale) || 100, 0, 200);
+    state.eq.adaptive = memory.adaptive !== false;
+    state.eq.selected = clamp(state.eq.selected, 0, state.eq.bands.length - 1);
+    state.eq.memory = slot;
+    state.eq.bandPlan = "";
+    renderEqBands();
+    renderEqControls();
+    drawEq();
+    scheduleEqSave(0);
+    toast(`EQ memory ${slot} recalled`);
   }
-  refs.reactBands.dataset.signature = signature;
-}
 
-function eqShortFreq(value) {
-  const freq = Number(value) || 0;
-  if (freq >= 1000) {
-    return `${(freq / 1000).toFixed(1).replace(/\.0$/, "")}k`;
+  // ------------------------------------------------------------- EQ canvas
+
+  const F_MIN = 20;
+  const F_MAX = 20000;
+
+  function freqFromX(x, width) {
+    const ratio = clamp(x / Math.max(1, width), 0, 1);
+    return F_MIN * Math.pow(F_MAX / F_MIN, ratio);
   }
-  return String(Math.round(freq));
-}
 
-function eqLogToFreq(value) {
-  const ratio = Math.log(20000 / 20);
-  return 20 * Math.exp(ratio * (Number(value) / 1000));
-}
+  function xFromFreq(freq, width) {
+    return (Math.log(clamp(freq, F_MIN, F_MAX) / F_MIN) / Math.log(F_MAX / F_MIN)) * width;
+  }
 
-function eqFreqToLog(freq) {
-  const ratio = Math.log(20000 / 20);
-  return (Math.log(Math.max(20, Math.min(20000, Number(freq) || 1000)) / 20) / ratio) * 1000;
-}
+  function gainFromY(y, height) {
+    return clamp(18 - (y / Math.max(1, height)) * 36, -18, 18);
+  }
 
-function eqClone(bands) {
-  return (bands || []).map((band) => ({ ...band }));
-}
+  function yFromGain(gain, height) {
+    return ((18 - clamp(gain, -18, 18)) / 36) * height;
+  }
 
-function eqDefaultFreqs(count) {
-  const total = Math.max(2, Math.min(16, Number(count) || 8));
-  const ratio = (16000 / 32) ** (1 / (total - 1));
-  return Array.from({ length: total }, (_, index) => 32 * ratio ** index);
-}
+  function prepareCanvas(canvas) {
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const width = Math.round(rect.width * dpr);
+    const height = Math.round(rect.height * dpr);
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, rect.width, rect.height);
+    return { ctx, width: rect.width, height: rect.height };
+  }
 
-function eqRemapBands(bands, count) {
-  const freqs = eqDefaultFreqs(count);
-  const source = bands || [];
-  return freqs.map((freq) => {
-    let best = null;
-    let bestDistance = Infinity;
-    for (const band of source) {
-      const distance = Math.abs(Math.log2(Number(band.freq) / freq));
+  function drawEq() {
+    const canvas = $("eqCanvas");
+    if (!canvas) return;
+    const prepared = prepareCanvas(canvas);
+    if (!prepared) return;
+    const { ctx, width, height } = prepared;
+    const enabled = config().react_eq_enabled !== false;
+    const bands = eqBands();
+    const gridColor = "#232325";
+    const dimColor = "#46464a";
+    ctx.font = "6px ui-monospace, monospace";
+    ctx.textBaseline = "middle";
+    for (const freq of [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]) {
+      const x = xFromFreq(freq, width);
+      ctx.strokeStyle = freq === 1000 ? "#2f2f31" : gridColor;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
+      ctx.stroke();
+      if (width > 320) {
+        ctx.fillStyle = dimColor;
+        ctx.fillText(freq >= 1000 ? `${freq / 1000}k` : String(freq), x + 2, height - 6);
+      }
+    }
+    for (const gain of [-18, -12, -6, 0, 6, 12, 18]) {
+      const y = yFromGain(gain, height);
+      ctx.strokeStyle = gain === 0 ? "#3a3a3d" : gridColor;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+      if (width > 320) {
+        ctx.fillStyle = dimColor;
+        ctx.fillText(gain > 0 ? `+${gain}` : String(gain), 3, y - 5);
+      }
+    }
+    // live band levels along the bottom edge
+    const levels = state.meter.bands || [];
+    bands.forEach((band, index) => {
+      const value = Number(levels[index]);
+      if (!Number.isFinite(value)) return;
+      const normalized = clamp((value + 60) / 60, 0, 1);
+      const x = xFromFreq(band.freq, width);
+      ctx.fillStyle = band.color || "#fcbe11";
+      ctx.globalAlpha = 0.14 + normalized * 0.18;
+      ctx.fillRect(x - 2, height - normalized * 14, 4, normalized * 14);
+      ctx.globalAlpha = 1;
+    });
+    ctx.beginPath();
+    const points = Math.max(120, Math.round(width));
+    for (let index = 0; index <= points; index += 1) {
+      const x = (index / points) * width;
+      const freq = freqFromX(x, width);
+      const y = yFromGain(curveGain(freq, bands), height);
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = enabled ? "#fcbe11" : "#6d6a63";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.lineTo(width, yFromGain(0, height));
+    ctx.lineTo(0, yFromGain(0, height));
+    ctx.closePath();
+    ctx.fillStyle = enabled ? "rgba(252,190,17,.09)" : "rgba(120,117,110,.06)";
+    ctx.fill();
+    ctx.lineWidth = 1;
+    bands.forEach((band, index) => {
+      const x = xFromFreq(band.freq, width);
+      const y = yFromGain(bandDisplayGain(band), height);
+      const selected = index === state.eq.selected;
+      const radius = selected ? 6 : 4.5;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fillStyle = band.enabled === false ? "#141415" : (band.color || "#fcbe11");
+      ctx.fill();
+      ctx.strokeStyle = selected ? "#e9e7e2" : "#0a0a0b";
+      ctx.lineWidth = selected ? 1.5 : 1;
+      ctx.stroke();
+      ctx.lineWidth = 1;
+      if (radius >= 5) {
+        ctx.fillStyle = "#0a0a0b";
+        ctx.font = "600 6px ui-monospace, monospace";
+        ctx.textAlign = "center";
+        ctx.fillText(String(index + 1), x, y + 0.5);
+        ctx.textAlign = "left";
+      }
+    });
+    if (state.eq.dragging) {
+      const band = bands[state.eq.dragging.index];
+      if (band) {
+        const x = xFromFreq(band.freq, width);
+        const y = yFromGain(bandDisplayGain(band), height);
+        ctx.strokeStyle = "rgba(233,231,226,.28)";
+        ctx.setLineDash([2, 2]);
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, height);
+        ctx.moveTo(0, y);
+        ctx.lineTo(width, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+  }
+
+  function eqHitNode(x, y) {
+    const canvas = $("eqCanvas");
+    const rect = canvas.getBoundingClientRect();
+    const width = rect.width;
+    const height = rect.height;
+    let best = -1;
+    let bestDistance = 14;
+    eqBands().forEach((band, index) => {
+      const nodeX = xFromFreq(band.freq, width);
+      const nodeY = yFromGain(bandDisplayGain(band), height);
+      const distance = Math.hypot(nodeX - x, nodeY - y);
       if (distance < bestDistance) {
         bestDistance = distance;
-        best = band;
+        best = index;
+      }
+    });
+    return best;
+  }
+
+  function eqPoint(event) {
+    const rect = $("eqCanvas").getBoundingClientRect();
+    return {
+      x: event.clientX - rect.left,
+      y: event.clientY - rect.top,
+      width: rect.width,
+      height: rect.height,
+    };
+  }
+
+  function startEqDrag(event) {
+    const point = eqPoint(event);
+    const index = eqHitNode(point.x, point.y);
+    if (index < 0) return;
+    selectBand(index);
+    const band = eqBands()[index];
+    state.eq.dragging = {
+      index,
+      mode: event.altKey || event.button === 2 ? "q" : "xy",
+      startX: point.x,
+      startY: point.y,
+      startFreq: band.freq,
+      startGain: Number(band.gain) || 0,
+      startQ: Number(band.q) || 1.4,
+      width: point.width,
+      height: point.height,
+    };
+    event.preventDefault();
+  }
+
+  function moveEqDrag(event) {
+    const drag = state.eq.dragging;
+    if (!drag) return;
+    const band = eqBands()[drag.index];
+    if (!band) return;
+    const point = eqPoint(event);
+    const fine = event.shiftKey ? 0.2 : 1;
+    if (drag.mode === "q") {
+      band.q = clamp(drag.startQ * Math.pow(2, (-(point.y - drag.startY) / 90) * fine), 0.1, 18);
+    } else {
+      const targetFreq = freqFromX(point.x, drag.width);
+      const ratio = targetFreq / clamp(drag.startFreq, F_MIN, F_MAX);
+      band.freq = clamp(drag.startFreq * Math.pow(ratio, fine), F_MIN, F_MAX);
+      if (bandAllowsGain(band)) {
+        const targetGain = gainFromY(point.y, drag.height);
+        band.gain = clamp(round1(drag.startGain + (targetGain - gainFromY(drag.startY, drag.height)) * fine), -18, 18);
       }
     }
-    return {
-      freq: Math.round(freq * 100) / 100,
-      type: best?.type || "bell",
-      gain: best ? Number(best.gain) || 0 : 0,
-      q: best ? Number(best.q) || 1.4 : 1.4,
-      slope: best ? Number(best.slope) || 24 : 24,
-      lamp: best ? Number(best.lamp ?? -1) : -1,
-      solo: Boolean(best?.solo),
-    };
-  });
-}
-
-function buildEqCount(snapshot) {
-  const limits = snapshot.eq_limits || { min: 2, max: 16 };
-  const signature = `${limits.min}:${limits.max}`;
-  if (refs.eqBandCount.dataset.signature === signature) return;
-  refs.eqBandCount.replaceChildren();
-  for (let count = limits.min; count <= limits.max; count += 1) {
-    const option = document.createElement("option");
-    option.value = String(count);
-    option.textContent = String(count);
-    refs.eqBandCount.append(option);
+    syncBandDom(drag.index);
+    renderEqControls();
+    drawEq();
   }
-  refs.eqBandCount.dataset.signature = signature;
-}
 
-function buildAutoRelease(snapshot) {
-  const modes = snapshot.auto_modes || [];
-  const signature = JSON.stringify(modes.map((mode) => mode.id));
-  if (refs.reactAuto.dataset.signature === signature) return;
-  refs.reactAuto.replaceChildren();
-  for (const mode of modes) {
-    const option = document.createElement("option");
-    option.value = mode.id;
-    option.textContent = mode.label;
-    refs.reactAuto.append(option);
+  function endEqDrag() {
+    if (!state.eq.dragging) return;
+    state.eq.dragging = null;
+    scheduleEqSave();
   }
-  refs.reactAuto.dataset.signature = signature;
-}
 
-function renderAutoHint(snapshot) {
-  const auto = (snapshot.auto_modes || []).find(
-    (mode) => mode.id === refs.reactAuto.value,
-  );
-  const hint = auto?.hint || "";
-  refs.reactAuto.title = hint;
-  if (refs.reactAutoHint) refs.reactAutoHint.textContent = hint;
-}
-
-function eqTypes(snapshot) {
-  return snapshot?.eq_limits?.types || [
-    { id: "bell", label: "Bell" },
-    { id: "bandpass", label: "Band pass" },
-    { id: "highpass", label: "Low cut" },
-    { id: "lowpass", label: "High cut" },
-    { id: "notch", label: "Notch" },
-    { id: "flat", label: "Flat" },
-  ];
-}
-
-function eqSlopes(snapshot) {
-  return snapshot?.eq_limits?.slopes || [12, 24, 48];
-}
-
-function buildEqType(snapshot) {
-  const types = eqTypes(snapshot);
-  const signature = JSON.stringify(types.map((type) => [type.id, type.label]));
-  if (refs.eqType.dataset.signature === signature) return;
-  refs.eqType.replaceChildren();
-  for (const type of types) {
-    const option = document.createElement("option");
-    option.value = type.id;
-    option.textContent = type.label;
-    refs.eqType.append(option);
-  }
-  refs.eqType.dataset.signature = signature;
-}
-
-function buildEqSlope(snapshot) {
-  const slopes = eqSlopes(snapshot);
-  const signature = JSON.stringify(slopes);
-  if (refs.eqSlope.dataset.signature === signature) return;
-  refs.eqSlope.replaceChildren();
-  for (const slope of slopes) {
-    const option = document.createElement("option");
-    option.value = String(slope);
-    option.textContent = `${slope} dB/oct`;
-    refs.eqSlope.append(option);
-  }
-  refs.eqSlope.dataset.signature = signature;
-}
-
-function eqTypeShort(type) {
-  return {
-    bell: "BELL",
-    bandpass: "BPASS",
-    highpass: "LOCUT",
-    lowpass: "HICUT",
-    notch: "NOTCH",
-    flat: "FLAT",
-  }[type] || "BELL";
-}
-
-function eqUsesSlope(type) {
-  return type === "lowpass" || type === "highpass" || type === "bandpass";
-}
-
-function eqFill(fader, gain) {
-  const pct = ((Math.max(-18, Math.min(18, Number(gain) || 0)) + 18) / 36) * 100;
-  fader.style.setProperty("--fill", `${pct.toFixed(1)}%`);
-}
-
-function fillEqLampSelect(select, lamps, selected) {
-  const signature = JSON.stringify(lamps.map((lamp) => [lamp.index, lamp.name]));
-  if (select.dataset.signature !== signature) {
-    select.replaceChildren();
-    const auto = document.createElement("option");
-    auto.value = "-1";
-    auto.textContent = "Auto";
-    select.append(auto);
-    for (const lamp of lamps) {
-      const option = document.createElement("option");
-      option.value = String(lamp.index);
-      option.textContent = lamp.name;
-      select.append(option);
-    }
-    select.dataset.signature = signature;
-  }
-  select.value = String(selected);
-}
-
-function buildEqFaders(snapshot) {
-  const bands = state.eq.bands;
-  const lamps = state.eq.lamps;
-  const signature = JSON.stringify([
-    bands.length,
-    lamps.map((lamp) => [lamp.index, lamp.name]),
-  ]);
-  if (refs.eqFaders.dataset.signature !== signature) {
-    refs.eqFaders.replaceChildren();
-    bands.forEach((band, index) => {
-      const column = el("div", "eq-band");
-      column.dataset.index = String(index);
-      const gain = el("span", "eq-band-gain", "0.0");
-      const fader = document.createElement("input");
-      fader.type = "range";
-      fader.min = "-18";
-      fader.max = "18";
-      fader.step = "0.5";
-      fader.value = String(band.gain || 0);
-      eqFill(fader, band.gain);
-      fader.dataset.index = String(index);
-      fader.setAttribute("aria-label", `Band ${index + 1} gain`);
-      const freq = el("span", "eq-band-freq", eqShortFreq(band.freq));
-      const tags = el("div", "eq-band-tags");
-      const shape = el("span", "eq-band-shape", eqTypeShort(band.type));
-      shape.title = eqTypes(state.snapshot).find((type) => type.id === band.type)?.label
-        || "Bell";
-      const solo = document.createElement("button");
-      solo.type = "button";
-      solo.className = "eq-band-solo";
-      solo.textContent = "S";
-      solo.title = `Solo band ${index + 1}`;
-      solo.dataset.index = String(index);
-      solo.setAttribute("aria-label", `Solo band ${index + 1}`);
-      tags.append(shape, solo);
-      const lamp = document.createElement("select");
-      lamp.className = "eq-band-lamp";
-      lamp.dataset.index = String(index);
-      lamp.setAttribute("aria-label", `Band ${index + 1} lamp`);
-      fillEqLampSelect(lamp, lamps, band.lamp ?? -1);
-      column.append(gain, fader, freq, tags, lamp);
-      refs.eqFaders.append(column);
-    });
-    refs.eqFaders.dataset.signature = signature;
-  }
-  refs.eqFaders.querySelectorAll(".eq-band").forEach((column, index) => {
-    const band = bands[index];
+  function eqWheel(event) {
+    const point = eqPoint(event);
+    const index = eqHitNode(point.x, point.y);
+    const band = eqBands()[index >= 0 ? index : state.eq.selected];
     if (!band) return;
-    column.classList.toggle("selected", index === state.eq.selected);
-    const gain = column.querySelector(".eq-band-gain");
-    const fader = column.querySelector('input[type="range"]');
-    const freq = column.querySelector(".eq-band-freq");
-    const shape = column.querySelector(".eq-band-shape");
-    const solo = column.querySelector(".eq-band-solo");
-    const lamp = column.querySelector("select");
-    if (gain) gain.textContent = Number(band.gain).toFixed(1);
-    if (fader && document.activeElement !== fader) {
-      fader.value = String(band.gain || 0);
+    event.preventDefault();
+    if (index >= 0) selectBand(index);
+    const fine = event.shiftKey ? 0.25 : 1;
+    const delta = Number.isFinite(event.deltaY) ? event.deltaY : 0;
+    band.q = clamp((Number(band.q) || 1.4) * Math.pow(2, (delta / 480) * fine), 0.1, 18);
+    syncBandDom(state.eq.selected);
+    renderEqControls();
+    drawEq();
+    scheduleEqSave(260);
+  }
+
+  // ------------------------------------------------------------ dynamics
+
+  function syncCompFromSnapshot() {
+    const cfg = config();
+    if (!knobDrag) {
+      for (const key of Object.keys(COMP_DEFAULTS)) {
+        const value = Number(cfg[`react_${key}`]);
+        if (Number.isFinite(value)) state.comp[key] = value;
+      }
     }
-    if (fader) eqFill(fader, band.gain);
-    if (freq) freq.textContent = eqShortFreq(band.freq);
-    if (shape) {
-      shape.textContent = eqTypeShort(band.type);
-      shape.title = eqTypes(state.snapshot || {}).find(
-        (type) => type.id === band.type,
-      )?.label || "Bell";
+    const compOn = cfg.react_comp_enabled !== false;
+    $("compDevice").classList.toggle("off", !compOn);
+    $("compPower").classList.toggle("on", compOn);
+    setAttr($("compPower"), "aria-pressed", String(compOn));
+    setText($("routeComp"), `${Math.round(state.comp.threshold)} dB · ${compOn ? "on" : "bypassed"}`);
+    const dynamics = state.snapshot?.dynamics || [];
+    fillSelect($("compPreset"), [["custom", "Custom"], ...dynamics.map((preset) => [preset.id, preset.label])], presetForDynamics(dynamics));
+    fillSelect($("compAuto"), [["off", "Off"], ...(state.snapshot?.auto_modes || []).map((mode) => [mode.id, mode.label])], cfg.react_auto || "off");
+    syncKnobs();
+  }
+
+  function presetForDynamics(dynamics) {
+    for (const preset of dynamics) {
+      if (["threshold", "attack", "release", "punch"].every((key) => Math.abs(Number(preset[key]) - Number(state.comp[key] ?? COMP_DEFAULTS[key])) < 0.001)) {
+        return preset.id;
+      }
     }
-    if (solo) {
-      solo.classList.toggle("active", Boolean(band.solo));
-      solo.setAttribute("aria-pressed", String(Boolean(band.solo)));
+    return "custom";
+  }
+
+  function knobText(key, value) {
+    if (key === "threshold") return `${Math.round(value)} dB`;
+    if (key === "punch") return `${Number(value).toFixed(1)}×`;
+    if (key === "attack") return `${Math.round(value)} ms`;
+    return `${Math.round(value)} ms`;
+  }
+
+  function syncKnobs() {
+    document.querySelectorAll(".knob[data-knob]").forEach((knob) => {
+      const key = knob.dataset.knob;
+      const min = Number(knob.dataset.min);
+      const max = Number(knob.dataset.max);
+      const value = clamp(Number(state.comp[key] ?? COMP_DEFAULTS[key]), min, max);
+      const turn = (value - min) / (max - min);
+      const nextTurn = String(clamp(turn, 0, 1));
+      if (knob.style.getPropertyValue("--turn") !== nextTurn) knob.style.setProperty("--turn", nextTurn);
+      if (knob.dataset.value !== String(value)) knob.dataset.value = String(value);
+      setAttr(knob, "aria-valuenow", String(value));
+      const text = knobText(key, value);
+      setAttr(knob, "aria-valuetext", text);
+      const output = knob.querySelector("output");
+      if (output) setText(output, text);
+    });
+  }
+
+  let knobDrag = null;
+  function startKnob(event, key, node) {
+    const min = Number(node.dataset.min);
+    const max = Number(node.dataset.max);
+    knobDrag = {
+      key,
+      node,
+      startY: event.clientY,
+      startValue: clamp(Number(state.comp[key] ?? COMP_DEFAULTS[key]), min, max),
+      min,
+      max,
+    };
+    event.preventDefault();
+  }
+
+  function moveKnob(event) {
+    if (!knobDrag) return;
+    const { key, node, startY, startValue, min, max } = knobDrag;
+    const fine = event.shiftKey ? 0.2 : 1;
+    const span = max - min;
+    const value = clamp(startValue + ((startY - event.clientY) / 120) * span * fine, min, max);
+    setCompValue(key, value);
+  }
+
+  function setCompValue(key, value) {
+    const def = COMP_DEFAULTS[key] ?? 0;
+    state.comp[key] = key === "threshold" || key === "attack" || key === "release"
+      ? Math.round(value)
+      : round1(value);
+    syncKnobs();
+  }
+
+  let compTimer = 0;
+  function saveComp() {
+    window.clearTimeout(compTimer);
+    compTimer = window.setTimeout(() => {
+      action("/api/config", {
+        react_threshold: state.comp.threshold,
+        react_attack: state.comp.attack,
+        react_release: state.comp.release,
+        react_punch: state.comp.punch,
+      }, null);
+    }, 320);
+  }
+
+  function pulseLevel(db, threshold, ceiling, punch) {
+    const low = threshold;
+    const high = Math.max(low + 12, ceiling);
+    const value = clamp((db - low) / (high - low), 0, 1);
+    return Math.pow(value, 1 / Math.max(1, punch));
+  }
+
+  function drawScope() {
+    const canvas = $("dynCanvas");
+    if (!canvas) return;
+    const prepared = prepareCanvas(canvas);
+    if (!prepared) return;
+    const { ctx, width, height } = prepared;
+    const on = config().react_comp_enabled !== false;
+    const meter = state.meter;
+    const ceiling = Number(meter.ceiling) || -6;
+    const db = Number.isFinite(meter.db) ? meter.db : -60;
+    ctx.strokeStyle = "#232325";
+    for (let index = 1; index < 6; index += 1) {
+      const x = (index / 6) * width;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
+      ctx.stroke();
     }
-    if (lamp) fillEqLampSelect(lamp, lamps, band.lamp ?? -1);
-  });
-}
-
-function eqPlot() {
-  return state.eq.plot;
-}
-
-function eqFreqBounds(index) {
-  const bands = state.eq.bands;
-  const low = index > 0 ? Number(bands[index - 1]?.freq) * 1.001 : 20;
-  const high =
-    index < bands.length - 1
-      ? Number(bands[index + 1]?.freq) * 0.999
-      : 20000;
-  return [low, high];
-}
-
-function eqX(freq, plot) {
-  const min = 20;
-  const max = 20000;
-  return plot.left
-    + (Math.log(Math.max(min, Math.min(max, freq)) / min) / Math.log(max / min))
-      * (plot.right - plot.left);
-}
-
-function eqY(gain, plot) {
-  const limit = 18;
-  const ratio = Math.max(-1, Math.min(1, gain / limit));
-  const mid = (plot.top + plot.bottom) / 2;
-  return mid - ratio * ((plot.bottom - plot.top) / 2);
-}
-
-function eqBandGain(freq, band) {
-  const centre = Math.max(20, Number(band.freq) || 1000);
-  const gain = Number(band.gain || 0);
-  const q = Math.max(0.4, Number(band.q) || 1.4);
-  const kind = band.type || "bell";
-  const octaves = Math.log2(freq / centre);
-  const sigma = Math.max(0.07, 0.60 / q);
-  if (kind === "lowpass") {
-    const order = Math.max(1, Number(band.slope || 24) / 6);
-    return gain - 18 * (1 - 1 / (1 + (freq / centre) ** order));
-  }
-  if (kind === "highpass") {
-    const order = Math.max(1, Number(band.slope || 24) / 6);
-    return gain - 18 * (1 - 1 / (1 + (centre / freq) ** order));
-  }
-  if (kind === "notch") {
-    return gain - 18 * Math.exp(-0.5 * (octaves / sigma) ** 2);
-  }
-  if (kind === "flat") {
-    return gain;
-  }
-  if (kind === "bandpass") {
-    const order = Math.max(1, Number(band.slope || 24) / 6);
-    const edge = 2 ** (0.5 / q);
-    const low = centre / edge;
-    const high = centre * edge;
-    const below = 1 / (1 + (low / freq) ** order);
-    const above = 1 / (1 + (freq / high) ** order);
-    return gain - 18 * (1 - below * above);
-  }
-  return gain * Math.exp(-0.5 * (octaves / sigma) ** 2);
-}
-
-function eqCurveGain(freq, bands) {
-  let total = 0;
-  for (const band of bands) {
-    total += eqBandGain(freq, band);
-  }
-  return Math.max(-18, Math.min(18, total));
-}
-
-// A band handle rides the composite curve, not its raw gain. With overlapping
-// bands (or a Low/High cut, whose cutoff sits below its passband) drawing the
-// handle at `gain` left it floating far from the line, so the dot and the
-// curve appeared to move on their own.
-function eqNodeGain(band, bands) {
-  return eqCurveGain(Number(band.freq), bands);
-}
-
-function drawEq() {
-  const canvas = refs.eqCanvas;
-  if (!canvas || !canvas.getContext) return;
-  const { ctx, width, height } = sizeScope(canvas);
-  if (width < 80 || height < 60) return;
-  const plot = {
-    left: 28,
-    right: width - 9,
-    top: 9,
-    bottom: height - 17,
-  };
-  state.eq.plot = plot;
-  const bands = state.eq.bands;
-  const palette = SCOPE_COLORS;
-
-  ctx.font = "8px ui-monospace, Menlo, Consolas, monospace";
-  ctx.textBaseline = "middle";
-  ctx.fillStyle = "rgba(255, 255, 255, .035)";
-  for (const gain of [-12, -6, 6, 12]) {
-    const y = eqY(gain, plot);
-    ctx.fillRect(plot.left, y, plot.right - plot.left, 1);
-  }
-  ctx.fillStyle = "rgba(255, 255, 255, .10)";
-  ctx.fillRect(plot.left, eqY(0, plot), plot.right - plot.left, 1);
-  ctx.fillStyle = "#6f6b62";
-  ctx.textAlign = "right";
-  for (const gain of [-18, -12, -6, 0, 6, 12, 18]) {
-    ctx.fillText(`${gain}`, plot.left - 3, eqY(gain, plot));
-  }
-  const marks = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
-  ctx.textAlign = "center";
-  for (const freq of marks) {
-    const x = eqX(freq, plot);
-    ctx.fillStyle = "rgba(255, 255, 255, .035)";
-    ctx.fillRect(x, plot.top, 1, plot.bottom - plot.top);
-    ctx.fillStyle = "#6f6b62";
-    ctx.fillText(freq >= 1000 ? `${freq / 1000}k` : `${freq}`, x, height - 7);
-  }
-
-  const curve = [];
-  for (let x = plot.left; x <= plot.right; x += 1) {
-    const ratio = (x - plot.left) / Math.max(1, plot.right - plot.left);
-    const freq = 20 * (20000 / 20) ** ratio;
-    curve.push([x, eqY(eqCurveGain(freq, bands), plot)]);
-  }
-  if (curve.length) {
+    for (let index = 1; index < 4; index += 1) {
+      const y = (index / 4) * height;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+    }
     ctx.beginPath();
-    ctx.moveTo(curve[0][0], eqY(0, plot));
-    for (const [x, y] of curve) ctx.lineTo(x, y);
-    ctx.lineTo(curve[curve.length - 1][0], eqY(0, plot));
-    ctx.closePath();
-    ctx.fillStyle = "rgba(252, 190, 17, .13)";
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(curve[0][0], curve[0][1]);
-    for (const [x, y] of curve) ctx.lineTo(x, y);
-    ctx.strokeStyle = palette.amber;
+    for (let index = 0; index <= 120; index += 1) {
+      const input = -36 + (index / 120) * 36;
+      const level = on ? pulseLevel(input, state.comp.threshold, ceiling, state.comp.punch) : clamp((input + 36) / 36, 0, 1);
+      const x = (index / 120) * width;
+      const y = height - level * height;
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = on ? "#2dd4bf" : "#5a5a5e";
     ctx.lineWidth = 1.4;
     ctx.stroke();
-  }
-  bands.forEach((band, index) => {
-    const x = eqX(Number(band.freq), plot);
-    const y = eqY(eqNodeGain(band, bands), plot);
-    const color = state.snapshot?.bands?.[index]?.color || palette.amber;
-    ctx.beginPath();
-    ctx.arc(x, y, index === state.eq.selected ? 5 : 3.4, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.fill();
-    if (band.solo) {
+    ctx.lineWidth = 1;
+    if (on) {
+      const x = ((clamp(state.comp.threshold, -36, 0) + 36) / 36) * width;
+      ctx.strokeStyle = "rgba(252,190,17,.5)";
+      ctx.setLineDash([3, 3]);
       ctx.beginPath();
-      ctx.arc(x, y, 9, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(252, 190, 17, .9)";
-      ctx.setLineDash([2, 2]);
-      ctx.lineWidth = 1;
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
       ctx.stroke();
       ctx.setLineDash([]);
     }
-    if (index === state.eq.selected) {
+    if (Number.isFinite(meter.db)) {
+      const light = on ? pulseLevel(meter.db, state.comp.threshold, ceiling, state.comp.punch) : clamp((meter.db + 36) / 36, 0, 1);
+      const x = ((clamp(meter.db, -36, 0) + 36) / 36) * width;
+      const y = height - light * height;
       ctx.beginPath();
-      ctx.arc(x, y, 7, 0, Math.PI * 2);
-      ctx.strokeStyle = "rgba(255, 255, 255, .75)";
-      ctx.lineWidth = 1;
-      ctx.stroke();
+      ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.fillStyle = "#e9e7e2";
+      ctx.fill();
+      const lightText = `LIGHT ${Math.round(light * 100)} %`;
+      if ($("driveVal").textContent !== lightText) $("driveVal").textContent = lightText;
+      const lightClass = `light${light > 0.78 ? " hot" : light > 0.45 ? " warm" : ""}`;
+      if ($("driveVal").className !== lightClass) $("driveVal").className = lightClass;
     }
-  });
-  const assigned = bands.filter((band) => Number(band.lamp) >= 0).length;
-  const soloed = bands.filter((band) => band.solo).length;
-  refs.eqSummary.textContent = `${bands.length} bands · ${assigned} assigned${
-    soloed ? ` · ${soloed} solo` : ""
-  }`;
-}
+  }
 
-function syncEqDetail() {
-  const band = state.eq.bands[state.eq.selected];
-  if (!band) return;
-  const kind = band.type || "bell";
-  refs.eqDetailTitle.textContent = `Band ${state.eq.selected + 1}`;
-  if (document.activeElement !== refs.eqType) refs.eqType.value = kind;
-  const usesSlope = eqUsesSlope(kind);
-  refs.eqSlopeField.classList.toggle("hidden", !usesSlope);
-  refs.eqSlopeOut.value = String(band.slope || 24);
-  if (document.activeElement !== refs.eqSlope) {
-    refs.eqSlope.value = String(band.slope || 24);
-  }
-  refs.eqQField.classList.toggle(
-    "hidden",
-    kind === "lowpass" || kind === "highpass" || kind === "flat",
-  );
-  refs.eqSolo.checked = Boolean(band.solo);
-  refs.eqFreqOut.value = `${eqShortFreq(band.freq)} Hz`;
-  if (document.activeElement !== refs.eqFreq) {
-    refs.eqFreq.value = String(Math.round(eqFreqToLog(band.freq)));
-  }
-  refs.eqQOut.value = Number(band.q).toFixed(1);
-  if (document.activeElement !== refs.eqQ) refs.eqQ.value = String(band.q);
-  refs.eqGainOut.value = `${Number(band.gain).toFixed(1)} dB`;
-  if (document.activeElement !== refs.eqGain) refs.eqGain.value = String(band.gain);
-  fillEqLampSelect(refs.eqLamp, state.eq.lamps, band.lamp ?? -1);
-}
-
-function paintEqBand(column, band) {
-  const gain = column.querySelector(".eq-band-gain");
-  const fader = column.querySelector('input[type="range"]');
-  const freq = column.querySelector(".eq-band-freq");
-  const shape = column.querySelector(".eq-band-shape");
-  const solo = column.querySelector(".eq-band-solo");
-  const lamp = column.querySelector("select");
-  if (gain) gain.textContent = Number(band.gain).toFixed(1);
-  if (fader && document.activeElement !== fader) fader.value = String(band.gain);
-  if (fader) eqFill(fader, band.gain);
-  if (freq) freq.textContent = eqShortFreq(band.freq);
-  if (shape) {
-    shape.textContent = eqTypeShort(band.type);
-    shape.title = eqTypes(state.snapshot || {}).find(
-      (type) => type.id === band.type,
-    )?.label || "Bell";
-  }
-  if (solo) {
-    solo.classList.toggle("active", Boolean(band.solo));
-    solo.setAttribute("aria-pressed", String(Boolean(band.solo)));
-  }
-  if (lamp && document.activeElement !== lamp) {
-    lamp.value = String(band.lamp ?? -1);
-  }
-}
-
-function refreshEqBands() {
-  refs.eqFaders.querySelectorAll(".eq-band").forEach((column, index) => {
-    column.classList.toggle("selected", index === state.eq.selected);
-    const band = state.eq.bands[index];
-    if (band) paintEqBand(column, band);
-  });
-}
-
-function updateEqBandDom(index) {
-  const column = refs.eqFaders.querySelector(`.eq-band[data-index="${index}"]`);
-  const band = state.eq.bands[index];
-  if (!column || !band) return;
-  refreshEqBands();
-  syncEqDetail();
-  drawEq();
-}
-
-function syncEqFields(snapshot, config, reaction) {
-  refs.eqPanel.classList.toggle("hidden", !reaction?.audio);
-  if (!reaction?.audio) return;
-  buildEqCount(snapshot);
-  buildEqType(snapshot);
-  buildEqSlope(snapshot);
-  const next = Array.isArray(config.react_eq) ? config.react_eq : [];
-  // A count change always wins over a focused control: the server just gave us
-  // the new band list. Otherwise keep local values while a fader is in use so
-  // a poll cannot snap the handle back mid-drag.
-  const countChanged = state.eq.bands.length !== next.length;
-  const editing =
-    state.eq.dragging || refs.eqPanel.contains(document.activeElement);
-  if (countChanged || !editing) state.eq.bands = eqClone(next);
-  state.eq.lamps = snapshot.lamps || [];
-  state.eq.limits = snapshot.eq_limits || state.eq.limits;
-  state.eq.selected = Math.max(0, Math.min(state.eq.bands.length - 1, state.eq.selected));
-
-  if (document.activeElement !== refs.eqBandCount) {
-    refs.eqBandCount.value = String(config.react_eq_bands || state.eq.bands.length);
-  }
-  refs.reactActiveBands.checked = Boolean(config.react_active_bands);
-  buildEqFaders(snapshot);
-  refreshEqBands();
-  syncEqDetail();
-  drawEq();
-}
-
-function buildColorModeSelect(snapshot) {
-  const modes = snapshot.color_modes || [];
-  const signature = JSON.stringify(modes.map((mode) => [mode.id, mode.label]));
-  if (refs.reactColorMode.dataset.signature === signature) return;
-  refs.reactColorMode.replaceChildren();
-  for (const mode of modes) {
-    const option = document.createElement("option");
-    option.value = mode.id;
-    option.textContent = mode.label;
-    refs.reactColorMode.append(option);
-  }
-  refs.reactColorMode.dataset.signature = signature;
-}
-
-function syncReactionFields(snapshot, config) {
-  const reaction = reactionById(snapshot, config.react);
-  const profiles = reaction?.profiles || [];
-  const autoLux = Boolean(config.auto_lux);
-  fillProfileSelect(reaction);
-  refs.autoLux.checked = autoLux;
-  refs.reactTargetField.classList.toggle("hidden", config.react !== "equalize");
-  refs.luxField.classList.toggle("hidden", !autoLux);
-  refs.reactBandsField.classList.toggle("hidden", !reaction?.audio);
-  const colorModes = snapshot.color_modes || [];
-  const colorMode = colorModes.some((mode) => mode.id === config.react_color_mode)
-    ? config.react_color_mode
-    : "bands";
-  if (document.activeElement !== refs.reactColorMode) {
-    refs.reactColorMode.value = colorMode;
-  }
-  refs.reactBands.classList.toggle("hidden", colorMode !== "bands");
-  const pair = ["range", "level", "single"].includes(colorMode);
-  refs.reactColorPair.classList.toggle("hidden", !pair);
-  refs.reactColorPair.classList.toggle("single", colorMode === "single");
-  refs.reactColorBSlot.classList.toggle("hidden", colorMode === "single");
-  refs.reactColorALabel.textContent = colorMode === "single"
-    ? "Color" : colorMode === "level" ? "Soft" : "Low";
-  refs.reactColorBLabel.textContent = colorMode === "level" ? "Loud" : "High";
-  const modeHint = colorModes.find((mode) => mode.id === colorMode)?.hint;
-  if (modeHint) refs.reactColorHint.textContent = modeHint;
-  if (document.activeElement !== refs.reactColorA) {
-    refs.reactColorA.value = config.react_color_a || "#fcbe11";
-  }
-  if (document.activeElement !== refs.reactColorB) {
-    refs.reactColorB.value = config.react_color_b || "#38bdf8";
-  }
-  if (profiles.length && document.activeElement !== refs.reactProfile) {
-    const valid = profiles.some((profile) => profile.id === config.react_profile);
-    refs.reactProfile.value = valid ? config.react_profile : profiles[0].id;
-  }
-  renderProfileHint();
-  if (document.activeElement !== refs.reactAmount) {
-    const amount = Math.round((Number(config.react_amount) || 0) * 100);
-    refs.reactAmount.value = String(amount);
-    refs.reactAmountOut.value = String(amount);
-    paintRange(refs.reactAmount);
-  }
-  if (document.activeElement !== refs.reactTarget) {
-    const target = Math.round((Number(config.react_target) || 0.45) * 100);
-    refs.reactTarget.value = String(target);
-    refs.reactTargetOut.value = String(target);
-    paintRange(refs.reactTarget);
-  }
-  if (document.activeElement !== refs.luxTarget) {
-    const target = Math.round(Number(config.lux_target) || 50);
-    refs.luxTarget.value = String(target);
-    refs.luxTargetOut.value = String(target);
-  }
-  const lux = snapshot.lux;
-  const value = Number(lux?.value);
-  const target = Math.round(Number(config.lux_target) || 50);
-  refs.luxReadout.hidden = !autoLux;
-  if (autoLux) {
-    if (!lux || !Number.isFinite(value)) {
-      refs.luxReadout.textContent =
-        config.react === "equalize"
-          ? "No sensor reading; Equalize uses video luma."
-          : "No sensor reading; brightness unchanged.";
+  function updateDynamicsReadout() {
+    const meter = state.meter;
+    if (Number.isFinite(meter.db)) {
+      setText($("dbVal"), `${minus(meter.db.toFixed(1))} dB`);
+      const reduction = meter.db > state.comp.threshold && config().react_comp_enabled !== false
+        ? (meter.db - state.comp.threshold) * -0.4
+        : 0;
+      setText($("grVal"), `${minus(reduction.toFixed(1))} dB`);
     } else {
-      const age = Math.max(0, Math.round(lux.age));
-      const fallback = config.react === "equalize" ? "video luma" : "no correction";
-      refs.luxReadout.textContent = lux.fresh
-        ? `Sensor ${value.toFixed(1)} lx, target ${target} lx`
-        : `Sensor ${value.toFixed(1)} lx (stale ${age} s), ${fallback}`;
+      setText($("dbVal"), `${MINUS}∞ dB`);
+      setText($("grVal"), "0.0 dB");
+      setText($("driveVal"), "LIGHT 0 %");
+    }
+    const selected = document.querySelector('.knob[data-knob="threshold"] .live');
+    if (selected && Number.isFinite(meter.db)) {
+      const turn = clamp((meter.db + 36) / 36, 0, 1);
+      const angle = `${-135 + turn * 270}deg`;
+      if (selected.style.getPropertyValue("--live-angle") !== angle) selected.style.setProperty("--live-angle", angle);
     }
   }
-  if (!refs.reactBands.contains(document.activeElement)) {
-    const colors = Array.isArray(config.react_bands) ? config.react_bands : [];
-    refs.reactBands.querySelectorAll('input[type="color"]').forEach((input, index) => {
-      if (colors[index]) input.value = colors[index];
+
+  // -------------------------------------------------------------- mapper
+
+  function renderMapper() {
+    const lamps = state.snapshot?.lamps || [];
+    const bands = eqBands();
+    const grid = $("mapGrid");
+    if (!lamps.length) {
+      if (RENDER_KEYS.get(grid) !== "empty") {
+        grid.style.gridTemplateColumns = "1fr";
+        grid.innerHTML = '<div class="map-cell">No bulbs mapped — scan the network and enable a light.</div>';
+        RENDER_KEYS.set(grid, "empty");
+      }
+      setText($("mapAssign"), `${bands.length} bands · 0 bulbs · auto`);
+      return;
+    }
+    const cells = [];
+    const corner = document.createElement("div");
+    corner.className = "map-cell corner";
+    corner.title = "Filled dot: band assigned to the bulb · outline: unused band";
+    corner.innerHTML = '<span class="corner-title">BAND → BULB</span><span class="map-legend"><i class="dot solid"></i>assigned</span><span class="map-legend"><i class="dot empty"></i>unused</span>';
+    cells.push(corner);
+    bands.forEach((band, index) => {
+      const cell = document.createElement("div");
+      cell.className = "map-cell freq";
+      cell.innerHTML = `<small>${index + 1}</small>${esc(fmtFreq(band.freq))}`;
+      cells.push(cell);
+    });
+    const total = lamps.length;
+    lamps.forEach((lamp, lampIndex) => {
+      const label = lamp.name || lamp.ip;
+      const name = document.createElement("div");
+      name.className = "map-cell name";
+      name.dataset.mapLamp = String(lampIndex);
+      name.style.setProperty("--c", "#2dd4bf");
+      name.innerHTML = `<span class="dot" data-c="${colorOf(lightByIp(lamp.ip))}"></span>${esc(label)}`;
+      cells.push(name);
+      const start = total ? Math.floor((lampIndex * bands.length) / total) : 0;
+      const end = total ? Math.max(start + 1, Math.floor(((lampIndex + 1) * bands.length) / total)) : bands.length;
+      const assigned = end - start;
+      name.title = `${label} — ${assigned} of ${bands.length} bands assigned`;
+      bands.forEach((band, bandIndex) => {
+        const cell = document.createElement("div");
+        const hit = bandIndex >= start && bandIndex < end;
+        cell.className = "map-cell" + (hit ? " hit" : "");
+        cell.dataset.c = colorOf(lightByIp(lamp.ip)) || band.color;
+        cell.style.setProperty("--c", cell.dataset.c);
+        cell.dataset.mapLamp = String(lampIndex);
+        cell.dataset.mapBand = String(bandIndex);
+        cell.title = hit
+          ? `Band ${bandIndex + 1} · ${fmtFreq(band.freq)} Hz → ${label}`
+          : `Band ${bandIndex + 1} · ${fmtFreq(band.freq)} Hz — not assigned to ${label}`;
+        cells.push(cell);
+      });
+    });
+    const key = JSON.stringify({
+      bands: bands.map((band) => band.freq),
+      lamps: lamps.map((lamp) => [lamp.ip, lamp.name || lamp.ip]),
+      active: Boolean(config().react_active_bands),
+    });
+    if (mountNodes(grid, cells, key)) {
+      grid.style.gridTemplateColumns = `150px repeat(${Math.max(1, bands.length)}, minmax(0, 1fr))`;
+      paintColors(grid);
+    }
+    syncMapperColors();
+    setText($("mapAssign"), `${bands.length} bands · ${lamps.length} bulbs · ${config().react_active_bands ? "active" : "auto"}`);
+    setText($("routeMap"), `${bands.length} → ${lamps.length} bulbs`);
+  }
+
+  function syncMapperColors() {
+    const lamps = state.snapshot?.lamps || [];
+    const bands = eqBands();
+    const grid = $("mapGrid");
+    grid.querySelectorAll(".map-cell.name[data-map-lamp]").forEach((cell) => {
+      const lamp = lamps[Number(cell.dataset.mapLamp)];
+      if (!lamp) return;
+      setColor(cell.querySelector(".dot"), colorOf(lightByIp(lamp.ip)));
+    });
+    grid.querySelectorAll(".map-cell[data-map-band]").forEach((cell) => {
+      const lamp = lamps[Number(cell.dataset.mapLamp)];
+      const band = bands[Number(cell.dataset.mapBand)];
+      if (!band) return;
+      setColor(cell, (lamp && colorOf(lightByIp(lamp.ip))) || band.color);
     });
   }
-  syncDynamicsFields(snapshot, config, reaction);
-  syncEqFields(snapshot, config, reaction);
-}
 
-function renderSettings(snapshot) {
-  const config = snapshot.config;
-  const vibrance = Number.isFinite(Number(config.vibrance))
-    ? Number(config.vibrance) : 1;
-  fillSelect(refs.styleSelect, snapshot.styles);
-  fillSelect(refs.layoutSelect, snapshot.layouts);
-  fillSamplingSelect();
-  fillReactionSelect(snapshot);
-  buildBandInputs(snapshot);
-  buildColorModeSelect(snapshot);
-  if (document.activeElement !== refs.styleSelect) refs.styleSelect.value = config.style;
-  if (document.activeElement !== refs.reactSelect) {
-    refs.reactSelect.value = config.react;
+  function updateMapper() {
+    const bands = eqBands();
+    const levels = state.meter.bands || [];
+    document.querySelectorAll("[data-map-band]").forEach((cell) => {
+      const index = Number(cell.dataset.mapBand);
+      if (!cell.classList.contains("hit")) return;
+      const level = Number(levels[index]);
+      const normalized = Number.isFinite(level) ? clamp((level + 60) / 60, 0, 1) : 0.1;
+      const next = normalized.toFixed(3);
+      if (cell.style.getPropertyValue("--a") !== next) cell.style.setProperty("--a", next);
+    });
   }
-  if (document.activeElement !== refs.layoutSelect) refs.layoutSelect.value = config.layout;
-  if (document.activeElement !== refs.samplingSelect) refs.samplingSelect.value = config.sampling;
-  if (document.activeElement !== refs.brightness) {
-    refs.brightness.value = String(config.brightness);
-    refs.brightnessOut.value = String(config.brightness);
-    paintRange(refs.brightness);
-  }
-  if (document.activeElement !== refs.vibrance) {
-    const percent = Math.round(vibrance * 100);
-    refs.vibrance.value = String(percent);
-    refs.vibranceOut.value = String(percent);
-    paintRange(refs.vibrance);
-  }
-  refs.dryRun.checked = Boolean(config.dry_run);
-  refs.whiteLeds.checked = Boolean(config.white_leds);
-  refs.lookPill.textContent = config.style;
-  renderReactionHint(config.react);
-  syncReactionFields(snapshot, config);
 
-  const details = snapshot.style_details?.[config.style] || {};
-  const styleFps = Number(details.fps) || 0;
-  const smooth = Number(details.smooth);
-  const saturation = Number(details.saturation);
-  const sendHz = Number(details.send_hz);
-  const edge = Number(details.edge);
+  // ---------------------------------------------------------- input analyser
 
-  const manual = config.sampling === "manual";
-  const captureHeight = Number(snapshot.resources?.capture_h) || 0;
-  const profile = manual
-    ? {
-        grid: Number(config.sampling_grid) || 0,
-        block: Number(config.sampling_block) || 0,
-        capture: config.sampling_capture === "source" ? "source" : "scaled",
-        cap: styleFps,
+  function renderSpec() {
+    const root = $("specBars");
+    const bands = eqBands();
+    const html = bands.map((band, index) => `<div class="spec-bar" data-c="${band.color || PALETTE[index % PALETTE.length]}">
+      <div class="spec-well"><i data-spec-index="${index}"></i></div>
+      <span>${esc(fmtFreq(band.freq))}</span>
+    </div>`).join("");
+    const key = JSON.stringify(bands.map((band, index) => [band.freq, band.color || PALETTE[index % PALETTE.length]]));
+    if (mountHTML(root, html, key)) {
+      paintColors(root);
+      updateSpec();
+    }
+  }
+
+  function updateSpec() {
+    const levels = state.meter.bands || [];
+    document.querySelectorAll("[data-spec-index]").forEach((bar) => {
+      const index = Number(bar.dataset.specIndex);
+      const level = Number(levels[index]);
+      const height = Number.isFinite(level) ? clamp((level + 60) / 60, 0.02, 1) * 100 : 2;
+      const next = `${height.toFixed(1)}%`;
+      if (bar.style.height !== next) bar.style.height = next;
+    });
+    const meter = state.meter;
+    setText($("inRms"), Number.isFinite(meter.rms) ? `${minus(meter.rms.toFixed(1))}` : "—");
+    setText($("inPeak"), Number.isFinite(meter.peak) ? `${minus(meter.peak.toFixed(1))}` : "—");
+    setText($("inCrest"), Number.isFinite(meter.peak) && Number.isFinite(meter.rms) ? `${round1(meter.peak - meter.rms)}` : "—");
+    setText($("inZcr"), "—");
+    const res = state.snapshot?.resources || {};
+    setText($("inRate"), Number.isFinite(res.capture_fps) ? `${round1(res.capture_fps)} fps` : "—");
+    setText($("inChannels"), res.capture_w && res.capture_h ? `${res.capture_w}×${res.capture_h}` : "—");
+  }
+
+  function updateMeters() {
+    const level = Number.isFinite(state.meter.db) ? clamp((state.meter.db + 60) / 60, 0, 1) : 0;
+    lights().forEach((light) => {
+      const height = light.online ? Math.max(6, level * 100) : 0;
+      const next = `${height.toFixed(1)}%`;
+      document.querySelectorAll(`[data-meter-ip="${CSS.escape(light.ip)}"]`).forEach((bar) => {
+        if (bar.style.height !== next) bar.style.height = next;
+      });
+    });
+    for (const group of uiGroups()) {
+      const audible = groupAudible(group.name);
+      const members = group.ips.map((ip) => lightByIp(ip)).filter(Boolean);
+      const average = members.length
+        ? members.reduce((sum, light) => sum + Number(light.dimming || 0), 0) / members.length
+        : 0;
+      const next = `${audible ? clamp(average, 0, 100) : 0}%`;
+      document.querySelectorAll(`[data-group-meter="${CSS.escape(group.name)}"]`).forEach((bar) => {
+        if (bar.style.height !== next) bar.style.height = next;
+      });
+    }
+  }
+
+  // -------------------------------------------------------------- activity
+
+  function pushPerf() {
+    const res = state.snapshot?.resources;
+    if (!res || !Number.isFinite(res.at)) return;
+    if (state.perfAt === res.at) return;
+    state.perfAt = res.at;
+    state.perf.push({
+      at: res.at,
+      mpv: Number.isFinite(res.cpu_mpv) ? res.cpu_mpv : null,
+      wiz: Number.isFinite(res.cpu_wiz) ? res.cpu_wiz : (Number.isFinite(res.cpu) ? res.cpu : null),
+      ram: Number.isFinite(res.ram_mb) ? res.ram_mb : null,
+      udp: Number.isFinite(res.udp_kbps) ? res.udp_kbps : null,
+    });
+    const cutoff = Date.now() / 1000 - 75;
+    state.perf = state.perf.filter((sample) => sample.at >= cutoff).slice(-150);
+    setText($("perfMpv"), Number.isFinite(res.cpu_mpv) ? `${round1(res.cpu_mpv)}%` : "—");
+    setText($("perfPanel"), Number.isFinite(res.cpu_wiz) ? `${round1(res.cpu_wiz)}%` : "—");
+    setText($("perfRam"), Number.isFinite(res.ram_mb) ? `${Math.round(res.ram_mb)}` : "—");
+    setText($("perfUdp"), Number.isFinite(res.udp_kbps) ? `${round1(res.udp_kbps)}` : "—");
+    setText($("activityNote"), state.snapshot?.session?.running ? "live" : "idle");
+  }
+
+  function drawPerf() {
+    const canvas = $("perfCanvas");
+    if (!canvas) return;
+    const prepared = prepareCanvas(canvas);
+    if (!prepared) return;
+    const { ctx, width, height } = prepared;
+    const samples = state.perf;
+    const laneHeight = height / 3;
+    const lanes = [
+      { key: "cpu", series: [["mpv", "#e08c82"], ["wiz", "#9fcf9f"]], floor: 0.5 },
+      { key: "ram", series: [["ram", "#fcbe11"]], floor: 1 },
+      { key: "udp", series: [["udp", "#b9a0d8"]], floor: 0.1 },
+    ];
+    lanes.forEach((lane, laneIndex) => {
+      const top = laneIndex * laneHeight;
+      ctx.strokeStyle = "#1f1f22";
+      ctx.beginPath();
+      ctx.moveTo(0, top);
+      ctx.lineTo(width, top);
+      ctx.stroke();
+      if (!samples.length) return;
+      for (const [key, color] of lane.series) {
+        const values = samples.map((sample) => Number.isFinite(sample[key]) ? sample[key] : null);
+        const max = Math.max(lane.floor, ...values.filter((value) => value !== null)) * 1.15;
+        ctx.beginPath();
+        let started = false;
+        values.forEach((value, index) => {
+          if (value === null) return;
+          const x = (index / Math.max(1, samples.length - 1)) * width;
+          const y = top + laneHeight - clamp(value / max, 0, 1) * (laneHeight - 6) - 3;
+          if (!started) {
+            ctx.moveTo(x, y);
+            started = true;
+          } else {
+            ctx.lineTo(x, y);
+          }
+        });
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.lineWidth = 1;
       }
-    : SAMPLING_PROFILES[config.sampling]
-      || autoSampling(captureHeight)
-      || { grid: 0, block: 0, capture: "scaled", cap: styleFps };
-  const readFps = manual
-    ? Number(config.sampling_fps) || styleFps
-    : styleFps
-      ? Math.min(styleFps, profile.cap || styleFps)
-      : profile.cap;
-  const autoSize = config.sampling === "auto" && !captureHeight;
-
-  renderStage(refs.sampleStage, [
-    ["Frame", profile.capture === "source" ? "Full" : "Scaled",
-      "Scaled reads the mpv window; full reads the decoded source frame"],
-    ["Columns", profile.grid ? String(profile.grid) : "auto",
-      "Vertical slices read from each frame; auto picks 80, 96 or 112 from the captured height"],
-    ["Avg pixels", profile.block ? `${profile.block}×${profile.block} px` : "auto",
-      "Pixels averaged per sample; larger blocks are softer and cheaper"],
-    ["Rate", !readFps ? "—" : autoSize ? `≤ ${formatFps(readFps)}` : formatFps(readFps),
-      "Frames read per second; presets cap the style target, manual sets it directly"],
-  ]);
-
-  renderStage(refs.colorStage, [
-    ["Fade", Number.isFinite(smooth) ? (smooth > 0 ? `${Math.round(smooth)} ms` : "off") : "—",
-      "Time to blend from the previous color to the new one; off means instant jumps"],
-    ["Saturation", Number.isFinite(saturation)
-      ? `${(saturation * vibrance).toFixed(2)}×` : "—",
-      "Style saturation times the Vibrance slider; 1× leaves colors unchanged"],
-  ]);
-
-  renderStage(refs.sendStage, [
-    ["Rate", Number.isFinite(sendHz) ? `${Number(sendHz.toFixed(1))}/s` : "—",
-      "UDP datagrams sent to the bulbs per second"],
-    ["Brightness", `${config.brightness}%`,
-      "Cap applied to every bulb while the sync runs"],
-  ]);
-
-  refs.layoutHint.textContent = Number.isFinite(edge) && edge > 0
-    ? `Edge band ${Math.round(edge * 100)}% for edge zones.`
-    : "";
-  refs.layoutHint.title =
-    "Fraction of the frame read by left, right, top and bottom zones when the layout uses them";
-
-  refs.samplingManual.classList.toggle("hidden", !manual);
-  if (document.activeElement !== refs.samplingFps) {
-    refs.samplingFps.value = String(config.sampling_fps);
-    refs.samplingFpsOut.value = String(config.sampling_fps);
-    paintRange(refs.samplingFps);
+    });
   }
-  if (document.activeElement !== refs.samplingGrid) {
-    refs.samplingGrid.value = String(config.sampling_grid);
-  }
-  if (document.activeElement !== refs.samplingBlock) {
-    refs.samplingBlock.value = String(config.sampling_block);
-  }
-  if (document.activeElement !== refs.samplingCapture) {
-    refs.samplingCapture.value = config.sampling_capture;
-  }
-}
 
-function fillTargetOptions(snapshot) {
-  const groups = snapshot.config.groups || {};
-  const signature = JSON.stringify([
-    snapshot.lights.map((light) => `${light.ip}:${light.name}`),
-    Object.keys(groups).sort().map((name) => [name, groups[name]]),
-  ]);
-  if (refs.targetSelect.dataset.signature === signature) return;
-  const wanted = refs.targetSelect.value || "all";
-  refs.targetSelect.replaceChildren();
-  const all = el("option", "", "All lights");
-  all.value = "all";
-  refs.targetSelect.append(all);
-  for (const name of Object.keys(groups).sort((a, b) => a.localeCompare(b))) {
-    const count = groups[name].length;
-    const option = el("option", "", `${name} · ${count} ${count === 1 ? "light" : "lights"}`);
-    option.value = `group:${name}`;
-    refs.targetSelect.append(option);
-  }
-  for (const light of snapshot.lights) {
-    const option = el("option", "", light.name ? `${light.name} · ${light.ip}` : light.ip);
-    option.value = light.ip;
-    refs.targetSelect.append(option);
-  }
-  refs.targetSelect.dataset.signature = signature;
-  const known = [...refs.targetSelect.options].some((option) => option.value === wanted);
-  refs.targetSelect.value = known ? wanted : "all";
-}
+  // ------------------------------------------------------------- bindings
 
-function fillSceneOptions(snapshot) {
-  const scenes = snapshot.wiz_scenes || [];
-  const signature = scenes.map((scene) => `${scene.id}:${scene.name}`).join("|");
-  if (refs.sceneSelect.dataset.signature === signature) return;
-  const wanted = refs.sceneSelect.value;
-  refs.sceneSelect.replaceChildren();
-  for (const scene of scenes) {
-    const option = el("option", "", `${scene.name} (${scene.id})`);
-    option.value = String(scene.id);
-    refs.sceneSelect.append(option);
+  function on(id, event, handler, options) {
+    const node = $(id);
+    if (node) node.addEventListener(event, handler, options);
   }
-  refs.sceneSelect.dataset.signature = signature;
-  if (wanted && [...refs.sceneSelect.options].some((option) => option.value === wanted)) {
-    refs.sceneSelect.value = wanted;
-  }
-}
 
-function ipInCidr(ip, cidr) {
-  const [base, bitsText] = String(cidr).split("/");
-  const bits = Number(bitsText);
-  if (!base || !Number.isFinite(bits) || bits < 0 || bits > 32) return false;
-  const toInt = (value) =>
-    value.split(".").reduce((acc, part) => ((acc << 8) + Number(part)) >>> 0, 0);
-  const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
-  return (toInt(ip) & mask) === (toInt(base) & mask);
-}
-
-function renderNetwork(snapshot) {
-  if (!refs.networkNote) return;
-  const networks = snapshot.network || [];
-  const lights = snapshot.lights || [];
-  if (!networks.length) {
-    refs.networkNote.textContent =
-      "This computer has no active IPv4 network — bulbs cannot answer.";
-    refs.networkNote.classList.add("warn");
-    return;
+  function patchConfig(patch, message) {
+    return action("/api/config", patch, message || null);
   }
-  const online = lights.filter((light) => light.online).length;
-  const offline = lights.filter((light) => !light.online);
-  const parts = [`Panel network: ${networks.join(", ")}`];
-  if (lights.length) parts.push(`${online} of ${lights.length} bulbs reachable`);
-  const outside = offline.filter((light) => !networks.some((cidr) => ipInCidr(light.ip, cidr)));
-  if (outside.length) {
-    parts.push(`${outside.map((light) => light.ip).join(", ")} outside this subnet`);
-  }
-  refs.networkNote.textContent = parts.join(" · ");
-  refs.networkNote.classList.toggle("warn", lights.length > 0 && offline.length > 0);
-}
 
-function renderCrazy(snapshot) {
-  const crazy = snapshot.crazy || {};
-  const active = Boolean(crazy.active);
-  refs.statusDot.classList.toggle("crazy", active);
-  refs.statusDot.title = active ? "Crazy mode — click 3× to stop" : "";
-}
-
-function renderControl(snapshot) {
-  fillTargetOptions(snapshot);
-  fillSceneOptions(snapshot);
-
-  const lights = targetLights(snapshot);
-  const light = lights[0] || null;
-  const isAll = targetIp() === "all";
-  refs.targetPill.textContent = isAll ? "all lights" : targetName(snapshot);
-  refs.controlNote.textContent = snapshot.session.running
-    ? "Ambilight is syncing — direct changes last until the next frame."
-    : "Control bulbs without starting Ambilight.";
-
-  const hasLights = snapshot.lights.length > 0;
-  const hasTarget = lights.length > 0;
-  const anyOn = lights.some((row) => row.state);
-  refs.applyColorBtn.disabled = !hasLights;
-  refs.applySceneBtn.disabled = !hasLights || !refs.sceneSelect.options.length;
-  refs.saveSceneBtn.disabled = !hasLights;
-  refs.powerToggle.disabled = !hasTarget;
-  if (document.activeElement !== refs.powerToggle) refs.powerToggle.checked = anyOn;
-  const metered = lights.filter((row) => Number.isFinite(row.power));
-  const watts = metered.reduce((sum, row) => sum + row.power, 0);
-  let powerText = hasTarget ? (anyOn ? "On" : "Off") : "—";
-  if (anyOn && metered.length) {
-    const partial = metered.length < lights.length ? ` (${metered.length}/${lights.length})` : "";
-    powerText += ` · ${formatWatts(watts)}${partial}`;
+  function selectIp(ip) {
+    const light = lightByIp(ip);
+    if (!light) return;
+    state.selectedIp = light.ip;
+    renderBrowserLights();
+    renderInspector();
+    renderChannels();
+    renderSessionBoard();
   }
-  refs.powerState.textContent = powerText;
-  refs.powerState.classList.toggle("on", anyOn);
 
-  if (!light) return;
-  if (document.activeElement !== refs.controlBrightness) {
-    const value = light.dimming ?? 100;
-    refs.controlBrightness.value = String(value);
-    refs.controlBrightnessOut.value = String(value);
-    paintRange(refs.controlBrightness);
+  function openBrowserTab(tab) {
+    $("browser").classList.add("open");
+    document.querySelectorAll(".browser-tabs button").forEach((button) => {
+      button.classList.toggle("active", button.dataset.tab === tab);
+    });
+    document.querySelectorAll(".tab-panel").forEach((panel) => {
+      panel.classList.toggle("active", panel.dataset.panel === tab);
+    });
   }
-  if (document.activeElement !== refs.controlTemp) {
-    const value = light.temp ?? 3000;
-    refs.controlTemp.value = String(value);
-    refs.controlTempOut.value = `${value} K`;
-    paintRange(refs.controlTemp);
-  }
-  if (document.activeElement !== refs.controlHex && document.activeElement !== refs.controlColor) {
-    const value =
-      document.activeElement === refs.controlTemp
-        ? kelvinToHex(refs.controlTemp.value)
-        : normalizeHex(light.hex) || (light.temp ? kelvinToHex(light.temp) : "#ffffff");
-    refs.controlColor.value = value;
-    refs.controlHex.value = value;
-  }
-}
 
-function renderScenes(snapshot) {
-  const scenes = snapshot.scenes || [];
-  refs.scenePill.textContent = String(scenes.length);
-  const signature = scenes.map((scene) => `${scene.name}:${scene.count}`).join("|");
-  if (signature === state.scenesSignature) return;
-  state.scenesSignature = signature;
-  refs.sceneList.replaceChildren();
-  if (!scenes.length) {
-    refs.sceneList.append(el("p", "scene-empty", "No saved scenes yet."));
-    return;
+  function toggleGroupCollapsed(name) {
+    const ui = groupUi(name);
+    ui.collapsed = !ui.collapsed;
+    saveJson(GROUP_UI_KEY, state.groupUi);
+    renderBrowserLights();
+    renderGroupList();
+    renderChannels();
+    renderSessionBoard();
   }
-  for (const scene of scenes) {
-    const item = el("div", "scene-item");
-    item.append(
-      el("span", "scene-name", scene.name),
-      el("span", "scene-count", `${scene.count} ${scene.count === 1 ? "light" : "lights"}`),
-    );
-    const applyBtn = el("button", "ghost small", "Apply");
-    applyBtn.type = "button";
-    applyBtn.addEventListener("click", () =>
-      action("/api/scene/apply", { name: scene.name }, `Scene “${scene.name}” applied`, applyBtn),
-    );
-    const deleteBtn = el("button", "ghost small", "Delete");
-    deleteBtn.type = "button";
-    let armed = false;
-    deleteBtn.addEventListener("click", () => {
-      if (!armed) {
-        armed = true;
-        deleteBtn.textContent = "Sure?";
-        deleteBtn.classList.add("danger");
-        window.setTimeout(() => {
-          armed = false;
-          deleteBtn.textContent = "Delete";
-          deleteBtn.classList.remove("danger");
-        }, 3000);
+
+  function toggleGroupFlag(name, key) {
+    const ui = groupUi(name);
+    ui[key] = !ui[key];
+    saveJson(GROUP_UI_KEY, state.groupUi);
+    renderBrowserLights();
+    renderGroupList();
+    renderChannels();
+    renderSessionBoard();
+  }
+
+  function bindBrowser() {
+    on("search", "input", filterLights);
+    on("browseBtn", "click", () => $("browser").classList.toggle("open"));
+    on("browserClose", "click", () => $("browser").classList.remove("open"));
+    document.querySelectorAll(".browser-tabs button").forEach((button) => {
+      button.addEventListener("click", () => openBrowserTab(button.dataset.tab));
+    });
+    on("lightList", "click", (event) => {
+      const power = event.target.closest("[data-power-ip]");
+      if (power) {
+        event.stopPropagation();
+        toggleBulbPower(power.dataset.powerIp);
         return;
       }
-      action("/api/scene/delete", { name: scene.name }, `Deleted “${scene.name}”`, deleteBtn);
-    });
-    item.append(applyBtn, deleteBtn);
-    refs.sceneList.append(item);
-  }
-}
-
-function renderLua(snapshot) {
-  const lua = snapshot.lua;
-  const needsInstall = !lua.installed;
-  const stale = lua.installed && lua.stale;
-  refs.luaBanner.classList.toggle("hidden", !needsInstall && !stale);
-  refs.luaBanner.classList.toggle("stale", stale);
-  refs.luaText.textContent = needsInstall
-    ? "The Lua script is not installed, so attach mode cannot see mpv yet."
-    : stale
-      ? "The installed Lua script is outdated. Reinstall it and restart mpv."
-      : "";
-}
-
-function renderLog(snapshot) {
-  const lines = snapshot.session.log;
-  refs.logPill.textContent = lines.length
-    ? `${lines.length}`
-    : snapshot.session.running
-      ? "starting"
-      : "idle";
-  if (lines.length < state.logFrom) state.logFrom = 0;
-  const visible = lines.slice(state.logFrom);
-  const text = visible.join("\n");
-  if (refs.log.textContent !== text) {
-    refs.log.textContent = text || (snapshot.session.running ? "Starting…" : "No activity yet.");
-    refs.log.scrollTop = refs.log.scrollHeight;
-  }
-}
-
-const PERF_SAMPLES = 60;
-
-/* One chart frame, three lanes by unit. CPU, MB and KB/s cannot share an
-   honest axis, so each lane has its own scale; the colors tell the processes
-   apart. These are chalk tones, not the amber accent: the accent stays for the
-   chrome. */
-const PERF_LANES = [
-  {
-    label: "CPU %",
-    // Whole-processor shares are small next to a 12-core box: a busy mpv can
-    // read 2-4 %. A 5 % floor pinned those lines to the axis, so start lower
-    // and let the peak set the top of the lane.
-    min: 0.5,
-    format: (value) => `${value < 10 ? value.toFixed(1) : Math.round(value)}%`,
-    series: [
-      {
-        key: "mpvCpu",
-        label: "mpv CPU",
-        color: "#e08c82",
-        tip: "mpv's share of the whole processor",
-      },
-      {
-        key: "wizCpu",
-        label: "wiz CPU",
-        color: "#9fcf9f",
-        tip: "Panel and sync share of the whole processor",
-      },
-    ],
-  },
-  {
-    label: "RAM MB",
-    min: 10,
-    format: (value) => `${Math.round(value)} MB`,
-    series: [
-      {
-        key: "mpvRam",
-        label: "mpv RAM",
-        color: "#fcbe11",
-        tip: "mpv's resident memory",
-      },
-      {
-        key: "wizRam",
-        label: "wiz RAM",
-        color: "#8fb6db",
-        tip: "Panel and sync resident memory",
-      },
-    ],
-  },
-  {
-    label: "UDP KB/s",
-    min: 1,
-    format: (value) => `${value < 10 ? value.toFixed(1) : Math.round(value)} KB/s`,
-    series: [
-      {
-        key: "udp",
-        label: "WiZ UDP",
-        color: "#b9a0d8",
-        tip: "Datagrams the sync sends to the bulbs",
-      },
-    ],
-  },
-];
-
-function svgNode(tag, attrs) {
-  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-  for (const [name, value] of Object.entries(attrs || {})) node.setAttribute(name, String(value));
-  return node;
-}
-
-/* Round a peak up to a readable maximum: 0.42 -> 0.5, 37 -> 40, 230 -> 250. */
-function niceCeil(value) {
-  if (!Number.isFinite(value) || value <= 0) return 1;
-  const exponent = Math.floor(Math.log10(value));
-  const base = 10 ** exponent;
-  const fraction = value / base;
-  const steps = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
-  const step = steps.find((candidate) => fraction <= candidate) || 10;
-  return step * base;
-}
-
-function lastValue(values) {
-  for (let index = values.length - 1; index >= 0; index -= 1) {
-    const value = values[index];
-    if (typeof value === "number" && Number.isFinite(value)) return value;
-  }
-  return null;
-}
-
-function formatMetric(key, value) {
-  if (typeof value !== "number" || !Number.isFinite(value)) return "-";
-  if (key.endsWith("Cpu")) return `${value < 1 ? value.toFixed(2) : value.toFixed(1)}%`;
-  if (key.endsWith("Ram")) return `${Math.round(value)} MB`;
-  return `${value < 10 ? value.toFixed(1) : Math.round(value)} KB/s`;
-}
-
-function formatWatts(value) {
-  if (typeof value !== "number" || !Number.isFinite(value)) return null;
-  return `${value < 10 ? value.toFixed(1) : Math.round(value)} W`;
-}
-
-function pushPerf(res) {
-  if (!res.at || res.at === state.perfAt) return;
-  state.perfAt = res.at;
-  const incoming = {
-    mpvCpu: res.cpu_mpv,
-    wizCpu: res.cpu_wiz,
-    mpvRam: res.ram_mpv,
-    wizRam: res.ram_wiz,
-    udp: res.udp_kbps,
-  };
-  for (const [key, series] of Object.entries(state.perf)) {
-    const value = incoming[key];
-    series.push(typeof value === "number" && Number.isFinite(value) ? value : null);
-    if (series.length > PERF_SAMPLES) series.splice(0, series.length - PERF_SAMPLES);
-  }
-  state.perfTimes.push(res.at);
-  if (state.perfTimes.length > PERF_SAMPLES) {
-    state.perfTimes.splice(0, state.perfTimes.length - PERF_SAMPLES);
-  }
-}
-
-function renderPerfLegend(res) {
-  refs.perfLegend.replaceChildren();
-  const cores = Number(res.cores) || 0;
-  const running = Boolean(state.snapshot?.session?.running);
-  const dry = running && Boolean(state.snapshot?.config?.dry_run);
-  for (const lane of PERF_LANES) {
-    for (const series of lane.series) {
-      const item = el("span", "legend-item");
-      const swatch = el("span", "legend-swatch");
-      swatch.style.setProperty("--c", series.color);
-      const value = formatMetric(series.key, lastValue(state.perf[series.key]));
-      const shown = series.key === "udp" && dry ? "dry run" : value;
-      item.append(
-        swatch,
-        el("span", "", series.label),
-        el("span", "legend-value", shown),
-      );
-      let tip = series.tip;
-      if (lane.label === "CPU %" && cores) {
-        tip += ` · 100% = all ${cores} cores busy`;
+      const head = event.target.closest(".group-row");
+      if (head) {
+        toggleGroupCollapsed(head.dataset.group);
+        return;
       }
-      if (series.key === "udp" && dry) {
-        tip = "Dry run is on, so the sync logs colors instead of sending UDP";
-      } else if (
-        running
-        && value === "-"
-        && (series.key === "mpvCpu" || series.key === "mpvRam")
-      ) {
-        tip = "No mpv process found yet — start playback or check the Lua script";
+      const row = event.target.closest(".light-row");
+      if (row) selectIp(row.dataset.ip);
+    });
+    on("lightList", "keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      const row = event.target.closest(".light-row");
+      if (!row) return;
+      event.preventDefault();
+      selectIp(row.dataset.ip);
+    });
+    on("groupList", "click", (event) => {
+      const fold = event.target.closest("[data-group-fold]");
+      if (fold) return toggleGroupCollapsed(fold.dataset.groupFold);
+      const edit = event.target.closest("[data-group-edit]");
+      if (edit) return groupEdit(edit.dataset.groupEdit);
+      const power = event.target.closest("[data-group-power]");
+      if (power) return setGroupPower(power.dataset.groupPower, !groupUi(power.dataset.groupPower).on);
+      const solo = event.target.closest("[data-group-solo]");
+      if (solo) return toggleGroupFlag(solo.dataset.groupSolo, "solo");
+      const mute = event.target.closest("[data-group-mute]");
+      if (mute) return toggleGroupFlag(mute.dataset.groupMute, "mute");
+      const bulb = event.target.closest("[data-select-ip]");
+      if (bulb) return selectIp(bulb.dataset.selectIp);
+    });
+    on("quickGroups", "click", (event) => {
+      const solo = event.target.closest("[data-group-solo]");
+      if (solo) return toggleGroupFlag(solo.dataset.groupSolo, "solo");
+      const mute = event.target.closest("[data-group-mute]");
+      if (mute) return toggleGroupFlag(mute.dataset.groupMute, "mute");
+    });
+    on("newGroupBtn", "click", () => groupEdit(null));
+    on("groupColors", "click", (event) => {
+      const button = event.target.closest("[data-group-color]");
+      if (!button || !state.dialogs.group) return;
+      state.dialogs.group.color = button.dataset.groupColor;
+      $("groupColors").querySelectorAll("button").forEach((item) => item.classList.toggle("on", item === button));
+    });
+    on("groupSave", "click", saveGroupEditor);
+    on("groupCancel", "click", closeGroupEditor);
+    on("groupDelete", "click", () => {
+      if (state.dialogs.group?.previous) deleteGroup(state.dialogs.group.previous);
+    });
+    on("groupName", "keydown", (event) => {
+      if (event.key === "Enter") saveGroupEditor();
+    });
+    on("scanBtn", "click", async () => {
+      const button = $("scanBtn");
+      button.disabled = true;
+      button.textContent = "…";
+      const data = await action("/api/scan", {}, null);
+      button.disabled = false;
+      button.textContent = "Scan";
+      if (data) {
+        const found = data.lights.filter((light) => light.online).length;
+        toast(`Scan finished · ${found} ${found === 1 ? "bulb" : "bulbs"} reachable`);
       }
-      item.title = tip;
-      refs.perfLegend.append(item);
-    }
+    });
   }
-}
 
-function renderPerfChart(res) {
-  const svg = refs.perfSvg;
-  if (!svg) return;
-  const width = Math.max(320, Math.round(svg.clientWidth || 720));
-  const height = Math.max(140, Math.round(svg.clientHeight || 206));
-  const left = 46;
-  const right = 10;
-  const top = 8;
-  const bottom = 18;
-  const plotW = width - left - right;
-  const laneH = (height - top - bottom) / 3;
-  const stepX = plotW / (PERF_SAMPLES - 1);
-  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-  svg.replaceChildren();
-
-  const mono = "ui-monospace, Menlo, Consolas, monospace";
-  const time = (x, text, anchor) => {
-    const node = svgNode("text", {
-      x,
-      y: height - 4,
-      "text-anchor": anchor,
-      fill: "#6f6b62",
-      "font-family": mono,
-      "font-size": 8,
+  function bindScenes() {
+    on("captureSceneBtn", "click", sceneEditor);
+    on("saveSceneBtn", "click", sceneEditor);
+    on("sceneCancel", "click", () => $("sceneEditor").classList.add("hidden"));
+    on("sceneSave", "click", saveScene);
+    on("sceneName", "keydown", (event) => {
+      if (event.key === "Enter") saveScene();
     });
-    node.textContent = text;
-    return node;
-  };
-  const span = state.perfTimes.length >= 2
-    ? Math.max(1, Math.round(state.perfTimes[state.perfTimes.length - 1] - state.perfTimes[0]))
-    : PERF_SAMPLES;
-  svg.append(time(left, `−${span} s`, "start"));
-  svg.append(time(left + plotW / 2, `−${Math.round(span / 2)} s`, "middle"));
-  svg.append(time(left + plotW, "now", "end"));
-
-  [0, 0.5, 1].forEach((fraction) => {
-    const x = left + plotW * fraction;
-    svg.append(
-      svgNode("line", {
-        x1: x,
-        y1: top,
-        x2: x,
-        y2: height - bottom,
-        stroke: "rgba(255,255,255,0.045)",
-        "stroke-width": 1,
-      }),
-    );
-  });
-
-  PERF_LANES.forEach((lane, laneIndex) => {
-    const laneTop = top + laneIndex * laneH;
-    const laneBottom = laneTop + laneH;
-    if (laneIndex > 0) {
-      svg.append(
-        svgNode("line", {
-          x1: 0,
-          y1: laneTop,
-          x2: width,
-          y2: laneTop,
-          stroke: "rgba(255,255,255,0.10)",
-          "stroke-width": 1,
-        }),
-      );
-    }
-
-    const numbers = lane.series.flatMap((series) =>
-      state.perf[series.key].filter((value) => Number.isFinite(value)),
-    );
-    const peak = numbers.length ? Math.max(...numbers) : 0;
-    const max = niceCeil(Math.max(peak * 1.15, lane.min));
-    const usable = laneH - 12;
-
-    const label = svgNode("text", {
-      x: left - 8,
-      y: laneTop + 10,
-      "text-anchor": "end",
-      fill: "#8a857a",
-      "font-family": mono,
-      "font-size": 7.5,
-      "letter-spacing": "0.06em",
+    on("stopScenes", "click", () => {
+      state.scene.playing = null;
+      state.scene.groups = {};
+      renderSessionBoard();
+      renderSceneList();
+      toast("Scene state cleared");
     });
-    label.textContent = lane.label;
-    svg.append(label);
-
-    const cap = svgNode("text", {
-      x: width - right,
-      y: laneTop + 10,
-      "text-anchor": "end",
-      fill: "#6f6b62",
-      "font-family": mono,
-      "font-size": 7,
+    on("sceneBoard", "click", (event) => {
+      const clip = event.target.closest("[data-scene-apply]");
+      if (!clip) return;
+      applyScene(clip.dataset.sceneApply, clip.dataset.sceneTarget || "all");
     });
-    cap.textContent = lane.format(max);
-    svg.append(cap);
+    on("quickScenes", "click", (event) => {
+      const clip = event.target.closest("[data-scene-apply]");
+      if (clip) applyScene(clip.dataset.sceneApply, clip.dataset.sceneTarget || "all");
+    });
+    on("sceneList", "click", (event) => {
+      const apply = event.target.closest("[data-scene-apply]");
+      if (apply) return applyScene(apply.dataset.sceneApply, "all");
+      const remove = event.target.closest("[data-scene-delete]");
+      if (remove) return deleteScene(remove.dataset.sceneDelete);
+    });
+  }
 
-    [0.25, 0.5, 0.75].forEach((fraction) => {
-      const y = laneBottom - 4 - fraction * usable;
-      svg.append(
-        svgNode("line", {
-          x1: left,
-          y1: y,
-          x2: width - right,
-          y2: y,
-          stroke: "rgba(255,255,255,0.05)",
-          "stroke-width": 1,
-          "stroke-dasharray": "1 3",
-        }),
-      );
+  function bindColors() {
+    on("addColorBtn", "click", async () => {
+      const value = window.prompt("Hex color to save, for example #ff8800");
+      if (!value) return;
+      await action("/api/color", { hex: value.trim() }, "Color saved");
+    });
+    on("colorList", "click", async (event) => {
+      const chip = event.target.closest("[data-color]");
+      if (!chip) return;
+      if (event.altKey) {
+        await action("/api/color", { hex: chip.dataset.color, remove: true }, `Removed ${chip.dataset.color}`);
+        return;
+      }
+      const target = state.selectedIp || "all";
+      await sendControl(target, { hex: chip.dataset.color, brightness: Number(chip.dataset.brightness) || 100 }, `Color ${chip.dataset.color}`);
+    });
+    on("palette", "click", (event) => {
+      const chip = event.target.closest("[data-palette]");
+      if (!chip) return;
+      const key = event.altKey ? "react_color_b" : "react_color_a";
+      patchConfig({ [key]: chip.dataset.palette }, `${event.altKey ? "B" : "A"} color ${chip.dataset.palette}`);
+    });
+  }
+
+  function bindTransport() {
+    on("playBtn", "click", () => action("/api/start", {}, "Ambilight started", $("playBtn")));
+    on("stopBtn", "click", () => action("/api/stop", {}, "Ambilight stopped", $("stopBtn")));
+    on("installBtn", "click", async () => {
+      const data = await action("/api/install-script", {}, null, $("installBtn"));
+      if (data) toast(data.message || "Lua script installed — restart mpv");
+    });
+    on("quitBtn", "click", async () => {
+      if (!window.confirm("Close the panel and stop the sync?")) return;
+      try {
+        await api("/api/quit");
+      } catch (_) {
+        /* server may close before answering */
+      }
+      state.closed = true;
+      $("offlineBanner").textContent = "Panel closed. You can close this tab.";
+      $("offlineBanner").classList.remove("hidden");
+    });
+    on("identify", "click", async () => {
+      const light = selectedLight();
+      if (!light) return;
+      await action("/api/identify", { ip: light.ip }, "Flashing the bulb…", $("identify"));
+    });
+  }
+
+  function bindLook() {
+    on("modeSelect", "change", () => patchConfig({ mode: $("modeSelect").value }));
+    on("pickMediaBtn", "click", async () => {
+      try {
+        const result = await api("/api/pick-file");
+        if (!result.path) return;
+        $("mediaInput").value = result.path;
+        await patchConfig({ media: result.path, mode: "launch" }, "Video chosen");
+      } catch (error) {
+        toast(error.message, true);
+      }
+    });
+    on("mediaInput", "change", () => patchConfig({ media: $("mediaInput").value.trim() }));
+    on("reactionSelect", "change", () => patchConfig({ react: $("reactionSelect").value }));
+    on("strength", "input", () => { $("strengthOut").textContent = $("strength").value; });
+    on("strength", "change", () => patchConfig({ react_amount: Number($("strength").value) / 100 }));
+    on("autoLux", "click", () => patchConfig({ auto_lux: !config().auto_lux }));
+    on("colorMode", "change", () => patchConfig({ react_color_mode: $("colorMode").value }));
+    on("whiteLeds", "click", () => patchConfig({ white_leds: !config().white_leds }));
+    on("sampling", "change", () => patchConfig({ sampling: $("sampling").value }));
+    on("styleSelect", "change", () => patchConfig({ style: $("styleSelect").value }));
+    on("brightness", "input", () => { $("brightnessVal").textContent = $("brightness").value; });
+    on("brightness", "change", () => patchConfig({ brightness: Number($("brightness").value) }));
+    on("vibrance", "input", () => { $("vibranceVal").textContent = `${(Number($("vibrance").value) / 10).toFixed(1)}×`; });
+    on("vibrance", "change", () => patchConfig({ vibrance: Number($("vibrance").value) / 10 }));
+    on("dryRun", "click", () => patchConfig({ dry_run: !config().dry_run }));
+  }
+
+  function bindInspector() {
+    on("bulbDim", "input", () => { $("bulbDimOut").value = $("bulbDim").value; });
+    on("bulbDim", "change", () => {
+      if (!state.selectedIp) return;
+      setBulbDim(state.selectedIp, Number($("bulbDim").value));
+    });
+    on("bulbPower", "click", () => { if (state.selectedIp) toggleBulbPower(state.selectedIp); });
+    on("bulbColorInput", "change", () => {
+      if (!state.selectedIp) return;
+      sendControl(state.selectedIp, { hex: $("bulbColorInput").value }, "Color sent");
+    });
+    on("bulbZone", "change", () => {
+      if (!state.selectedIp) return;
+      action("/api/light", { ip: state.selectedIp, zone: $("bulbZone").value === "auto" ? "" : $("bulbZone").value }, "Zone saved");
+    });
+    on("bulbEnabled", "change", () => {
+      if (!state.selectedIp) return;
+      action("/api/light", { ip: state.selectedIp, enabled: $("bulbEnabled").checked }, $("bulbEnabled").checked ? "Bulb included" : "Bulb excluded");
+    });
+    on("bulbForget", "click", async () => {
+      const light = selectedLight();
+      if (!light) return;
+      if (!window.confirm(`Forget ${light.name || light.ip}? The bulb keeps its current color.`)) return;
+      await action("/api/light/delete", { ip: light.ip }, `Forgot ${light.name || light.ip}`);
+    });
+    on("bulbGroup", "click", () => {
+      const name = $("bulbGroup").dataset.group;
+      if (name) groupEdit(name);
+    });
+    on("groupJump", "click", () => openBrowserTab("groups"));
+  }
+
+  function bindMixer() {
+    const previewGroupDim = (name, value) => {
+      document.querySelectorAll(`[data-group-val="${CSS.escape(name)}"]`).forEach((node) => { node.textContent = String(value); });
+      document.querySelectorAll(`[data-group-dim="${CSS.escape(name)}"]`).forEach((node) => {
+        if (node !== document.activeElement && node.type === "range") node.value = String(value);
+      });
+      const fader = document.querySelector(`.channel.group[data-group="${CSS.escape(name)}"] .vf`);
+      if (fader && fader !== vfDrag) {
+        fader.dataset.value = String(value);
+        vfPaint(fader);
+      }
+    };
+    const onRange = (event) => {
+      const input = event.target.closest("[data-group-dim]");
+      if (!input) return;
+      previewGroupDim(input.dataset.groupDim, Number(input.value));
+    };
+    document.addEventListener("input", onRange);
+    document.addEventListener("change", (event) => {
+      const input = event.target.closest("[data-group-dim]");
+      if (!input) return;
+      setGroupDim(input.dataset.groupDim, Number(input.value));
+    });
+    document.addEventListener("pointerdown", (event) => {
+      if (event.target.closest("[data-group-dim]")) state.rangeDrag = true;
+    });
+    window.addEventListener("pointerup", () => { state.rangeDrag = false; });
+
+    on("channelList", "click", (event) => {
+      const power = event.target.closest("[data-power-ip]");
+      if (power) return toggleBulbPower(power.dataset.powerIp);
+      const fold = event.target.closest("[data-group-fold]");
+      if (fold) return toggleGroupCollapsed(fold.dataset.groupFold);
+      const groupPower = event.target.closest("[data-group-power]");
+      if (groupPower) {
+        const name = groupPower.dataset.groupPower;
+        return setGroupPower(name, !groupUi(name).on);
+      }
+      const solo = event.target.closest("[data-group-solo]");
+      if (solo) return toggleGroupFlag(solo.dataset.groupSolo, "solo");
+      const mute = event.target.closest("[data-group-mute]");
+      if (mute) return toggleGroupFlag(mute.dataset.groupMute, "mute");
+      const edit = event.target.closest("[data-group-edit]");
+      if (edit) return groupEdit(edit.dataset.groupEdit);
+      const bulbSolo = event.target.closest("[data-bulb-solo]");
+      if (bulbSolo) {
+        const ip = bulbSolo.dataset.bulbSolo;
+        if (state.bulbSolo.has(ip)) state.bulbSolo.delete(ip);
+        else state.bulbSolo.add(ip);
+        renderChannels();
+        return;
+      }
+      const bulbMute = event.target.closest("[data-bulb-mute]");
+      if (bulbMute) {
+        const ip = bulbMute.dataset.bulbMute;
+        if (state.bulbMute.has(ip)) state.bulbMute.delete(ip);
+        else state.bulbMute.add(ip);
+        renderChannels();
+        return;
+      }
+      const swatch = event.target.closest("[data-bulb-color]");
+      if (swatch) {
+        selectIp(swatch.dataset.bulbColor);
+        $("bulbColorInput").click();
+        return;
+      }
+      const channel = event.target.closest(".channel.child");
+      if (channel) selectIp(channel.dataset.ip);
+    });
+    on("masterPower", "click", toggleMasterPower);
+    on("masterAll", "click", () => sendControl("all", { brightness: Number($("masterFader").dataset.value) }, "All bulbs set"));
+  }
+
+  function bindDevices() {
+    on("eqPower", "click", () => {
+      patchConfig({ react_eq_enabled: config().react_eq_enabled === false }, null);
+      state.eq.pending = true;
+      window.setTimeout(() => { state.eq.pending = false; }, 700);
+    });
+    on("compPower", "click", () => patchConfig({ react_comp_enabled: config().react_comp_enabled === false }));
+    document.querySelectorAll("[data-count]").forEach((button) => {
+      button.addEventListener("click", () => setBandCount(Number(button.dataset.count)));
+    });
+    on("eqDetect", "change", () => patchConfig({ react_active_bands: $("eqDetect").checked }));
+    on("eqScale", "input", () => {
+      state.eq.scale = Number($("eqScale").value);
+      setText($("eqScaleOut"), `${Math.round(state.eq.scale)}%`);
+      drawEq();
+    });
+    on("eqScale", "change", () => { state.eq.scale = Number($("eqScale").value); scheduleEqSave(60); });
+    on("eqAdaptive", "click", () => {
+      state.eq.adaptive = !state.eq.adaptive;
+      renderEqControls();
+      drawEq();
+      scheduleEqSave(60);
+    });
+    on("eqAudition", "click", () => {
+      const band = currentBand();
+      if (!band) return;
+      band.solo = !band.solo;
+      renderEqControls();
+      drawEq();
+      scheduleEqSave(60);
+    });
+    document.querySelectorAll("[data-ab]").forEach((button) => {
+      button.addEventListener("click", (event) => {
+        if (event.shiftKey) storeEqMemory(button.dataset.ab);
+        else recallEqMemory(button.dataset.ab);
+      });
+    });
+    on("eqMode", "change", () => {
+      state.eq.mode = $("eqMode").selectedIndex;
+    });
+    on("eqOutput", "input", () => {
+      state.eq.output = Number($("eqOutput").value);
+      $("eqOutOut").textContent = `${state.eq.output.toFixed(1)} dB`;
     });
 
-    for (const series of lane.series) {
-      const values = state.perf[series.key];
-      let path = "";
-      let pen = false;
-      let end = null;
-      values.forEach((value, index) => {
-        if (typeof value !== "number" || !Number.isFinite(value)) {
-          pen = false;
+    on("eqBands", "click", (event) => {
+      const power = event.target.closest("[data-band-power]");
+      if (power) {
+        const index = Number(power.dataset.bandPower);
+        setBandEnabled(index, eqBands()[index].enabled === false);
+        return;
+      }
+      const type = event.target.closest("[data-band-type]");
+      if (type) return cycleBandType(Number(type.dataset.bandType));
+      const slope = event.target.closest("[data-band-slope]");
+      if (slope) return cycleBandSlope(Number(slope.dataset.bandSlope));
+      const column = event.target.closest(".eq-band");
+      if (column) selectBand(Number(column.dataset.bandIndex));
+    });
+    on("eqBands", "keydown", (event) => {
+      const column = event.target.closest(".eq-band");
+      if (!column) return;
+      const index = Number(column.dataset.bandIndex);
+      const band = eqBands()[index];
+      if (!band) return;
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        selectBand(index);
+        return;
+      }
+      if (event.key.toLowerCase() === "p") {
+        event.preventDefault();
+        setBandEnabled(index, band.enabled === false);
+        return;
+      }
+      const fine = event.shiftKey ? 0.2 : 1;
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        event.preventDefault();
+        band.freq = clamp(band.freq * Math.pow(2, (event.key === "ArrowRight" ? 0.12 : -0.12) * fine), F_MIN, F_MAX);
+      } else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && bandAllowsGain(band)) {
+        event.preventDefault();
+        band.gain = clamp(round1((Number(band.gain) || 0) + (event.key === "ArrowUp" ? 0.5 : -0.5) * fine), -18, 18);
+      } else {
+        return;
+      }
+      syncBandDom(index);
+      renderEqControls();
+      drawEq();
+      scheduleEqSave();
+    });
+
+    let rowDrag = null;
+    on("eqBands", "pointerdown", (event) => {
+      const column = event.target.closest(".eq-band");
+      if (!column || event.target.closest("button")) return;
+      const index = Number(column.dataset.bandIndex);
+      selectBand(index);
+      const band = eqBands()[index];
+      rowDrag = { index, startX: event.clientX, startY: event.clientY, freq: band.freq, gain: Number(band.gain) || 0 };
+      event.preventDefault();
+    });
+    window.addEventListener("pointermove", (event) => {
+      if (!rowDrag) return;
+      const band = eqBands()[rowDrag.index];
+      if (!band) return;
+      const fine = event.shiftKey ? 0.2 : 1;
+      band.freq = clamp(rowDrag.freq * Math.pow(2, ((event.clientX - rowDrag.startX) / 100) * fine), F_MIN, F_MAX);
+      if (bandAllowsGain(band)) {
+        band.gain = clamp(round1(rowDrag.gain + ((rowDrag.startY - event.clientY) / 12) * fine), -18, 18);
+      }
+      syncBandDom(rowDrag.index);
+      renderEqControls();
+      drawEq();
+    });
+    window.addEventListener("pointerup", () => {
+      if (!rowDrag) return;
+      rowDrag = null;
+      scheduleEqSave();
+    });
+
+    // EQ graph direct manipulation
+    on("eqCanvas", "pointerdown", (event) => {
+      if (event.button === 1) return;
+      startEqDrag(event);
+    });
+    window.addEventListener("pointermove", moveEqDrag);
+    window.addEventListener("pointerup", endEqDrag);
+    on("eqCanvas", "contextmenu", (event) => event.preventDefault());
+    on("eqCanvas", "dblclick", (event) => {
+      const point = eqPoint(event);
+      const index = eqHitNode(point.x, point.y);
+      if (index >= 0) {
+        setBandEnabled(index, eqBands()[index].enabled === false);
+        return;
+      }
+      addBand(freqFromX(point.x, point.width));
+    });
+    on("eqCanvas", "wheel", eqWheel, { passive: false });
+
+    // EQ contextual knobs
+    document.querySelectorAll(".eq-knob").forEach((knob) => {
+      knob.addEventListener("pointerdown", (event) => {
+        if (event.target.closest("output")) return;
+        const band = currentBand();
+        if (!band) return;
+        const key = knob.dataset.eqknob;
+        if ((key === "gain" && !bandAllowsGain(band)) || (key === "q" && EQ_CUT_TYPES.has(band.type))) return;
+        state.eq.knobDrag = { key, startY: event.clientY, value: Number(band[key]) || 0 };
+        event.preventDefault();
+      });
+      knob.addEventListener("dblclick", (event) => {
+        if (event.target.closest("output")) {
+          eqNumericEntry(knob.dataset.eqknob, knob);
           return;
         }
-        const x = left + index * stepX;
-        const y = laneBottom - 4 - Math.min(1, value / max) * usable;
-        path += `${pen ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)} `;
-        pen = true;
-        end = { x, y };
+        const band = currentBand();
+        if (!band) return;
+        const key = knob.dataset.eqknob;
+        band[key] = key === "freq" ? 1000 : key === "gain" ? 0 : 1.4;
+        syncBandDom(state.eq.selected);
+        renderEqControls();
+        drawEq();
+        scheduleEqSave();
       });
-      if (!path) continue;
-      svg.append(
-        svgNode("path", {
-          d: path.trim(),
-          fill: "none",
-          stroke: series.color,
-          "stroke-width": 1.7,
-          "stroke-linejoin": "round",
-          "stroke-linecap": "round",
-          "vector-effect": "non-scaling-stroke",
-        }),
-      );
-      // A flat low line would otherwise hide on the axis; the dot marks the
-      // newest sample and matches the value in the legend.
-      if (end) {
-        svg.append(
-          svgNode("circle", {
-            cx: end.x.toFixed(1),
-            cy: end.y.toFixed(1),
-            r: 2.2,
-            fill: series.color,
-          }),
-        );
+      knob.addEventListener("wheel", (event) => {
+        const band = currentBand();
+        if (!band) return;
+        const key = knob.dataset.eqknob;
+        if ((key === "gain" && !bandAllowsGain(band)) || (key === "q" && EQ_CUT_TYPES.has(band.type))) return;
+        event.preventDefault();
+        const dir = event.deltaY < 0 ? 1 : -1;
+        if (key === "freq") band.freq = clamp(band.freq * Math.pow(2, dir * 0.08), F_MIN, F_MAX);
+        if (key === "gain") band.gain = clamp(round1(band.gain + dir * 0.5), -18, 18);
+        if (key === "q") band.q = clamp(round1(band.q * Math.pow(2, dir * 0.1)), 0.1, 18);
+        syncBandDom(state.eq.selected);
+        renderEqControls();
+        drawEq();
+        scheduleEqSave(260);
+      }, { passive: false });
+    });
+    window.addEventListener("pointermove", (event) => {
+      const drag = state.eq.knobDrag;
+      if (!drag) return;
+      const band = currentBand();
+      if (!band) return;
+      const fine = event.shiftKey ? 0.2 : 1;
+      const delta = (drag.startY - event.clientY) * fine;
+      if (drag.key === "freq") band.freq = clamp(drag.value * Math.pow(2, delta / 90), F_MIN, F_MAX);
+      if (drag.key === "gain") band.gain = clamp(round1(drag.value + (delta / 140) * 36), -18, 18);
+      if (drag.key === "q") band.q = clamp(round1(drag.value * Math.pow(2, delta / 110)), 0.1, 18);
+      syncBandDom(state.eq.selected);
+      renderEqControls();
+      drawEq();
+    });
+    window.addEventListener("pointerup", () => {
+      if (!state.eq.knobDrag) return;
+      state.eq.knobDrag = null;
+      scheduleEqSave();
+    });
+
+    // Compressor controls
+    on("compPreset", "change", () => {
+      const preset = (state.snapshot?.dynamics || []).find((item) => item.id === $("compPreset").value);
+      if (!preset) return;
+      for (const key of ["threshold", "attack", "release", "punch"]) state.comp[key] = Number(preset[key]);
+      syncKnobs();
+      saveComp();
+    });
+    on("compAuto", "change", () => patchConfig({ react_auto: $("compAuto").value }));
+    document.querySelectorAll(".knob[data-knob]").forEach((knob) => {
+      knob.addEventListener("pointerdown", (event) => startKnob(event, knob.dataset.knob, knob));
+      knob.addEventListener("dblclick", () => {
+        state.comp[knob.dataset.knob] = COMP_DEFAULTS[knob.dataset.knob];
+        syncKnobs();
+        saveComp();
+      });
+      knob.addEventListener("wheel", (event) => {
+        event.preventDefault();
+        const key = knob.dataset.knob;
+        const step = key === "punch" ? 0.1 : key === "threshold" ? 0.5 : 1;
+        setCompValue(key, Number(state.comp[key]) + (event.deltaY < 0 ? step : -step));
+        saveComp();
+      }, { passive: false });
+      knob.addEventListener("keydown", (event) => {
+        const key = knob.dataset.knob;
+        const min = Number(knob.dataset.min);
+        const max = Number(knob.dataset.max);
+        const step = (max - min) / 100;
+        let next = null;
+        if (event.key === "ArrowUp" || event.key === "ArrowRight") next = Number(state.comp[key]) + step;
+        else if (event.key === "ArrowDown" || event.key === "ArrowLeft") next = Number(state.comp[key]) - step;
+        else if (event.key === "PageUp") next = Number(state.comp[key]) + (max - min) / 10;
+        else if (event.key === "PageDown") next = Number(state.comp[key]) - (max - min) / 10;
+        else if (event.key === "Home") next = min;
+        else if (event.key === "End") next = max;
+        else return;
+        event.preventDefault();
+        setCompValue(key, clamp(next, min, max));
+        saveComp();
+      });
+      knob.tabIndex = 0;
+    });
+    window.addEventListener("pointermove", moveKnob);
+    window.addEventListener("pointerup", () => {
+      if (!knobDrag) return;
+      knobDrag = null;
+      saveComp();
+    });
+  }
+
+  function eqNumericEntry(key, anchor) {
+    const band = currentBand();
+    if (!band) return;
+    if ((key === "gain" && !bandAllowsGain(band)) || (key === "q" && EQ_CUT_TYPES.has(band.type))) return;
+    const input = document.createElement("input");
+    input.className = "eq-num-input";
+    input.value = key === "freq" ? String(Math.round(band.freq)) : String(Number(band[key]).toFixed(2));
+    anchor.append(input);
+    input.focus();
+    input.select();
+    const finish = (commit) => {
+      if (!input.isConnected) return;
+      if (commit) {
+        const text = input.value.trim().toLowerCase();
+        let value = parseFloat(text);
+        if (Number.isFinite(value)) {
+          if (text.endsWith("k")) value *= 1000;
+          if (key === "freq") band.freq = clamp(value, F_MIN, F_MAX);
+          if (key === "gain") band.gain = clamp(round1(value), -18, 18);
+          if (key === "q") band.q = clamp(round1(value), 0.1, 18);
+          syncBandDom(state.eq.selected);
+          renderEqControls();
+          drawEq();
+          scheduleEqSave();
+        }
       }
+      input.remove();
+    };
+    input.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Enter") finish(true);
+      if (event.key === "Escape") finish(false);
+    });
+    input.addEventListener("blur", () => finish(true));
+  }
+
+  // ------------------------------------------------------------- keyboard
+
+  document.addEventListener("keydown", (event) => {
+    const vf = event.target.closest?.(".vf");
+    if (vf) {
+      const min = Number(vf.dataset.min);
+      const max = Number(vf.dataset.max);
+      const step = Number(vf.dataset.step) || 1;
+      const current = Number(vf.dataset.value);
+      const span = max - min;
+      let next = null;
+      if (event.key === "ArrowUp" || event.key === "ArrowRight") next = current + step * (event.shiftKey ? 10 : 1);
+      else if (event.key === "ArrowDown" || event.key === "ArrowLeft") next = current - step * (event.shiftKey ? 10 : 1);
+      else if (event.key === "Home") next = min;
+      else if (event.key === "End") next = max;
+      else if (event.key === "PageUp") next = current + span / 10;
+      else if (event.key === "PageDown") next = current - span / 10;
+      else return;
+      event.preventDefault();
+      vfSet(vf, next);
+      window.clearTimeout(vf.keyTimer);
+      vf.keyTimer = window.setTimeout(() => commitVf(vf), 260);
+      return;
     }
-  });
-
-  if (!res.available) {
-    const note = svgNode("text", {
-      x: width / 2,
-      y: height / 2,
-      "text-anchor": "middle",
-      fill: "#6f6b62",
-      "font-family": mono,
-      "font-size": 9,
-    });
-    note.textContent = "CPU and RAM need /proc (Linux)";
-    svg.append(note);
-  }
-}
-
-function renderPerf(snapshot) {
-  const res = snapshot.resources || {};
-  pushPerf(res);
-  renderPerfLegend(res);
-  renderPerfChart(res);
-
-  const bits = [];
-  const videoW = typeof res.video_w === "number" ? Math.round(res.video_w) : null;
-  const videoH = typeof res.video_h === "number" ? Math.round(res.video_h) : null;
-  const captureW = typeof res.capture_w === "number" ? Math.round(res.capture_w) : null;
-  const captureH = typeof res.capture_h === "number" ? Math.round(res.capture_h) : null;
-  if (videoW && videoH) bits.push(`video ${videoW}×${videoH}`);
-  if (captureW && captureH && (captureW !== videoW || captureH !== videoH)) {
-    bits.push(`capture ${captureW}×${captureH}`);
-  }
-  if (typeof res.capture_fps === "number" && res.capture_fps > 0) {
-    bits.push(`${res.capture_fps.toFixed(1)} fps`);
-  }
-  if (typeof res.processes === "number" && res.processes > 0) {
-    bits.push(`${res.processes} process${res.processes === 1 ? "" : "es"}`);
-  }
-  if (typeof res.mpv_pid === "number") bits.push(`mpv pid ${res.mpv_pid}`);
-  if (snapshot.session?.running && snapshot.config?.dry_run) bits.push("dry run · no UDP");
-  refs.perfMeta.replaceChildren();
-  refs.perfMeta.classList.toggle("hidden", !bits.length);
-  for (const bit of bits) refs.perfMeta.append(el("span", "", bit));
-  refs.perf.title = res.available
-    ? bits.join(" · ")
-    : "CPU and RAM need Linux /proc; WiZ UDP still comes from the sync stats";
-}
-
-// ---------------------------------------------------------------------- rooms
-
-function renderRooms(snapshot) {
-  const groups = snapshot.config.groups || {};
-  const lights = snapshot.lights || [];
-  const names = Object.keys(groups).sort((a, b) => a.localeCompare(b));
-  const signature = JSON.stringify([
-    names.map((name) => [name, groups[name]]),
-    lights.map((light) => [light.ip, light.state, light.online, light.name]),
-    state.roomArmed,
-  ]);
-  if (signature === state.roomsSignature) return;
-  state.roomsSignature = signature;
-  refs.roomList.replaceChildren();
-
-  if (!names.length) {
-    refs.roomList.append(
-      el("span", "room-empty", "No rooms yet — group lights to switch them together."),
-    );
-    return;
-  }
-
-  for (const name of names) {
-    const members = lights.filter((light) => groups[name].includes(light.ip));
-    const anyOn = members.some((light) => light.state);
-    const row = el("div", "room");
-    row.classList.toggle("on", anyOn);
-
-    const text = el("button", "room-text");
-    text.type = "button";
-    text.title = "Target this room in Direct control";
-    text.append(
-      el("b", "", name),
-      el("i", "", `${members.length} ${members.length === 1 ? "light" : "lights"}`),
-    );
-    text.addEventListener("click", () => {
-      if (!state.snapshot) return;
-      refs.targetSelect.value = `group:${name}`;
-      if (refs.controlCard) {
-        refs.controlCard.open = true;
-        refs.controlCard.scrollIntoView({ block: "nearest", behavior: "smooth" });
-      }
-      renderControl(state.snapshot);
-      toast(`Direct control: ${name}`);
-    });
-
-    const edit = el("button", "room-edit", "✎");
-    edit.type = "button";
-    edit.title = "Edit this room";
-    edit.setAttribute("aria-label", `Edit ${name}`);
-    edit.addEventListener("click", () => openRoomEditor(name));
-
-    const remove = el("button", "room-delete", state.roomArmed === name ? "!" : "×");
-    remove.type = "button";
-    remove.title = state.roomArmed === name ? "Press again to delete" : "Delete this room";
-    remove.classList.toggle("armed", state.roomArmed === name);
-    remove.addEventListener("click", () => {
-      if (state.roomArmed !== name) {
-        state.roomArmed = name;
-        renderRooms(state.snapshot);
-        window.setTimeout(() => {
-          if (state.roomArmed === name) {
-            state.roomArmed = null;
-            renderRooms(state.snapshot);
-          }
-        }, 3000);
-        return;
-      }
-      state.roomArmed = null;
-      action("/api/group", { name, delete: true }, `Deleted room “${name}”`);
-    });
-
-    row.append(el("span", "room-dot"), text, edit, remove);
-    refs.roomList.append(row);
-  }
-}
-
-function openRoomEditor(name) {
-  const snapshot = state.snapshot;
-  if (!snapshot) return;
-  const selected = new Set(snapshot.config.groups?.[name] || []);
-  refs.roomName.value = name || "";
-  refs.roomMembers.replaceChildren();
-  for (const light of snapshot.lights) {
-    const label = el("label", "room-member");
-    const box = document.createElement("input");
-    box.type = "checkbox";
-    box.value = light.ip;
-    box.checked = selected.has(light.ip);
-    label.append(box, el("span", "", light.name || light.ip));
-    refs.roomMembers.append(label);
-  }
-  if (!snapshot.lights.length) {
-    refs.roomMembers.append(el("span", "room-empty", "No lights known yet."));
-  }
-  refs.roomEditor.dataset.editing = name || "";
-  refs.roomEditor.classList.remove("hidden");
-  refs.roomName.focus();
-  refs.roomName.select();
-}
-
-function closeRoomEditor() {
-  refs.roomEditor.dataset.editing = "";
-  refs.roomEditor.classList.add("hidden");
-}
-
-function saveRoom() {
-  const name = refs.roomName.value.trim();
-  if (!name) {
-    toast("Give the room a name first.", true);
-    refs.roomName.focus();
-    return;
-  }
-  const ips = [...refs.roomMembers.querySelectorAll("input[type=checkbox]")]
-    .filter((box) => box.checked)
-    .map((box) => box.value);
-  if (!ips.length) {
-    toast("Pick at least one light for this room.", true);
-    return;
-  }
-  const previous = refs.roomEditor.dataset.editing || "";
-  action("/api/group", { name, ips, previous }, `Room “${name}” saved`).then((data) => {
-    if (data) closeRoomEditor();
-  });
-}
-
-// --------------------------------------------------------------------- colors
-
-function savedColors(snapshot) {
-  const raw = snapshot.config.colors || [];
-  return raw
-    .map((entry) => {
-      if (typeof entry === "string") return { hex: normalizeHex(entry), brightness: 100 };
-      if (!entry || typeof entry !== "object") return null;
-      const brightness = Number(entry.brightness);
-      return {
-        hex: normalizeHex(entry.hex),
-        brightness: Number.isFinite(brightness)
-          ? Math.max(10, Math.min(100, Math.round(brightness)))
-          : 100,
-      };
-    })
-    .filter((entry) => entry && entry.hex);
-}
-
-function renderColors(snapshot) {
-  const colors = savedColors(snapshot);
-  refs.colorChips.replaceChildren();
-  if (!colors.length) {
-    refs.colorChips.append(el("span", "swatch-empty", "No saved colors."));
-    return;
-  }
-  for (const { hex, brightness } of colors) {
-    const chip = el("button", "color-chip");
-    chip.type = "button";
-    chip.style.setProperty("--c", hex);
-    chip.title = `${hex} · ${brightness}% — click to apply, Shift+click to remove`;
-    chip.setAttribute("aria-label", `Apply ${hex} at ${brightness}%`);
-    chip.addEventListener("click", (event) => {
-      if (event.shiftKey) {
-        action("/api/color", { hex, remove: true }, `Removed ${hex}`);
-        return;
-      }
-      refs.controlColor.value = hex;
-      refs.controlHex.value = hex;
-      refs.controlBrightness.value = String(brightness);
-      refs.controlBrightnessOut.value = String(brightness);
-      paintRange(refs.controlBrightness);
-      sendControl({ hex, brightness }, `Color ${hex} · ${brightness}%`, chip);
-    });
-    refs.colorChips.append(chip);
-  }
-}
-
-function apply(snapshot) {
-  state.snapshot = snapshot;
-  refs.versionBadge.textContent = `v${snapshot.version}`;
-  refs.demoBadge.classList.toggle("hidden", !snapshot.demo);
-  refs.configPath.textContent = `Config: ${snapshot.config_display || snapshot.config_path}`;
-  refs.configPath.title = snapshot.config_path;
-  renderLights(snapshot.lights, snapshot.zones);
-  renderSession(snapshot);
-  renderSettings(snapshot);
-  renderControl(snapshot);
-  renderNetwork(snapshot);
-  renderCrazy(snapshot);
-  renderScenes(snapshot);
-  renderLua(snapshot);
-  renderLog(snapshot);
-  renderRooms(snapshot);
-  renderColors(snapshot);
-  renderPerf(snapshot);
-}
-
-// --------------------------------------------------------------------- events
-
-function saveConfig(patch, message) {
-  const running = Boolean(state.snapshot?.session.running);
-  return action(
-    "/api/config",
-    patch,
-    message || (running ? "Saved — restarting the sync…" : null),
-  );
-}
-
-function sendControl(payload, message, button) {
-  return action("/api/control", { target: targetIp(), ...payload }, message, button);
-}
-
-function applyColor() {
-  const value = normalizeHex(refs.controlHex.value);
-  if (!value) {
-    toast("Use a hex color like #ff8800.", true);
-    refs.controlHex.focus();
-    return;
-  }
-  refs.controlColor.value = value;
-  refs.controlHex.value = value;
-  sendControl({ hex: value }, `Color ${value}`, refs.applyColorBtn);
-}
-
-function applyWizScene(message) {
-  const scene = Number(refs.sceneSelect.value);
-  if (!scene) {
-    toast("Pick a WiZ scene first.", true);
-    return;
-  }
-  const speed = Number(refs.controlSpeed.value);
-  const label = refs.sceneSelect.selectedOptions[0]?.textContent || `scene ${scene}`;
-  sendControl({ scene, speed }, message || `${label} · speed ${speed}`, refs.applySceneBtn);
-}
-
-
-function setAllEnabled(enabled) {
-  if (!state.snapshot) return;
-  const lights = {};
-  for (const light of state.snapshot.lights) lights[light.ip] = { enabled };
-  saveConfig({ lights }, enabled ? "All lights included" : "No lights included");
-}
-
-for (const button of document.querySelectorAll(".mode")) {
-  button.addEventListener("click", () => saveConfig({ mode: button.dataset.mode }));
-}
-
-refs.scanBtn.addEventListener("click", async () => {
-  const original = refs.scanBtn.textContent;
-  refs.scanBtn.textContent = "Scanning…";
-  refs.scanBtn.disabled = true;
-  const data = await action("/api/scan", {}, null, refs.scanBtn);
-  refs.scanBtn.textContent = original;
-  refs.scanBtn.disabled = false;
-  if (data && !data.warning) {
-    const reachable = data.lights.filter((light) => light.online).length;
-    toast(`Scan finished · ${reachable} ${reachable === 1 ? "bulb" : "bulbs"} reachable`);
-  }
-});
-
-refs.enableAllBtn.addEventListener("click", () => setAllEnabled(true));
-refs.enableNoneBtn.addEventListener("click", () => setAllEnabled(false));
-refs.lightFilter?.addEventListener("input", applyLightFilter);
-refs.startBtn.addEventListener("click", () => action("/api/start", {}, "Ambilight started", refs.startBtn));
-refs.stopBtn.addEventListener("click", () => action("/api/stop", {}, "Ambilight stopped", refs.stopBtn));
-refs.installBtn.addEventListener("click", () =>
-  action("/api/install-script", {}, "Lua script installed — restart mpv", refs.installBtn),
-);
-refs.browseBtn.addEventListener("click", async () => {
-  try {
-    const result = await api("/api/pick-file");
-    if (result.path) {
-      refs.mediaInput.value = result.path;
-      await saveConfig({ media: result.path });
+    if (event.target.closest?.("input, select, textarea, [contenteditable]")) return;
+    if (event.key === "Escape") {
+      $("browser").classList.remove("open");
+      closeGroupEditor();
+      $("sceneEditor").classList.add("hidden");
+      return;
     }
-  } catch (error) {
-    toast(error.message, true);
-  }
-});
-refs.mediaInput.addEventListener("change", () => {
-  const value = refs.mediaInput.value.trim();
-  if (value !== (state.snapshot?.config.media || "")) saveConfig({ media: value });
-});
-refs.styleSelect.addEventListener("change", () => saveConfig({ style: refs.styleSelect.value }));
-refs.reactSelect.addEventListener("change", () => {
-  const reaction = refs.reactSelect.value;
-  renderReactionHint(reaction);
-  if (state.snapshot) {
-    syncReactionFields(state.snapshot, {
-      ...state.snapshot.config,
-      react: reaction,
-    });
-  }
-  saveConfig({ react: reaction });
-});
-refs.reactAmount.addEventListener("input", () => {
-  refs.reactAmountOut.value = refs.reactAmount.value;
-  paintRange(refs.reactAmount);
-});
-refs.reactAmount.addEventListener("change", () => {
-  saveConfig({ react_amount: Number(refs.reactAmount.value) / 100 });
-});
-refs.reactDynamics.addEventListener("change", () => {
-  renderDynamicsHint();
-  let presets = {};
-  try {
-    presets = JSON.parse(refs.reactDynamics.dataset.presets || "{}");
-  } catch {
-    presets = {};
-  }
-  const preset = presets[refs.reactDynamics.value];
-  if (preset) {
-    // The dataset uses short keys for matching; the config needs the four
-    // react_* names, or the preset looks applied but the server never sees it.
-    saveConfig({
-      react_threshold: preset.threshold,
-      react_attack: preset.attack,
-      react_release: preset.release,
-      react_punch: preset.punch,
-    });
-  }
-});
-refs.reactThreshold.addEventListener("input", () => {
-  refs.reactThresholdOut.value = `${Math.round(Number(refs.reactThreshold.value))} dB`;
-  paintRange(refs.reactThreshold);
-  drawTimeline();
-});
-refs.reactThreshold.addEventListener("change", () => {
-  saveConfig({ react_threshold: Number(refs.reactThreshold.value) });
-});
-refs.reactAttack.addEventListener("input", () => {
-  refs.reactAttackOut.value = `${Math.round(Number(refs.reactAttack.value))} ms`;
-  paintRange(refs.reactAttack);
-});
-refs.reactAttack.addEventListener("change", () => {
-  saveConfig({ react_attack: Number(refs.reactAttack.value) });
-});
-refs.reactRelease.addEventListener("input", () => {
-  refs.reactReleaseOut.value = `${Math.round(Number(refs.reactRelease.value))} ms`;
-  paintRange(refs.reactRelease);
-});
-refs.reactRelease.addEventListener("change", () => {
-  saveConfig({ react_release: Number(refs.reactRelease.value) });
-});
-refs.reactPunch.addEventListener("input", () => {
-  refs.reactPunchOut.value = `${(Number(refs.reactPunch.value) / 100).toFixed(1)}×`;
-  paintRange(refs.reactPunch);
-});
-refs.reactPunch.addEventListener("change", () => {
-  saveConfig({ react_punch: Number(refs.reactPunch.value) / 100 });
-});
-refs.reactProfile.addEventListener("change", () => {
-  renderProfileHint();
-  saveConfig({ react_profile: refs.reactProfile.value });
-});
-refs.autoLux.addEventListener("change", () => {
-  saveConfig({ auto_lux: refs.autoLux.checked });
-});
-refs.reactTarget.addEventListener("input", () => {
-  refs.reactTargetOut.value = refs.reactTarget.value;
-  paintRange(refs.reactTarget);
-});
-refs.reactTarget.addEventListener("change", () => {
-  saveConfig({ react_target: Number(refs.reactTarget.value) / 100 });
-});
-refs.luxTarget.addEventListener("input", () => {
-  refs.luxTargetOut.value = refs.luxTarget.value;
-});
-refs.luxTarget.addEventListener("change", () => {
-  saveConfig({ lux_target: Number(refs.luxTarget.value) });
-});
-refs.reactBands.addEventListener("change", (event) => {
-  const input = event.target.closest('input[type="color"]');
-  if (!input) return;
-  const colors = [...refs.reactBands.querySelectorAll('input[type="color"]')].map(
-    (swatch) => swatch.value,
-  );
-  saveConfig({ react_bands: colors });
-});
-refs.reactColorMode.addEventListener("change", () => {
-  saveConfig({ react_color_mode: refs.reactColorMode.value });
-  if (state.snapshot) {
-    syncReactionFields(state.snapshot, {
-      ...state.snapshot.config,
-      react_color_mode: refs.reactColorMode.value,
-    });
-  }
-});
-refs.reactColorA.addEventListener("change", () =>
-  saveConfig({ react_color_a: refs.reactColorA.value }),
-);
-refs.reactColorB.addEventListener("change", () =>
-  saveConfig({ react_color_b: refs.reactColorB.value }),
-);
-function saveEq() {
-  saveConfig({ react_eq: state.eq.bands });
-}
-refs.eqBandCount.addEventListener("change", () => {
-  const count = Number(refs.eqBandCount.value);
-  state.eq.bands = eqRemapBands(state.eq.bands, count);
-  state.eq.selected = Math.max(
-    0,
-    Math.min(state.eq.bands.length - 1, state.eq.selected),
-  );
-  // Send the full plan with the count so the server never extends the old
-  // centres positionally (which would duplicate the top band).
-  saveConfig({ react_eq_bands: count, react_eq: state.eq.bands });
-});
-refs.reactAuto.addEventListener("change", () => {
-  renderAutoHint(state.snapshot || {});
-  saveConfig({ react_auto: refs.reactAuto.value });
-});
-refs.reactActiveBands.addEventListener("change", () =>
-  saveConfig({ react_active_bands: refs.reactActiveBands.checked }),
-);
-refs.eqFaders.addEventListener("click", (event) => {
-  const solo = event.target.closest(".eq-band-solo");
-  if (solo) {
-    const index = Number(solo.dataset.index);
-    const band = state.eq.bands[index];
-    if (band) {
-      state.eq.selected = index;
+    const running = Boolean(state.snapshot?.session?.running);
+    if (event.code === "Space") {
+      event.preventDefault();
+      action(running ? "/api/stop" : "/api/start", {}, running ? "Ambilight stopped" : "Ambilight started");
+      return;
+    }
+    if (/^[1-9]$/.test(event.key)) {
+      const light = lights()[Number(event.key) - 1];
+      if (light) selectIp(light.ip);
+      return;
+    }
+    if (event.key.toLowerCase() === "s" && !event.ctrlKey && !event.metaKey) {
+      const band = currentBand();
+      if (!band) return;
+      event.preventDefault();
       band.solo = !band.solo;
-      updateEqBandDom(index);
-      saveEq();
-    }
-    return;
-  }
-  const column = event.target.closest(".eq-band");
-  if (!column) return;
-  state.eq.selected = Number(column.dataset.index);
-  updateEqBandDom(state.eq.selected);
-});
-refs.eqFaders.addEventListener("input", (event) => {
-  const fader = event.target.closest('input[type="range"]');
-  if (!fader) return;
-  const index = Number(fader.dataset.index);
-  const band = state.eq.bands[index];
-  if (!band) return;
-  state.eq.selected = index;
-  band.gain = Number(fader.value);
-  updateEqBandDom(index);
-});
-refs.eqFaders.addEventListener("change", (event) => {
-  const fader = event.target.closest('input[type="range"]');
-  if (fader) {
-    const band = state.eq.bands[Number(fader.dataset.index)];
-    if (band) {
-      band.gain = Number(fader.value);
-      saveEq();
-    }
-    return;
-  }
-  const lamp = event.target.closest("select.eq-band-lamp");
-  if (!lamp) return;
-  const band = state.eq.bands[Number(lamp.dataset.index)];
-  if (!band) return;
-  band.lamp = Number(lamp.value);
-  saveEq();
-});
-refs.eqFreq.addEventListener("input", () => {
-  const band = state.eq.bands[state.eq.selected];
-  if (!band) return;
-  const [low, high] = eqFreqBounds(state.eq.selected);
-  band.freq =
-    Math.round(
-      Math.max(low, Math.min(high, eqLogToFreq(refs.eqFreq.value))) * 10,
-    ) / 10;
-  refs.eqFreqOut.value = `${eqShortFreq(band.freq)} Hz`;
-  updateEqBandDom(state.eq.selected);
-});
-refs.eqFreq.addEventListener("change", saveEq);
-refs.eqQ.addEventListener("input", () => {
-  const band = state.eq.bands[state.eq.selected];
-  if (!band) return;
-  band.q = Number(refs.eqQ.value);
-  refs.eqQOut.value = Number(band.q).toFixed(1);
-  drawEq();
-});
-refs.eqQ.addEventListener("change", saveEq);
-refs.eqType.addEventListener("change", () => {
-  const band = state.eq.bands[state.eq.selected];
-  if (!band) return;
-  band.type = refs.eqType.value;
-  updateEqBandDom(state.eq.selected);
-  saveEq();
-});
-refs.eqSlope.addEventListener("change", () => {
-  const band = state.eq.bands[state.eq.selected];
-  if (!band) return;
-  band.slope = Number(refs.eqSlope.value) || 24;
-  refs.eqSlopeOut.value = String(band.slope);
-  updateEqBandDom(state.eq.selected);
-  saveEq();
-});
-refs.eqSolo.addEventListener("change", () => {
-  const band = state.eq.bands[state.eq.selected];
-  if (!band) return;
-  band.solo = refs.eqSolo.checked;
-  updateEqBandDom(state.eq.selected);
-  saveEq();
-});
-refs.eqGain.addEventListener("input", () => {
-  const band = state.eq.bands[state.eq.selected];
-  if (!band) return;
-  band.gain = Number(refs.eqGain.value);
-  refs.eqGainOut.value = `${Number(band.gain).toFixed(1)} dB`;
-  updateEqBandDom(state.eq.selected);
-});
-refs.eqGain.addEventListener("change", saveEq);
-refs.eqLamp.addEventListener("change", () => {
-  const band = state.eq.bands[state.eq.selected];
-  if (!band) return;
-  band.lamp = Number(refs.eqLamp.value);
-  updateEqBandDom(state.eq.selected);
-  saveEq();
-});
-
-function eqNodeAt(event) {
-  const plot = state.eq.plot;
-  if (!plot) return -1;
-  const rect = refs.eqCanvas.getBoundingClientRect();
-  const x = event.clientX - rect.left;
-  const y = event.clientY - rect.top;
-  let best = -1;
-  let bestDistance = 24;
-  state.eq.bands.forEach((band, index) => {
-    const distance = Math.hypot(
-      x - eqX(Number(band.freq), plot),
-      y - eqY(eqNodeGain(band, state.eq.bands), plot),
-    );
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      best = index;
+      renderEqControls();
+      drawEq();
+      scheduleEqSave(60);
     }
   });
-  return best;
-}
 
-function eqPointerGain(event) {
-  const plot = state.eq.plot;
-  if (!plot) return 0;
-  const rect = refs.eqCanvas.getBoundingClientRect();
-  const y = Math.max(plot.top, Math.min(plot.bottom, event.clientY - rect.top));
-  return Math.round(
-    (1 - ((y - plot.top) / (plot.bottom - plot.top)) * 2) * 18 * 2,
-  ) / 2;
-}
+  // ------------------------------------------------------------- lifecycle
 
-function eqPointerUpdate(event) {
-  const drag = state.eq.dragging;
-  const plot = state.eq.plot;
-  if (!drag || !plot) return;
-  const rect = refs.eqCanvas.getBoundingClientRect();
-  const x = Math.max(plot.left, Math.min(plot.right, event.clientX - rect.left));
-  const frequency = 20 * (20000 / 20) ** ((x - plot.left) / (plot.right - plot.left));
-  const band = state.eq.bands[drag.index];
-  if (!band) return;
-  const [low, high] = eqFreqBounds(drag.index);
-  // Keep the bands in frequency order so a drag never re-sorts the list and
-  // changes which lamp and colour the selected band owns.
-  band.freq = Math.round(Math.max(low, Math.min(high, frequency)) * 10) / 10;
-  // Move the gain by the pointer's vertical travel instead of snapping it to
-  // the absolute Y. The handle now rides the composite curve, so mapping the
-  // raw Y would make it jump on pointerdown and drift on a sideways drag.
-  const delta = eqPointerGain(event) - (drag.startPointerGain || 0);
-  band.gain = Math.max(
-    -18,
-    Math.min(18, Number(drag.startGain || 0) + delta),
-  );
-  updateEqBandDom(drag.index);
-}
-
-refs.eqCanvas.addEventListener("pointerdown", (event) => {
-  const index = eqNodeAt(event);
-  if (index < 0) return;
-  state.eq.selected = index;
-  state.eq.dragging = {
-    index,
-    pointerId: event.pointerId,
-    startGain: Number(state.eq.bands[index].gain) || 0,
-    startPointerGain: eqPointerGain(event),
-  };
-  capturePointer(refs.eqCanvas, event.pointerId);
-  updateEqBandDom(index);
-});
-refs.eqCanvas.addEventListener("pointermove", (event) => {
-  if (!state.eq.dragging) return;
-  eqPointerUpdate(event);
-});
-const endEqDrag = (event) => {
-  if (!state.eq.dragging) return;
-  releasePointer(refs.eqCanvas, event.pointerId);
-  state.eq.dragging = null;
-  saveEq();
-};
-refs.eqCanvas.addEventListener("pointerup", endEqDrag);
-refs.eqCanvas.addEventListener("pointercancel", endEqDrag);
-refs.samplingSelect.addEventListener("change", () =>
-  saveConfig({ sampling: refs.samplingSelect.value }),
-);
-refs.samplingFps.addEventListener("input", () => {
-  refs.samplingFpsOut.value = refs.samplingFps.value;
-});
-refs.samplingFps.addEventListener("change", () => {
-  const value = Number(refs.samplingFps.value);
-  if (value !== state.snapshot?.config.sampling_fps) saveConfig({ sampling_fps: value });
-});
-refs.samplingGrid.addEventListener("change", () => {
-  const value = Math.max(24, Math.min(240, Number(refs.samplingGrid.value) || 80));
-  refs.samplingGrid.value = String(value);
-  if (value !== state.snapshot?.config.sampling_grid) saveConfig({ sampling_grid: value });
-});
-refs.samplingBlock.addEventListener("change", () => {
-  const value = Number(refs.samplingBlock.value);
-  if (value !== state.snapshot?.config.sampling_block) saveConfig({ sampling_block: value });
-});
-refs.samplingCapture.addEventListener("change", () =>
-  saveConfig({ sampling_capture: refs.samplingCapture.value }),
-);
-refs.layoutSelect.addEventListener("change", () => saveConfig({ layout: refs.layoutSelect.value }));
-refs.brightness.addEventListener("input", () => {
-  refs.brightnessOut.value = refs.brightness.value;
-});
-refs.brightness.addEventListener("change", () => {
-  const value = Number(refs.brightness.value);
-  if (value !== state.snapshot?.config.brightness) saveConfig({ brightness: value });
-});
-refs.vibrance.addEventListener("input", () => {
-  refs.vibranceOut.value = refs.vibrance.value;
-});
-refs.vibrance.addEventListener("change", () => {
-  const value = Number(refs.vibrance.value) / 100;
-  if (value !== state.snapshot?.config.vibrance) saveConfig({ vibrance: value });
-});
-refs.whiteLeds.addEventListener("change", () => {
-  if (refs.whiteLeds.checked !== Boolean(state.snapshot?.config.white_leds)) {
-    saveConfig({ white_leds: refs.whiteLeds.checked });
-  }
-});
-refs.dryRun.addEventListener("change", () => {
-  if (refs.dryRun.checked !== Boolean(state.snapshot?.config.dry_run)) {
-    saveConfig({ dry_run: refs.dryRun.checked });
-  }
-});
-refs.clearLog.addEventListener("click", () => {
-  state.logFrom = state.snapshot ? state.snapshot.session.log.length : 0;
-  refs.log.textContent = "No activity yet.";
-});
-
-refs.targetSelect.addEventListener("change", () => {
-  if (state.snapshot) renderControl(state.snapshot);
-});
-refs.powerToggle.addEventListener("change", () => {
-  const on = refs.powerToggle.checked;
-  sendControl({ power: on }, `${targetName(state.snapshot)} ${on ? "on" : "off"}`);
-});
-refs.newRoomBtn.addEventListener("click", () => openRoomEditor(""));
-refs.roomSaveBtn.addEventListener("click", saveRoom);
-refs.roomCancelBtn.addEventListener("click", closeRoomEditor);
-refs.roomName.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") {
-    event.preventDefault();
-    saveRoom();
-  }
-  if (event.key === "Escape") closeRoomEditor();
-});
-refs.saveColorBtn.addEventListener("click", () => {
-  const value = normalizeHex(refs.controlHex.value);
-  if (!value) {
-    toast("Use a hex color like #ff8800.", true);
-    refs.controlHex.focus();
-    return;
-  }
-  const brightness = Number(refs.controlBrightness.value) || 100;
-  refs.controlColor.value = value;
-  refs.controlHex.value = value;
-  action(
-    "/api/color",
-    { hex: value, brightness },
-    `Saved ${value} · ${brightness}%`,
-    refs.saveColorBtn,
-  );
-});
-
-// The chart is hidden while Activity is closed, so it is measured again when
-// the card opens or the window changes size instead of waiting for a sample.
-refs.logCard.addEventListener("toggle", () => {
-  if (refs.logCard.open && state.snapshot) renderPerf(state.snapshot);
-});
-let perfResize = 0;
-window.addEventListener("resize", () => {
-  window.cancelAnimationFrame(perfResize);
-  perfResize = window.requestAnimationFrame(() => {
-    if (state.snapshot) renderPerfChart(state.snapshot.resources || {});
-    drawEq();
-  });
-});
-let dotClicks = [];
-const CRAZY_WINDOW = 3000;
-
-function tapDot() {
-  refs.statusDot.classList.remove("tap");
-  void refs.statusDot.offsetWidth;
-  refs.statusDot.classList.add("tap");
-}
-
-function crazyEasterEgg() {
-  const now = Date.now();
-  dotClicks = dotClicks.filter((stamp) => now - stamp < CRAZY_WINDOW);
-  dotClicks.push(now);
-  tapDot();
-  if (dotClicks.length < 3) return;
-  dotClicks = [];
-  const active = Boolean(state.snapshot?.crazy?.active);
-  const wasRunning = Boolean(state.snapshot?.session?.running);
-  const message = active
-    ? "Crazy mode stopped"
-    : wasRunning
-      ? "Crazy for 5 s — Ambilight resumes after"
-      : "Crazy for 5 s";
-  action("/api/crazy", { target: "all" }, message, refs.statusDot);
-}
-
-refs.statusDot.addEventListener("click", crazyEasterEgg);
-refs.statusDot.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" || event.key === " ") {
-    event.preventDefault();
-    crazyEasterEgg();
-  }
-});
-refs.controlBrightness.addEventListener("input", () => {
-  refs.controlBrightnessOut.value = refs.controlBrightness.value;
-});
-refs.controlBrightness.addEventListener("change", () => {
-  const value = Number(refs.controlBrightness.value);
-  sendControl({ brightness: value }, `Brightness ${value}%`);
-});
-refs.controlTemp.addEventListener("input", () => {
-  const value = Number(refs.controlTemp.value);
-  refs.controlTempOut.value = `${value} K`;
-  const hex = kelvinToHex(value);
-  refs.controlHex.value = hex;
-  refs.controlColor.value = hex;
-});
-refs.controlTemp.addEventListener("change", () => {
-  const value = Number(refs.controlTemp.value);
-  sendControl({ temp: value }, `White ${value} K`);
-});
-refs.controlColor.addEventListener("input", () => {
-  refs.controlHex.value = refs.controlColor.value;
-});
-refs.controlHex.addEventListener("input", () => {
-  const value = normalizeHex(refs.controlHex.value);
-  if (value) refs.controlColor.value = value;
-});
-refs.controlHex.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") {
-    event.preventDefault();
-    applyColor();
-  }
-});
-refs.applyColorBtn.addEventListener("click", applyColor);
-refs.applySceneBtn.addEventListener("click", () => applyWizScene());
-refs.controlSpeed.addEventListener("input", () => {
-  refs.controlSpeedOut.value = refs.controlSpeed.value;
-});
-refs.controlSpeed.addEventListener("change", () => {
-  if (refs.sceneSelect.options.length) applyWizScene(`Scene speed ${refs.controlSpeed.value}`);
-});
-refs.saveSceneBtn.addEventListener("click", async () => {
-  const name = refs.sceneName.value.trim();
-  if (!name) {
-    toast("Give the scene a name first.", true);
-    refs.sceneName.focus();
-    return;
-  }
-  const data = await action("/api/scene/save", { name }, `Saved “${name}”`, refs.saveSceneBtn);
-  if (data) refs.sceneName.value = "";
-});
-refs.sceneName.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") {
-    event.preventDefault();
-    refs.saveSceneBtn.click();
-  }
-});
-
-let quitArmed = false;
-let quitTimer = null;
-refs.quitBtn.addEventListener("click", async () => {
-  if (!quitArmed) {
-    quitArmed = true;
-    refs.quitBtn.textContent = "Confirm quit";
-    refs.quitBtn.classList.add("danger");
-    toast("Press Quit again to stop the sync and close the panel.");
-    quitTimer = window.setTimeout(() => {
-      quitArmed = false;
-      refs.quitBtn.textContent = "Quit";
-      refs.quitBtn.classList.remove("danger");
-    }, 5000);
-    return;
-  }
-  window.clearTimeout(quitTimer);
-  state.closed = true;
-  try {
-    await api("/api/quit");
-  } catch (_) {
-    /* the server may close the socket before answering */
-  }
-  window.clearInterval(state.poll);
-  stopMeter();
-  refs.statusDot.classList.remove("live");
-  refs.sessionPill.textContent = "closed";
-  refs.sessionPill.classList.remove("live");
-  refs.sessionDetail.textContent = "Panel closed.";
-  refs.offlineBanner.classList.add("hidden");
-  toast("Panel closed. Lights stop when the sync child exits.");
-});
-
-document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && !state.closed) refresh();
-});
-
-async function refresh() {
-  try {
-    const response = await fetch("/api/state", { cache: "no-store" });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    apply(await response.json());
-    refs.offlineBanner.classList.add("hidden");
-  } catch (error) {
+  function setOnline(online) {
+    if (state.online === online) return;
+    state.online = online;
     if (state.closed) return;
-    refs.statusDot.classList.remove("live");
-    refs.subtitle.textContent = "Panel connection lost";
-    refs.offlineBanner.classList.remove("hidden");
+    const banner = $("offlineBanner");
+    banner.textContent = "Connection to the panel lost — retrying…";
+    banner.classList.toggle("hidden", online);
   }
-}
 
-async function boot() {
-  const sliders = [
-    refs.brightness,
-    refs.vibrance,
-    refs.reactThreshold,
-    refs.reactAttack,
-    refs.reactRelease,
-    refs.reactPunch,
-    refs.controlBrightness,
-    refs.controlTemp,
-    refs.controlSpeed,
-    refs.samplingFps,
-  ];
-  for (const input of sliders) {
-    paintRange(input);
-    input.addEventListener("input", () => paintRange(input));
+  async function refresh() {
+    if (state.closed) return;
+    try {
+      const response = await fetch("/api/state", { cache: "no-store" });
+      if (!response.ok) throw new Error("offline");
+      const data = await response.json();
+      applySnapshot(data);
+      const before = state.perfAt;
+      pushPerf();
+      if (state.perfAt !== before && !document.hidden) drawPerf();
+      setOnline(true);
+    } catch (_) {
+      setOnline(false);
+    }
   }
-  bindScope();
-  bindKnobs();
-  await refresh();
-  state.poll = window.setInterval(() => {
-    if (!document.hidden && !state.closed) refresh();
-  }, 1200);
-}
 
-boot();
+  async function meterTick() {
+    if (state.closed || document.hidden) return;
+    try {
+      const response = await fetch("/api/meter", { cache: "no-store" });
+      if (!response.ok) return;
+      const data = await response.json();
+      state.meter = {
+        at: Number(data.at) || Date.now() / 1000,
+        active: Boolean(data.active),
+        db: Number.isFinite(data.db) ? data.db : null,
+        rms: Number.isFinite(data.rms) ? data.rms : null,
+        peak: Number.isFinite(data.peak) ? data.peak : null,
+        ceiling: Number.isFinite(data.ceiling) ? data.ceiling : -6,
+        bands: Array.isArray(data.bands) ? data.bands : [],
+      };
+      updateSpec();
+      updateMeters();
+      updateDynamicsReadout();
+      updateMapper();
+      drawScope();
+    } catch (_) {
+      /* the next tick retries */
+    }
+  }
+
+  let resizeTimer = 0;
+  function scheduleCanvasRedraw() {
+    window.clearTimeout(resizeTimer);
+    resizeTimer = window.setTimeout(() => {
+      drawEq();
+      drawScope();
+      drawPerf();
+    }, 140);
+  }
+
+  function bindGlobal() {
+    bindBrowser();
+    bindScenes();
+    bindColors();
+    bindTransport();
+    bindLook();
+    bindInspector();
+    bindMixer();
+    bindDevices();
+
+    // The status square keeps the old hidden crazy trigger: three taps inside
+    // three seconds. It is intentionally undocumented in the panel copy.
+    let dotClicks = [];
+    const CRAZY_WINDOW = 3000;
+    const tapDot = () => {
+      const dot = $("statusDot");
+      dot.classList.remove("tap");
+      void dot.offsetWidth;
+      dot.classList.add("tap");
+    };
+    const crazyEasterEgg = () => {
+      const now = Date.now();
+      dotClicks = dotClicks.filter((stamp) => now - stamp < CRAZY_WINDOW);
+      dotClicks.push(now);
+      tapDot();
+      if (dotClicks.length < 3) return;
+      dotClicks = [];
+      const active = Boolean(state.snapshot?.crazy?.active);
+      const wasRunning = Boolean(state.snapshot?.session?.running);
+      const message = active
+        ? "Crazy mode stopped"
+        : wasRunning
+          ? "Crazy for 5 s — Ambilight resumes after"
+          : "Crazy for 5 s";
+      action("/api/crazy", { target: "all" }, message, $("statusDot"));
+    };
+    on("statusDot", "click", crazyEasterEgg);
+    on("statusDot", "keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        crazyEasterEgg();
+      }
+    });
+  }
+
+  function boot() {
+    bindGlobal();
+    paintColors();
+    renderLook();
+    refresh();
+    window.setInterval(refresh, 1400);
+    window.setInterval(meterTick, 180);
+    window.addEventListener("resize", scheduleCanvasRedraw);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) refresh();
+    });
+    window.addEventListener("online", refresh);
+  }
+
+  boot();
+})();

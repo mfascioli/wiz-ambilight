@@ -1,0 +1,16 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Ableton mockup · mobile 390</title></head>
+<body style="margin:0;background:#09090a">
+<iframe id="app" src="ableton-mockup.html" title="Ableton restructure mockup" style="display:block;width:390px;height:800px;border:0"></iframe>
+<script>
+  const frame = document.getElementById("app");
+  frame.addEventListener("load", () => {
+    const doc = frame.contentDocument;
+    const fit = () => { frame.style.height = Math.max(600, doc.documentElement.scrollHeight) + "px"; };
+    fit();
+    window.setTimeout(fit, 300);
+  });
+</script>
+</body>
+</html>

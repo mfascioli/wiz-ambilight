@@ -1,14 +1,14 @@
-"""The panel must keep the mpv-config design language.
+"""The panel must keep the Ableton-inspired control-surface language.
 
-Tokens taken from https://github.com/mfascioli/mpv-config:
+The shell follows the reviewed mockup in
+``docs/mockups/ableton-restructure/``: a dark neutral rack with an amber value
+colour and a teal signal path. Groups replaced rooms; the EQ, Dynamics and
+Mapper are fixed rack devices in one horizontal chain at the base of the screen,
+and the browser, session board, inspector and mixer all stay on one screen.
 
-    fill    #FCBE11
-    outline #1F1F1F at 1.5
-    shadow  #33000000 at 1 px
-    type    Merriweather Bold 700
-
-These tests are the contract: if a future restyle turns the panel back into a
-generic purple dashboard, CI fails.
+These tests are the contract. They allow a restyle, but not a return to a
+generic card dashboard, a Rooms workflow, or an EQ that only pretends to be
+draggable.
 """
 
 import re
@@ -19,18 +19,19 @@ ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
 CSS = (WEB / "style.css").read_text(encoding="utf-8")
 HTML = (WEB / "index.html").read_text(encoding="utf-8")
+JS = (WEB / "app.js").read_text(encoding="utf-8")
 WEBUI = (ROOT / "webui.py").read_text(encoding="utf-8")
 CORE = (ROOT / "mpv_ambilight.py").read_text(encoding="utf-8")
 LUA = (ROOT / "lua" / "wiz_ambilight.lua").read_text(encoding="utf-8")
 
 
 def root_tokens():
-    block = re.search(r":root\s*\{(.*?)\}", CSS, re.S)
-    if block is None:
-        raise AssertionError("style.css has no :root token block")
     tokens = {}
-    for name, value in re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", block.group(1)):
-        tokens[name] = value.strip()
+    for block in re.findall(r":root\s*\{(.*?)\}", CSS, re.S):
+        for name, value in re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", block):
+            tokens[name] = value.strip()
+    if not tokens:
+        raise AssertionError("style.css has no :root token block")
     return tokens
 
 
@@ -38,14 +39,31 @@ TOKENS = root_tokens()
 
 
 class PaletteTests(unittest.TestCase):
-    def test_amber_is_the_mpv_config_amber(self):
+    def test_amber_is_the_value_colour(self):
         self.assertEqual(TOKENS["--amber"].lower(), "#fcbe11")
 
-    def test_outline_is_the_mpv_config_outline(self):
-        self.assertEqual(TOKENS["--line"].lower(), "#1f1f1f")
+    def test_teal_marks_the_signal_path(self):
+        self.assertEqual(TOKENS["--teal"].lower(), "#2dd4bf")
 
-    def test_shadow_uses_the_mpv_config_argb(self):
+    def test_neutrals_are_ableton_dark(self):
+        for name, value in (
+            ("--bg", "#09090a"),
+            ("--app", "#0d0d0e"),
+            ("--panel", "#141415"),
+            ("--panel-2", "#1a1a1c"),
+            ("--well", "#0f0f10"),
+        ):
+            with self.subTest(token=name):
+                self.assertEqual(TOKENS[name].lower(), value)
+
+    def test_outline_and_shadow_keep_the_mpv_config_roots(self):
+        self.assertEqual(TOKENS["--line"].lower(), "#1f1f1f")
         self.assertIn("33000000", TOKENS["--shadow"].lower())
+
+    def test_radius_stays_near_square(self):
+        radius = int(re.search(r"(-?\d+)px", TOKENS["--radius"]).group(1))
+        self.assertLessEqual(radius, 2)
+        self.assertNotIn("border-radius: 999px", CSS)
 
     def test_old_purple_theme_is_gone(self):
         legacy = (
@@ -64,14 +82,18 @@ class PaletteTests(unittest.TestCase):
                 self.assertNotIn(color, CSS.lower())
 
     def test_every_css_variable_is_defined(self):
+        # A few custom properties are written per element by the panel at
+        # runtime (colours, knob turn, fader position); everything else must
+        # live in :root.
+        dynamic = {"--c", "--turn", "--pos", "--live-angle", "--a"}
         defined = set(TOKENS)
         used = set(re.findall(r"var\((--[\w-]+)", CSS))
-        self.assertEqual(used - defined, set())
+        self.assertEqual(used - defined - dynamic, set())
 
 
 class TypographyTests(unittest.TestCase):
     def test_display_type_is_merriweather(self):
-        self.assertIn("Merriweather", TOKENS["--font-display"])
+        self.assertIn("Merriweather", TOKENS["--display"])
 
     def test_font_is_declared_and_served_from_the_panel(self):
         self.assertIn('font-family: "Merriweather"', CSS)
@@ -89,481 +111,501 @@ class TypographyTests(unittest.TestCase):
 
     def test_ui_labels_use_tracked_uppercase(self):
         self.assertIn("text-transform: uppercase", CSS)
-        self.assertIn("letter-spacing: .09em", CSS)
+        self.assertIn("letter-spacing: .14em", CSS)
+        self.assertIn("--mono", TOKENS)
+        self.assertIn("--ui", TOKENS)
 
 
-class HudTests(unittest.TestCase):
-    def test_hud_is_square_not_rounded(self):
-        radius = int(re.search(r"(-?\d+)px", TOKENS["--radius"]).group(1))
-        self.assertLessEqual(radius, 2)
-        self.assertNotIn("border-radius: 999px", CSS)
+class ShellTests(unittest.TestCase):
+    def test_app_is_a_transport_workspace_device_chain_and_mixer(self):
+        self.assertIn("grid-template-rows: 52px minmax(0, 1fr) 220px 198px", CSS)
+        self.assertIn("grid-template-columns: 248px minmax(0, 1fr) 300px", CSS)
+        for node in ('class="transport"', 'class="workspace"', 'class="devices"', 'class="mixer panel"'):
+            with self.subTest(node=node):
+                self.assertIn(node, HTML)
+        self.assertLess(HTML.index('class="transport"'), HTML.index('class="workspace"'))
+        self.assertLess(HTML.index('</main>'), HTML.index('class="devices"'))
+        self.assertLess(HTML.index('class="devices"'), HTML.index('class="mixer panel"'))
 
-    def test_charcoal_hud_grid(self):
-        self.assertIn("background-size: 72px 72px", CSS)
-        self.assertGreaterEqual(CSS.count("linear-gradient"), 2)
+    def test_device_chain_is_horizontal_at_the_base(self):
+        devices = CSS[CSS.index(".devices {"):CSS.index(".device {")]
+        self.assertIn("grid-auto-flow: column", devices)
+        self.assertIn("overflow-x: auto", devices)
+        self.assertIn("minmax(480px", devices)
+        self.assertNotIn("grid-template-rows: 238px", devices)
+        self.assertIn("grid-template-rows: minmax(0, 1fr)", CSS)
 
-    def test_cards_have_amber_bracket_corners(self):
-        shared = re.search(r"\.card::before,\s*\.card::after\s*\{([^}]*)\}", CSS, re.S)
-        self.assertIsNotNone(shared)
-        self.assertIn("border-color: var(--amber)", shared.group(1))
-        for corner in (
-            ".card::before { top: -1px; left: -1px; border-width: 1px 0 0 1px; }",
-            ".card::after { right: -1px; bottom: -1px; border-width: 0 1px 1px 0; }",
-        ):
-            with self.subTest(corner=corner):
-                self.assertIn(corner, CSS)
-
-
-class StructureTests(unittest.TestCase):
-    def test_sections_are_numbered_in_reading_order(self):
-        # Two independent stacks: Session and Look on the left, Direct control
-        # on the right. The DOM order is the reading order, and a short Session
-        # never stretches to match a tall Direct control.
-        pairs = re.findall(
-            r'<span class="step">(\d\d)</span>\s*<h2>([^<]+)</h2>', HTML
-        )
-        self.assertEqual(
-            pairs,
-            [
-                ("01", "Lights"),
-                ("02", "Session"),
-                ("03", "Look"),
-                ("04", "Direct control"),
-                ("05", "Activity"),
-            ],
-        )
-        self.assertIn('<div class="pair">', HTML)
-        self.assertEqual(HTML.count('class="pair-col"'), 2)
-        self.assertIn("align-content: start", CSS)
-        for area in (".session-card", ".control-card", ".look-card", ".scenes-card"):
-            with self.subTest(gone=area):
-                self.assertNotIn(f"{area} {{ grid-area:", CSS)
-        self.assertNotIn("grid-template-rows: repeat(2, minmax(0, 1fr))", CSS)
-        # A collapsed card keeps its natural height instead of a tall shell.
-        self.assertIn("align-items: start", CSS)
-
-    def test_the_panel_opens_without_a_quick_start_strip(self):
-        self.assertNotIn("quickstart", HTML)
-        self.assertNotIn("quick-step", HTML)
-        self.assertIn("Each bulb copies one", HTML)
-        self.assertLess(HTML.index("lights-card"), HTML.index("session-card"))
-
-    def test_sections_can_collapse(self):
-        for card in ("lights-card", "session-card", "control-card", "log-card"):
-            with self.subTest(card=card):
-                self.assertRegex(HTML, r'<details class="card %s"' % card)
-        # Direct control and the activity console are not the normal path.
-        self.assertNotRegex(HTML, r'<details class="card control-card"[^>]* open')
-        self.assertNotRegex(HTML, r'<details class="card log-card"[^>]* open')
-
-    def test_zones_are_explained_visually(self):
-        # The separate Zone map column is gone; the per-light preview remains
-        # where the zone is actually chosen.
-        self.assertNotIn("What a zone samples", HTML)
-        self.assertNotIn("zone-panel", HTML)
-        self.assertNotIn("zone-panel", CSS)
-        self.assertNotIn("renderMapping", (WEB / "app.js").read_text(encoding="utf-8"))
-        self.assertIn("zone-preview", CSS)
-        self.assertIn("data-zone", CSS)
-        self.assertIn('"zone-preview"', (WEB / "app.js").read_text(encoding="utf-8"))
-        for label in ("left edge", "right edge", "left third", "middle third", "right third"):
-            with self.subTest(label=label):
-                self.assertIn(label, (WEB / "app.js").read_text(encoding="utf-8"))
-        self.assertNotIn("top-left", (WEB / "app.js").read_text(encoding="utf-8"))
-
-    def test_crazy_is_a_short_hidden_burst(self):
-        self.assertNotIn("crazyBtn", HTML)
-        self.assertNotIn("Crazy 20", HTML)
-        js = (WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn("crazyEasterEgg", js)
-        self.assertIn("CRAZY_WINDOW = 3000", js)
-        self.assertIn("CRAZY_SECONDS = 5.0", WEBUI)
-        self.assertIn("dimming", WEBUI)
-
-    def test_sampling_profiles_are_selectable(self):
+    def test_transport_has_stop_play_attach_and_perf(self):
         for control in (
-            "samplingSelect",
-            "samplingManual",
-            "samplingFps",
-            "samplingGrid",
-            "samplingBlock",
-            "samplingCapture",
+            "statusDot",
+            "syncLabel",
+            "syncMeta",
+            "playBtn",
+            "stopBtn",
+            "modeTag",
+            "mediaName",
+            "cpuVal",
+            "ramVal",
+            "udpVal",
+            "versionBadge",
+            "demoBadge",
+            "quitBtn",
         ):
             with self.subTest(control=control):
                 self.assertIn(f'id="{control}"', HTML)
-        js = (WEB / "app.js").read_text(encoding="utf-8")
-        for label in ("Auto — follows the video size", "Lean", "Balanced", "Quality", "Manual"):
-            with self.subTest(label=label):
-                self.assertIn(label, js)
-        self.assertIn("SAMPLING_PROFILES", CORE)
-        self.assertIn("--sampling", CORE)
+        self.assertIn('title="Stop sync"', HTML)
+        self.assertIn('title="Start sync"', HTML)
+        self.assertLess(HTML.index('id="stopBtn"'), HTML.index('id="playBtn"'))
 
-    def test_reactions_are_grouped_by_source(self):
-        self.assertIn('id="reactSelect"', HTML)
-        self.assertIn('id="reactHint"', HTML)
-        js = (WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn("fillReactionSelect", js)
-        self.assertIn('"optgroup"', js)
-        self.assertIn("reactSelect", js)
-        self.assertIn("reaction_groups", js)
-        for mode in ("equalize", "cut", "motion", "duotone", "beat", "vu"):
-            with self.subTest(mode=mode):
-                self.assertIn(f'"{mode}"', CORE)
-        self.assertIn("AUDIO_REACTIONS", CORE)
-        self.assertIn("--react", CORE)
-        # The Reaction control lives inside Preset; the three-column contract
-        # itself must not grow a fourth column.
-        preset = HTML.index('class="look-col"')
-        self.assertLess(preset, HTML.index('id="reactSelect"'))
-        self.assertLess(HTML.index('id="reactSelect"'), HTML.index("sampleStage"))
-        self.assertEqual(HTML.count('class="look-col"'), 3)
-
-    def test_reaction_leads_and_the_style_bundle_is_named_for_what_it_does(self):
-        # The reaction (what the bulbs do) opens the column. The style bundle
-        # follows the whole reaction group, and its label names capture/fade
-        # instead of repeating the column title.
-        self.assertLess(HTML.index('id="reactSelect"'), HTML.index('id="reactBands"'))
-        self.assertLess(HTML.index('id="reactBands"'), HTML.index('id="styleSelect"'))
-        self.assertLess(HTML.index('id="styleSelect"'), HTML.index('id="brightness"'))
-        self.assertIn("Capture &amp; fade preset", HTML)
-        self.assertIn(
-            "One coherent starting point for capture, fade, edge, color and send.",
-            HTML,
-        )
-        self.assertNotIn("Style preset", HTML)
-        self.assertIn(
-            '<span class="look-col-src">reaction + style</span>', HTML
-        )
-
-    def test_reaction_granularity_stays_inside_preset(self):
-        js = (WEB / "app.js").read_text(encoding="utf-8")
-        # Strength, profile, target and the audio color source are Preset
-        # fields, not new columns or cards.
-        for control in (
-            'id="reactAmount"',
-            'id="reactProfile"',
-            'id="reactTarget"',
-            'id="reactBands"',
-            'id="reactColorMode"',
-            'id="reactColorA"',
-            'id="reactColorB"',
-        ):
+    def test_browser_has_four_tabs_and_a_search_field(self):
+        for tab in ("lights", "groups", "scenes", "colors"):
+            with self.subTest(tab=tab):
+                self.assertIn(f'data-tab="{tab}"', HTML)
+                self.assertIn(f'data-panel="{tab}"', HTML)
+        for control in ("search", "scanBtn", "browseBtn", "browserClose", "browserCount"):
             with self.subTest(control=control):
-                self.assertIn(control, HTML)
-        self.assertLess(HTML.index('id="reactSelect"'), HTML.index('id="reactAmount"'))
-        self.assertLess(HTML.index('id="reactAmount"'), HTML.index("sampleStage"))
-        self.assertLess(HTML.index('id="reactBands"'), HTML.index("sampleStage"))
-        self.assertIn("syncReactionFields", js)
-        self.assertIn("fillProfileSelect", js)
-        self.assertIn("buildBandInputs", js)
-        self.assertIn("buildColorModeSelect", js)
-        self.assertIn("react_profile", js)
-        self.assertIn("react_bands", js)
-        self.assertIn("react_color_mode", js)
-        self.assertIn("react_color_a", js)
-        self.assertIn("react_color_b", js)
-        self.assertEqual(HTML.count('class="look-col"'), 3)
+                self.assertIn(f'id="{control}"', HTML)
+        self.assertIn("Search lights, groups, scenes", HTML)
 
-    def test_audio_dynamics_strip_lives_below_the_look_columns(self):
-        js = (WEB / "app.js").read_text(encoding="utf-8")
-        for control in (
-            'id="dynamicsPanel"',
-            'id="vuMeter"',
-            'id="reactDynamics"',
-            'id="reactThreshold"',
-            'id="reactAttack"',
-            'id="reactRelease"',
-            'id="reactPunch"',
-            'id="reactAuto"',
-            'id="reactAutoHint"',
-            'id="thresholdKnob"',
-            'class="knob-meter"',
-            'class="knob-gate"',
-            'class="knob-dot"',
-        ):
+    def test_session_board_is_scenes_by_groups_by_bulbs(self):
+        for control in ("sceneBoard", "sceneStatus", "captureSceneBtn", "stopScenes"):
             with self.subTest(control=control):
-                self.assertIn(control, HTML)
-        # The strip is full-width, after the three columns and outside the
-        # manual sampling grid: not a fourth column and not a second card.
-        self.assertIn('class="dynamics-strip hidden" id="dynamicsPanel"', HTML)
-        self.assertLess(HTML.index("sampleStage"), HTML.index('id="dynamicsPanel"'))
-        self.assertLess(HTML.index('id="dynamicsPanel"'), HTML.index('id="samplingManual"'))
-        self.assertLess(HTML.index('id="vuMeter"'), HTML.index('id="samplingManual"'))
-        # Auto release shapes the light envelope, not the EQ, so the select
-        # lives inside the dynamics strip and never in the EQ header.
-        self.assertLess(HTML.index('id="dynamicsPanel"'), HTML.index('id="reactAuto"'))
-        self.assertLess(HTML.index('id="reactAuto"'), HTML.index('id="eqPanel"'))
-        self.assertIn("renderAutoHint", js)
-        eq_head = HTML[HTML.index('class="eq-head"'):HTML.index('id="eqCanvas"')]
-        self.assertNotIn('id="reactAuto"', eq_head)
-        # Dynamics controls are round knobs over hidden range inputs, not the
-        # old column of sliders.
-        for control in ("reactThreshold", "reactAttack", "reactRelease", "reactPunch"):
-            with self.subTest(control=control):
-                self.assertRegex(
-                    HTML,
-                    r'id="%s" class="knob-input" type="range"' % control,
-                )
-        self.assertNotIn('id="vuField"', HTML)
-        self.assertNotIn('id="reactThresholdField"', HTML)
-        # The threshold input, the dial and the live ring share the same
-        # −36…0 dB scale, so the minimum sits at the left end.
-        self.assertIn('id="reactThreshold" class="knob-input" type="range" min="-36"', HTML)
-        self.assertNotIn('data-scale-min', HTML)
-        self.assertIn('value="-18"', HTML)
-        # The live readout and the timeline are about light drive, not "over".
-        self.assertIn("LIGHT 0%", HTML)
-        self.assertIn("Red hangs from the top = light drive", HTML)
-        self.assertIn("Punch: how hard hits above the threshold drive the bulbs.", HTML)
-        self.assertNotIn("Dynamics preset", HTML)
-        self.assertIn("syncDynamicsFields", js)
-        self.assertIn("buildAutoRelease", js)
-        self.assertIn("drawTimeline", js)
-        self.assertIn("bindScope", js)
-        self.assertIn("bindKnobs", js)
-        self.assertIn("thresholdFromPointer", js)
-        self.assertIn("activationLevel", js)
-        self.assertIn("renderLightReadout", js)
-        self.assertIn("updateThresholdRing", js)
-        # A preset must write the prefixed config keys, not its short labels.
-        self.assertIn("react_threshold: preset.threshold", js)
-        self.assertIn("react_punch: preset.punch", js)
-        self.assertIn("LIGHT ${percent}%", js)
-        self.assertIn('SCOPE_MIN_DB = -36', js)
-        self.assertIn('KNOB_MIN_DB = -36', js)
-        self.assertIn("AUDIO_WINDOW_DB", CORE)
-        self.assertIn('"ceiling"', WEBUI)
-        self.assertIn('"window"', WEBUI)
-        self.assertIn("/api/meter", js)
-        self.assertIn("/api/meter", WEBUI)
-        self.assertIn("AUDIO_PRESETS", CORE)
-        self.assertIn(".dynamics-strip", CSS)
-        self.assertIn(".knob-dial", CSS)
-        self.assertIn(".knob-input", CSS)
-        self.assertIn(".knob-meter", CSS)
-        self.assertIn(".knob-gate", CSS)
-        self.assertIn(".knob-dot", CSS)
-        self.assertIn(".knob.hot .knob-meter", CSS)
-        self.assertIn("#vuMeter", CSS)
-        self.assertEqual(HTML.count('class="look-col"'), 3)
+                self.assertIn(f'id="{control}"', HTML)
+        board = JS[JS.index("function renderSessionBoard"):JS.index("function renderQuickScenes")]
+        for token in ("group-head", "group-clip", "scene-cell name", "GRP"):
+            with self.subTest(token=token):
+                self.assertIn(token, board)
+        self.assertIn("scenes × groups × bulbs", HTML)
 
-    def test_eq_strip_lives_below_the_dynamics_strip(self):
-        js = (WEB / "app.js").read_text(encoding="utf-8")
-        for control in (
-            'id="eqPanel"',
-            'id="eqBandCount"',
-            'id="eqCanvas"',
-            'id="eqFaders"',
-            'id="eqSummary"',
-            'id="reactActiveBands"',
-            'id="eqFreq"',
-            'id="eqQ"',
-            'id="eqGain"',
-            'id="eqLamp"',
-            'id="eqType"',
-            'id="eqSlope"',
-            'id="eqSolo"',
-        ):
-            with self.subTest(control=control):
-                self.assertIn(control, HTML)
-        # A second full-width strip, after dynamics and outside the columns.
-        self.assertIn('class="eq-strip hidden" id="eqPanel"', HTML)
-        self.assertLess(HTML.index('id="dynamicsPanel"'), HTML.index('id="eqPanel"'))
-        self.assertLess(HTML.index('id="eqPanel"'), HTML.index('id="samplingManual"'))
-        self.assertEqual(HTML.count('class="look-col"'), 3)
-        # The frequency slider is logarithmic: 0…1000 maps onto 20 Hz…20 kHz.
-        self.assertIn('id="eqFreq" type="range" min="0" max="1000"', HTML)
-        for name in (
-            "drawEq",
-            "buildEqFaders",
-            "syncEqFields",
-            "eqCurveGain",
-            "eqBandGain",
-            "buildEqType",
-            "buildEqSlope",
-            "eqTypeShort",
-            "eqUsesSlope",
-            "eqFreqToLog",
-            "eqLogToFreq",
-        ):
-            with self.subTest(name=name):
-                self.assertIn(name, js)
-        self.assertIn("react_eq", js)
-        self.assertIn("react_eq_bands", js)
-        self.assertIn("react_auto", js)
-        self.assertIn("react_active_bands", js)
-        # Low cut removes the low end (a high-pass stage) and High cut removes
-        # the top end (a low-pass stage), while the stored ids stay unchanged.
-        self.assertIn('label: "Low cut"', js)
-        self.assertIn('label: "High cut"', js)
-        self.assertIn('highpass: "LOCUT"', js)
-        self.assertIn('lowpass: "HICUT"', js)
-        # A band handle rides the composite curve and drags by pointer travel,
-        # so the dot, the line and the fader move together instead of the node
-        # floating above a Low/High cut or an overlapping band.
-        self.assertIn("function eqNodeGain", js)
-        self.assertIn("eqY(eqNodeGain(band, bands), plot)", js)
-        self.assertIn("eqY(eqNodeGain(band, state.eq.bands), plot)", js)
-        self.assertIn("function eqPointerGain", js)
-        self.assertIn("startPointerGain", js)
-        self.assertIn("requestAnimationFrame", js)
-        self.assertIn(".eq-strip", CSS)
-        self.assertIn(".eq-faders", CSS)
-        self.assertIn(".eq-detail", CSS)
-        self.assertIn(".eq-band-solo", CSS)
-        self.assertIn(".eq-band-shape", CSS)
-        self.assertIn("#eqCanvas", CSS)
-        for constant in (
-            "MAX_BANDS",
-            "MIN_BANDS",
-            "DEFAULT_EQ_BANDS",
-            "BAND_COLOR_PALETTE",
-            "AUTO_MODES",
-            "ACTIVE_MARGIN_DB",
-            "EQ_BAND_TYPES",
-            "EQ_SLOPES",
-            "EQ_DEFAULT_SLOPE",
-        ):
-            with self.subTest(constant=constant):
-                self.assertIn(constant, CORE)
-        self.assertIn("eq_splits", CORE)
-        self.assertIn('"eq_limits"', WEBUI)
-        self.assertIn('"auto_modes"', WEBUI)
-        self.assertIn('"lamps"', WEBUI)
-
-    def test_vibrance_stays_inside_preset(self):
-        js = (WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn('id="vibrance"', HTML)
-        self.assertIn('id="vibranceOut"', HTML)
-        self.assertLess(HTML.index('id="brightness"'), HTML.index('id="vibrance"'))
-        self.assertLess(HTML.index('id="vibrance"'), HTML.index("sampleStage"))
-        self.assertIn("config.vibrance", js)
-        self.assertIn("vibrance: value", js)
-        self.assertIn('"vibrance"', WEBUI)
-        self.assertIn("--vibrance", CORE)
-        self.assertEqual(HTML.count('class="look-col"'), 3)
-
-    def test_white_leds_switch_sits_with_the_send_controls(self):
-        js = (WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn('id="whiteLeds"', HTML)
-        self.assertLess(HTML.index('id="sendStage"'), HTML.index('id="whiteLeds"'))
-        self.assertLess(HTML.index('id="whiteLeds"'), HTML.index('id="dryRun"'))
-        self.assertIn("white_leds", js)
-        self.assertIn('"white_leds"', WEBUI)
-        self.assertIn("--white-leds", CORE)
-        self.assertIn("white_led_params", CORE)
-
-    def test_band_color_swatches_keep_the_hairline_language(self):
-        self.assertIn(".band-colors", CSS)
-        self.assertIn(".band-color", CSS)
-        # Five equal slots, a real color input, and no new radius token.
-        self.assertIn("grid-template-columns: repeat(5, minmax(0, 1fr))", CSS)
-        self.assertIn('input[type="color"]', CSS)
-
-    def test_lights_can_be_forgotten(self):
-        js = (WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn("/api/light/delete", js)
-        self.assertIn("Forget this light", js)
-        self.assertIn("def delete_light", WEBUI)
-
-    def test_look_reads_as_three_flat_columns(self):
-        # Preset, sample and send share the width in three equal columns.
-        # Values are flat key/value rows, not nested boxes.
-        self.assertIn('class="look-cols"', HTML)
-        self.assertEqual(HTML.count('class="look-col"'), 3)
-        for stage in ("sampleStage", "colorStage", "sendStage"):
+    def test_device_rack_is_eq_comp_mapper_in_order(self):
+        order = [
+            HTML.index('id="eqDevice"'),
+            HTML.index('id="compDevice"'),
+            HTML.index('id="mapperDevice"'),
+        ]
+        self.assertEqual(order, sorted(order))
+        for title in ("EQ", "DYNAMICS", "MAPPER", ">01<", ">02<", ">03<"):
+            with self.subTest(title=title):
+                self.assertIn(title, HTML)
+        for stage in ("01 · EQ", "02 · Dynamics", "03 · Mapper"):
             with self.subTest(stage=stage):
-                self.assertIn(f'id="{stage}"', HTML)
-                self.assertRegex(HTML, r'class="kv" id="%s"' % stage)
-        self.assertIn("A sampling preset can only lower the read rate", HTML)
-        self.assertIn('id="layoutHint"', HTML)
-        js = (WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn("Edge band", js)
-        self.assertIn("function renderStage", js)
-        self.assertIn('"kv-row"', js)
-        for label in ("Frame", "Columns", "Avg pixels", "Saturation", "Brightness"):
-            with self.subTest(label=label):
-                self.assertIn(f'["{label}"', js)
-        for gone in ("stage-row", "stage-list", "class=\"signal", "span-2", "look-grid"):
-            with self.subTest(gone=gone):
-                self.assertNotIn(gone, HTML)
-                self.assertNotIn(gone, js)
-        for gone in ("styleHint", "samplingHint", "SAMPLING_HINTS", "styleSpec", "samplingSpec", "renderSpec"):
-            with self.subTest(gone=gone):
-                self.assertNotIn(gone, js)
-                self.assertNotIn(gone, HTML)
+                self.assertIn(stage, HTML)
+        for power in ("eqPower", "compPower"):
+            with self.subTest(power=power):
+                self.assertIn(f'id="{power}"', HTML)
+        mapper = HTML[HTML.index('id="mapperDevice"'):HTML.index('</article>', HTML.index('id="mapperDevice"'))]
+        self.assertIn("READ ONLY", mapper)
+        self.assertIn("power static", mapper)
+        eq = HTML[HTML.index('id="eqDevice"'):HTML.index('</article>', HTML.index('id="eqDevice"'))]
+        self.assertLess(eq.index('id="bandDetail"'), eq.index('class="eq-main'))
+        self.assertNotIn("dev-sub", eq)
+        self.assertNotIn("eqModeTag", eq)
 
-    def test_activity_has_one_performance_chart(self):
-        # One frame, three unit lanes and five colored series: mpv and the
-        # panel each get a CPU and a RAM line, plus the WiZ UDP rate.
-        self.assertIn('id="perfSvg"', HTML)
-        self.assertIn('id="perfLegend"', HTML)
-        self.assertIn('id="perfMeta"', HTML)
-        self.assertIn('class="perf"', HTML)
-        self.assertNotIn('class="spark"', HTML)
-        self.assertNotIn('class="resources"', HTML)
-        js = (WEB / "app.js").read_text(encoding="utf-8")
-        for series in ("mpvCpu", "wizCpu", "mpvRam", "wizRam", "udp"):
-            with self.subTest(series=series):
-                self.assertIn(series, js)
-        self.assertIn("PERF_LANES", js)
-        self.assertIn("renderPerfChart", js)
-        # Idle UDP is a dash and a running dry run says so instead of showing a
-        # zero as if datagrams were flowing.
-        self.assertIn("dry run", js)
-        for key in ("cpu_mpv", "ram_mpv", "cpu_wiz", "ram_wiz", "udp_kbps", "cores"):
-            with self.subTest(key=key):
-                self.assertIn(key, WEBUI)
-        # The Lua state file carries mpv's pid so attach mode can sample it.
-        self.assertIn('get_property_native("pid")', LUA)
-        self.assertIn("stats-", CORE)
+    def test_the_chain_is_not_repeated_in_the_mixer(self):
+        mixer = HTML[HTML.index('class="mixer panel"'):]
+        self.assertNotIn("EQ → COMP → MAPPER", mixer)
 
-    def test_power_is_a_direct_control_switch_and_rooms_target_lights(self):
+    def test_inspector_keeps_bulb_look_and_activity(self):
+        self.assertIn('class="panel bulb-panel"', HTML)
+        self.assertIn('class="panel look-panel"', HTML)
+        self.assertIn('class="panel perf-panel"', HTML)
         for control in (
-            "rooms",
+            "bulbName",
+            "bulbMeta",
+            "bulbSwatch",
+            "bulbPower",
+            "bulbDim",
+            "bulbColorInput",
+            "bulbZone",
+            "bulbGroup",
+            "bulbEnabled",
+            "bulbForget",
+            "identify",
+            "reactionSelect",
+            "strength",
+            "autoLux",
+            "colorMode",
+            "palette",
+            "whiteLeds",
+            "brightness",
+            "vibrance",
+            "dryRun",
+            "installBtn",
+            "perfCanvas",
+            "perfMpv",
+            "perfPanel",
+            "perfRam",
+            "perfUdp",
+        ):
+            with self.subTest(control=control):
+                self.assertIn(f'id="{control}"', HTML)
+        self.assertLess(HTML.index('class="panel bulb-panel"'), HTML.index('class="panel look-panel"'))
+        self.assertLess(HTML.index('class="panel look-panel"'), HTML.index('class="panel perf-panel"'))
+
+    def test_mixer_has_group_channels_a_master_and_an_analyser(self):
+        for control in (
+            "channelList",
+            "masterFader",
+            "masterPower",
+            "masterAll",
+            "specBars",
+            "inRms",
+            "inPeak",
+            "inCrest",
+            "inZcr",
+        ):
+            with self.subTest(control=control):
+                self.assertIn(f'id="{control}"', HTML)
+        self.assertIn("group trim × bulb dim · stack both", HTML)
+        self.assertIn("SIGNAL PATH", HTML)
+        self.assertIn("channel group", JS)
+        self.assertIn('"channel child"', JS)
+
+
+class GroupTests(unittest.TestCase):
+    def test_rooms_are_gone_from_the_interface(self):
+        for gone in (
             "newRoomBtn",
             "roomList",
             "roomEditor",
             "roomMembers",
-            "powerToggle",
-            "powerState",
-            "colorChips",
-            "saveColorBtn",
-            "scenesMenu",
+            "rooms",
+            "renderRooms",
+            "openRoomEditor",
+            "Target this room",
+        ):
+            with self.subTest(gone=gone):
+                self.assertNotIn(gone, HTML)
+                self.assertNotIn(gone, JS)
+        for source in (HTML, JS, CSS):
+            self.assertNotIn("room", source.lower())
+
+    def test_groups_are_created_named_and_filled_by_the_user(self):
+        for control in (
+            "newGroupBtn",
+            "groupList",
+            "groupEditor",
+            "groupName",
+            "groupColors",
+            "groupMembers",
+            "groupSave",
+            "groupDelete",
+            "groupCount",
         ):
             with self.subTest(control=control):
                 self.assertIn(f'id="{control}"', HTML)
-        self.assertNotIn('id="powerOnBtn"', HTML)
-        self.assertNotIn('id="powerOffBtn"', HTML)
-        # Per-bulb power is gone: power lives in Direct control only.
-        js = (WEB / "app.js").read_text(encoding="utf-8")
-        self.assertNotIn("Toggle light power", js)
-        self.assertIn("Target this room in Direct control", js)
-        self.assertIn('class="submenu" id="scenesMenu"', HTML)
-        self.assertIn("kelvinToHex", js)
-        for needle in ("group:", "/api/group", "/api/color", "openRoomEditor", "renderRooms"):
-            with self.subTest(needle=needle):
-                self.assertIn(needle, js)
-        self.assertIn('"groups"', WEBUI)
-        self.assertIn('"colors"', WEBUI)
+        self.assertIn("Groups are yours to name and fill", HTML)
+        self.assertIn("A bulb can belong to one group", HTML)
+        for function in ("groupEdit", "saveGroupEditor", "deleteGroup"):
+            with self.subTest(function=function):
+                self.assertIn(f"function {function}", JS)
+
+    def test_group_dim_multiplies_the_bulb_dim(self):
+        self.assertIn("/ 100", JS)
+        self.assertIn("group dim multiplies the bulb dim", HTML)
+        self.assertIn("function baseDim", JS)
+        self.assertIn("function effectiveDim", JS)
+        self.assertIn("group_dims", JS)
+        self.assertIn("group_colors", JS)
+        self.assertIn('data-group-dim', JS)
+        self.assertIn('data-group-val', JS)
+        self.assertIn("setGroupDim", JS)
+
+    def test_group_config_is_backward_compatible(self):
         self.assertIn("def set_group", WEBUI)
-        self.assertIn("def save_color", WEBUI)
-        self.assertIn('"brightness"', WEBUI)
+        self.assertIn('"group_colors"', WEBUI)
+        self.assertIn('"group_dims"', WEBUI)
+        self.assertIn('config["groups"]', WEBUI)
+        self.assertIn("GROUP_COLOR_PALETTE", CORE)
+        self.assertIn("delete_light", WEBUI)
+
+    def test_scene_apply_can_target_one_group(self):
+        self.assertIn('target.startswith("group:")', WEBUI)
+        self.assertIn("members = set(self.config[\"groups\"].get(group_name, []))", WEBUI)
+        self.assertIn('group:${group.name}', JS)
+        self.assertIn("data-scene-target", JS)
+
+
+class EqTests(unittest.TestCase):
+    def test_eight_style_zones_are_present(self):
+        for control in (
+            "eqDevice",
+            "eqPower",
+            "eqCanvas",
+            "eqBands",
+            "eqMode",
+            "eqAdaptive",
+            "eqAudition",
+            "eqScale",
+            "eqOutput",
+            "eqScaleOut",
+            "eqOutOut",
+            "eqFreqOut",
+            "eqGainOut",
+            "eqQOut",
+            "detailIndex",
+            "detailShape",
+            "detailFreq",
+            "detailQ",
+            "detailSlope",
+            "detailGain",
+            "detailLamp",
+            "eqDetect",
+            "eqAssign",
+        ):
+            with self.subTest(control=control):
+                self.assertIn(f'id="{control}"', HTML)
+        for count in ("2", "4", "8", "16"):
+            with self.subTest(count=count):
+                self.assertIn(f'data-count="{count}"', HTML)
+        self.assertEqual(HTML.count('data-eqknob="'), 3)
+        self.assertIn("grid-template-columns: 76px minmax(0, 1fr) 104px", CSS)
+        self.assertIn(".eq-knob", CSS)
+        self.assertIn(".eq-global", CSS)
+        self.assertIn(".eq-bands", CSS)
+        self.assertIn(".band-detail", CSS)
+
+    def test_nodes_are_numbered_and_directly_draggable(self):
+        for function in (
+            "function drawEq",
+            "function eqHitNode",
+            "function startEqDrag",
+            "function moveEqDrag",
+            "function endEqDrag",
+            "function addBand",
+            "function setBandEnabled",
+        ):
+            with self.subTest(function=function):
+                self.assertIn(function, JS)
+        self.assertIn("ctx.fillText(String(index + 1)", JS)
+        self.assertIn('pointerdown", (event) =>', JS)
+        self.assertIn("event.altKey", JS)
+        self.assertIn('event.button === 2 ? "q" : "xy"', JS)
+        self.assertIn("event.shiftKey ? 0.2 : 1", JS)
+        self.assertIn("Drag node · wheel / Alt-drag = Q · Shift = fine", HTML)
+        self.assertIn('title="Enable or mute band ${index + 1}"', JS)
+
+    def test_empty_double_click_adds_and_node_double_click_mutes(self):
+        block = JS[JS.index('on("eqCanvas", "dblclick"'):JS.index('on("eqCanvas", "wheel"')]
+        self.assertIn("eqHitNode", block)
+        self.assertIn("setBandEnabled", block)
+        self.assertIn("addBand", block)
+        self.assertIn("freqFromX", block)
+
+    def test_band_power_and_audition_write_the_band_plan(self):
+        self.assertIn("band.enabled", JS)
+        self.assertIn("band.solo", JS)
+        self.assertIn("solo: Boolean(band.solo)", JS)
+        self.assertIn("enabled: band.enabled !== false", JS)
+        self.assertIn("audition", JS.lower())
+        self.assertIn('title="Audition the selected band (solo)"', HTML)
+
+    def test_ab_memory_is_panel_side_and_recall_saves(self):
+        self.assertIn("EQ_MEMORY_KEY", JS)
+        self.assertIn("localStorage", JS)
+        for slot in ("A", "B"):
+            with self.subTest(slot=slot):
+                self.assertIn(f'data-ab="{slot}"', HTML)
+        self.assertIn("function storeEqMemory", JS)
+        self.assertIn("function recallEqMemory", JS)
+        self.assertIn("event.shiftKey", JS)
+        self.assertIn("scheduleEqSave(0)", JS)
+
+    def test_scale_and_adaptive_q_are_saved(self):
+        self.assertIn("react_eq_scale", JS)
+        self.assertIn("react_eq_adaptive", JS)
+        self.assertIn("scheduleEqSave", JS)
+        self.assertIn("state.eq.scale", JS)
+        self.assertIn("state.eq.adaptive", JS)
+
+    def test_output_and_processing_mode_stay_display_only(self):
+        self.assertIn('aria-label="Processing mode (display only)"', HTML)
+        self.assertIn('aria-label="EQ output gain (display only)"', HTML)
+        payload = JS[JS.index("async function persistEq"):JS.index("function addBand")]
+        self.assertIn("react_eq_scale", payload)
+        self.assertNotIn("eqOutput", payload)
+        self.assertNotIn("eqMode", payload)
+
+    def test_cut_ids_stay_backward_compatible(self):
+        self.assertIn('"highpass"', JS)
+        self.assertIn('"lowpass"', JS)
+        self.assertIn("highpass: \"Low cut\"", JS)
+        self.assertIn("lowpass: \"High cut\"", JS)
+        self.assertIn('"highpass"', CORE)
+        self.assertIn('"lowpass"', CORE)
+        self.assertIn("anull", LUA)
+
+    def test_bypass_keeps_the_band_plan(self):
+        self.assertIn("react_eq_enabled", JS)
+        self.assertIn("react_eq_enabled", WEBUI)
+        self.assertIn('title="Bypass the parametric EQ"', HTML)
+        self.assertIn("anull", CORE + LUA)
+        for selector in (".device.off", ".bypass-tag", ".dev-bypassed"):
+            with self.subTest(selector=selector):
+                self.assertIn(selector, CSS)
+
+
+class DynamicsTests(unittest.TestCase):
+    def test_comp_is_a_light_drive_stage_not_an_audio_compressor(self):
+        self.assertIn("Shapes the light drive only. mpv's audio is never compressed.", HTML)
+        self.assertIn("LIGHT 0 %", HTML)
+        self.assertIn("transfer · live", HTML)
+        self.assertIn("function drawScope", JS)
+        self.assertIn('$("driveVal")', JS)
+        self.assertIn("react_comp_enabled", JS)
+        self.assertIn("react_comp_enabled", WEBUI)
+
+    def test_threshold_minimum_is_minus_36_at_the_left_end(self):
+        self.assertIn('data-knob="threshold" data-min="-36" data-max="0"', HTML)
+        for knob in ("threshold", "punch", "attack", "release"):
+            with self.subTest(knob=knob):
+                self.assertIn(f'data-knob="{knob}"', HTML)
+        for source in (JS, WEBUI):
+            self.assertIn("-36", source)
+        self.assertIn("AUDIO_WINDOW_DB", CORE)
+
+    def test_auto_release_and_preset_live_in_dynamics(self):
+        self.assertIn('id="compPreset"', HTML)
+        self.assertIn('id="compAuto"', HTML)
+        self.assertIn("AUDIO_PRESETS", CORE)
+        self.assertIn("react_auto", JS)
+        self.assertIn("react_threshold", JS)
+        self.assertIn("react_punch", JS)
+
+
+class CspSafeMarkupTests(unittest.TestCase):
+    def test_no_inline_style_attributes(self):
+        for source, name in ((HTML, "index.html"), (JS, "app.js")):
+            for quote in ('"', "'"):
+                with self.subTest(file=name, quote=quote):
+                    self.assertNotIn(f"style={quote}", source)
+
+    def test_no_inline_event_handlers(self):
+        for handler in ("onclick=", "onchange=", "oninput=", "onload="):
+            with self.subTest(handler=handler):
+                self.assertNotIn(handler, HTML)
+                self.assertNotIn(handler, JS)
+
+    def test_dynamic_colours_go_through_one_painter(self):
+        self.assertIn("function paintColors", JS)
+        self.assertIn('querySelectorAll("[data-c]")', JS)
+        self.assertIn('setProperty("--c", node.dataset.c)', JS)
+        self.assertIn("data-c=", HTML)
+        self.assertIn("data-c=", JS)
+
+    def test_panel_csp_has_no_unsafe_inline(self):
+        self.assertIn("style-src 'self'", WEBUI)
+        self.assertIn("script-src 'self'", WEBUI)
+        self.assertNotIn("unsafe-inline", WEBUI)
+
+    def test_no_external_or_built_assets(self):
+        self.assertNotIn("@import", CSS)
+        self.assertNotIn("http://", HTML)
+        self.assertNotIn("https://", HTML)
+        self.assertNotIn("<script src=\"http", HTML)
+        self.assertNotIn("import ", JS[:200])
+        self.assertNotIn("require(", JS)
+
+
+class ResponsiveTests(unittest.TestCase):
+    def test_desktop_fits_a_1080p_viewport_without_page_scroll(self):
+        app = CSS[CSS.index(".app {"):CSS.index("}", CSS.index(".app {"))]
+        self.assertIn("height: 100vh", app)
+        self.assertIn("height: 100dvh", app)
+        self.assertIn("min-height: 0", app)
+        self.assertIn("max-width: 1920px", app)
+        body = CSS[CSS.index("\nbody {"):CSS.index("}", CSS.index("\nbody {"))]
+        self.assertIn("overflow: hidden", body)
+        self.assertIn("@media (min-width: 1181px) and (max-height: 1000px)", CSS)
+
+    def test_mid_width_turns_the_browser_into_a_drawer(self):
+        block = CSS[CSS.index("@media (max-width: 1180px)"):CSS.index("@media (max-width: 720px)")]
+        self.assertIn("grid-template-columns: minmax(0, 1fr)", block)
+        self.assertIn("position: fixed", block)
+        self.assertIn("transform: translateX(-105%)", block)
+        self.assertIn(".browser.open { transform: none; }", block)
+        self.assertIn("#browseBtn { display: grid; }", block)
+        self.assertIn("body { overflow: auto; }", block)
+
+    def test_reduced_motion_is_respected(self):
+        block = CSS[CSS.index("@media (prefers-reduced-motion: reduce)"):]
+        self.assertIn("animation-duration: 0.001ms !important", block)
+        self.assertIn("transition-duration: 0.001ms !important", block)
+
+    def test_mobile_reflows_the_rack_and_mixer(self):
+        block = CSS[CSS.index("@media (max-width: 720px)"):]
+        self.assertIn(".devices { display: flex;", block)
+        self.assertIn(".device { flex: 0 0 320px; height: 220px;", block)
+        self.assertIn(".eq-device { flex-basis: 520px; }", block)
+        self.assertIn(".inspector { display: block; }", block)
+        self.assertIn(".input-block { display: none; }", block)
+        self.assertIn(".channel { width: 96px;", block)
+
+
+class ActivityTests(unittest.TestCase):
+    def test_activity_stays_a_single_canvas(self):
+        self.assertIn('id="perfCanvas"', HTML)
+        for series in ('["mpv", "#e08c82"]', '["wiz", "#9fcf9f"]', '["ram", "#fcbe11"]', '["udp", "#b9a0d8"]'):
+            with self.subTest(series=series):
+                self.assertIn(series, JS)
+        self.assertIn("function drawPerf", JS)
+        self.assertIn("function pushPerf", JS)
+        for key in ("cpu_mpv", "ram_mpv", "cpu_wiz", "ram_wiz", "udp_kbps", "cores"):
+            with self.subTest(key=key):
+                self.assertIn(key, WEBUI)
+        self.assertIn('get_property_native("pid")', LUA)
+
+    def test_input_analyser_reads_the_eq_band_plan(self):
+        self.assertIn("function renderSpec", JS)
+        self.assertIn("function updateSpec", JS)
+        self.assertIn("astats", HTML + CORE)
+        spec = JS[JS.index("function renderSpec"):JS.index("function updateMeters")]
+        self.assertIn("eqBands()", spec)
+        self.assertIn("data-spec-index", spec)
+
+
+class FlowTests(unittest.TestCase):
+    def test_keyboard_shortcuts_are_documented(self):
+        self.assertIn("SPACE start/stop · 1–9 select bulb · ESC close browser", HTML)
+        self.assertIn("Space", JS)
+        self.assertIn("Escape", JS)
+
+    def test_crazy_is_still_a_hidden_burst(self):
+        self.assertNotIn("crazyBtn", HTML)
+        self.assertNotIn("Crazy 20", HTML)
+        self.assertIn("statusDot", HTML)
+        self.assertIn("CRAZY_WINDOW = 3000", JS)
+        self.assertIn("CRAZY_SECONDS = 5.0", WEBUI)
+
+    def test_lights_can_be_forgotten(self):
+        self.assertIn("/api/light/delete", JS)
+        self.assertIn("Forget", HTML)
+        self.assertIn("def delete_light", WEBUI)
 
     def test_panel_stays_local_only(self):
         self.assertIn("127.0.0.1", WEBUI)
         self.assertIn("default-src 'none'", WEBUI)
 
 
-class HardwareIdTests(unittest.TestCase):
-    def test_hardware_ids_are_hover_only(self):
-        # The model string is data, not chrome: it lives in a tooltip on the IP.
-        self.assertNotIn('<span class="model">', HTML)
-        self.assertIn(".meta .model { display: none; }", CSS)
-        self.assertIn("Hover an IP for its hardware id", HTML)
-        js = (WEB / "app.js").read_text(encoding="utf-8")
-        self.assertIn("dataset.hw", js)
-        self.assertIn('content: attr(data-hw);', CSS)
+class DesignSkillsTests(unittest.TestCase):
+    def test_project_skills_are_versioned(self):
+        panel = ROOT / ".opencode" / "skills" / "ableton-panel" / "SKILL.md"
+        review = ROOT / ".opencode" / "skills" / "panel-review" / "SKILL.md"
+        for path in (panel, review):
+            with self.subTest(path=path.name):
+                self.assertTrue(path.is_file())
+        text = panel.read_text(encoding="utf-8")
+        self.assertIn("docs/design.md", text)
+        self.assertIn("EQ → COMP → MAPPER", text)
+        self.assertIn("horizontal", text.lower())
+        self.assertIn("accessibility", review.read_text(encoding="utf-8").lower())
+
+    def test_ableton_reference_is_kept_with_the_repo(self):
+        ref = ROOT / "docs" / "design" / "ableton-reference.md"
+        self.assertTrue(ref.is_file())
+        text = ref.read_text(encoding="utf-8")
+        self.assertIn("Detail View", text)
+        self.assertIn("Device View", text)
 
 
 if __name__ == "__main__":

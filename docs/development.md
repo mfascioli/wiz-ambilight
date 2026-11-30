@@ -25,7 +25,7 @@ design lives in [`design.md`](design.md).
 │   ├── architecture.svg    # rendered architecture diagram
 │   ├── cli.md              # user-facing command line reference
 │   ├── design.md           # panel design language and layout
-│   └── gui.png             # the one panel screenshot in the README
+│   └── gui.png             # 1920×1080 panel screenshot used by the README
 ├── contrib/                # systemd units, lux bridge, ESP32 sensor sketch
 └── upstream/               # original wiz-hack toolkit, kept for reference
 ```
@@ -44,7 +44,7 @@ without loading the server for normal playback.
 | `$XDG_RUNTIME_DIR/wiz-ambilight/control.json` | sync | makes the Lua script wake up in attach mode |
 | `$XDG_RUNTIME_DIR/wiz-ambilight/lux.json` | lux bridge (optional) | the latest measured illuminance, `0600` |
 | `$XDG_RUNTIME_DIR/wiz-ambilight/gui-daemon.json` | panel | the sync PID it started, for adoption |
-| `~/.config/wiz-ambilight/lights.json` | panel | bulbs, names, zones, rooms, saved colors |
+| `~/.config/wiz-ambilight/lights.json` | panel | bulbs, names, zones, groups, saved colors |
 | `~/.config/wiz-ambilight/scenes.json` | panel | saved looks |
 | mpv's `scripts/wiz_ambilight.lua` | panel **Install script** / `--install-script` | a copy of the Lua script for attach mode; launch mode passes the checkout copy directly |
 
@@ -66,15 +66,19 @@ or generate from a script:
   "react_profile": "balanced",
   "react_eq_bands": 8,
   "react_eq": [
-    {"freq": 32, "type": "bell", "slope": 24, "gain": 0, "q": 1.4, "lamp": -1, "solo": false},
-    {"freq": 77.75, "type": "bell", "slope": 24, "gain": 0, "q": 1.4, "lamp": -1, "solo": false},
-    {"freq": 188.92, "type": "bell", "slope": 24, "gain": 0, "q": 1.4, "lamp": -1, "solo": false},
-    {"freq": 459.04, "type": "bell", "slope": 24, "gain": 0, "q": 1.4, "lamp": -1, "solo": false},
-    {"freq": 1115.37, "type": "bell", "slope": 24, "gain": 0, "q": 1.4, "lamp": -1, "solo": false},
-    {"freq": 2710.1, "type": "bell", "slope": 24, "gain": 0, "q": 1.4, "lamp": -1, "solo": false},
-    {"freq": 6584.96, "type": "bell", "slope": 24, "gain": 0, "q": 1.4, "lamp": -1, "solo": false},
-    {"freq": 16000, "type": "bell", "slope": 24, "gain": 0, "q": 1.4, "lamp": -1, "solo": false}
+    {"freq": 32, "type": "bell", "slope": 24, "gain": 0, "q": 1.4, "lamp": -1, "solo": false, "enabled": true},
+    {"freq": 77.75, "type": "bell", "slope": 24, "gain": 0, "q": 1.4, "lamp": -1, "solo": false, "enabled": true},
+    {"freq": 188.92, "type": "bell", "slope": 24, "gain": 0, "q": 1.4, "lamp": -1, "solo": false, "enabled": true},
+    {"freq": 459.04, "type": "bell", "slope": 24, "gain": 0, "q": 1.4, "lamp": -1, "solo": false, "enabled": true},
+    {"freq": 1115.37, "type": "bell", "slope": 24, "gain": 0, "q": 1.4, "lamp": -1, "solo": false, "enabled": true},
+    {"freq": 2710.1, "type": "bell", "slope": 24, "gain": 0, "q": 1.4, "lamp": -1, "solo": false, "enabled": true},
+    {"freq": 6584.96, "type": "bell", "slope": 24, "gain": 0, "q": 1.4, "lamp": -1, "solo": false, "enabled": true},
+    {"freq": 16000, "type": "bell", "slope": 24, "gain": 0, "q": 1.4, "lamp": -1, "solo": false, "enabled": true}
   ],
+  "react_eq_scale": 100,
+  "react_eq_adaptive": false,
+  "react_eq_enabled": true,
+  "react_comp_enabled": true,
   "react_auto": "off",
   "react_active_bands": false,
   "react_bands": ["#ff5a3c", "#fcbe11", "#7ad66b", "#38bdf8",
@@ -91,6 +95,12 @@ or generate from a script:
   "sampling_capture": "auto",
   "groups": {
     "Living room": ["192.168.1.5", "192.168.1.7"]
+  },
+  "group_colors": {
+    "Living room": "#2dd4bf"
+  },
+  "group_dims": {
+    "Living room": 80
   },
   "colors": [
     {"hex": "#fcbe11", "brightness": 80},
@@ -109,13 +119,17 @@ or generate from a script:
 }
 ```
 
-Rooms are named lists of IPs the panel already knows; saved colors pair a
-`#rrggbb` string with the brightness it was saved at. A legacy bare string
-loads at 100 %. Changing either never restarts a running sync. Point the panel
-at another file with `WIZ_AMBILIGHT_GUI_CONFIG` and
+Groups are named lists of IPs the panel already knows, created and filled by
+the user; a bulb belongs to at most one group. `group_colors` maps a group name
+to a `#rrggbb` chip colour and `group_dims` maps it to a trim (0–100). Direct
+control multiplies the bulb dim by the group trim (`bulb.dim × group.dim / 100`),
+and the panel derives the untrimmed base first so a retrim never compounds.
+Saved colors pair a `#rrggbb` string with the brightness it was saved at. A
+legacy bare string loads at 100 %. Changing any of these never restarts a
+running sync. Point the panel at another file with `WIZ_AMBILIGHT_GUI_CONFIG` and
 `WIZ_AMBILIGHT_SCENES_CONFIG`.
 
-`white_leds` is opt-in and applies to the sync and to Direct control: the grey
+`white_leds` is opt-in and applies to the sync and to direct control: the grey
 part of each color (`min(r, g, b)`) is sent on the bulb's `c` and `w` channels
 and subtracted from RGB, following `cB-Sigma/wiz` (Apache-2.0). Saturated colors
 are unchanged. The panel keeps storing the original RGB in `lights.json` and in
@@ -176,18 +190,27 @@ meaningful for old configs. The ceiling comes from the profile's `high` value
 (12 dB) of range above the gate so a high threshold stays usable.
 
 `react_eq_bands` is the analysis band count, **2–16** (default 8).
-`react_eq` is a list of `{freq, type, slope, gain, q, lamp, solo}` objects kept
-in frequency order. `freq` is the band centre in Hz (20–20000), `type` is one of
-`bell`, `bandpass`, `lowpass`, `highpass`, `notch` or `flat`, `slope` snaps to
-12, 24 or 48 dB/oct, `gain` is the detection boost in dB (−18…+18), `q` is the
-width (0.4–8), `lamp` is a 0-based index into the enabled bulbs in panel order
-or `-1` for auto, and `solo` makes every bulb follow the soloed bands. Unknown
-types become `bell` and a missing `slope` becomes 24, so old configs keep
-working. `normalize_eq_bands` clamps every value, fills a missing slot with the
-log-spaced default for that position and sorts the list, so a malformed band
-never shifts the rest of the curve. The panel always writes an explicit list; a
-`Reaction` built directly without one keeps the classic 5-band layout for
-compatibility.
+`react_eq` is a list of `{freq, type, slope, gain, q, lamp, solo, enabled}`
+objects kept in frequency order. `freq` is the band centre in Hz (20–20000),
+`type` is one of `bell`, `bandpass`, `lowpass`, `highpass`, `notch` or `flat`,
+`slope` snaps to 12, 24 or 48 dB/oct, `gain` is the detection boost in dB
+(−18…+18), `q` is the width (0.1–18), `lamp` is a 0-based index into the
+enabled bulbs in panel order or `-1` for auto, `solo` makes every bulb follow
+the soloed bands, and `enabled: false` keeps the band's slot but runs its
+filter copy through `anull` so it reports the full mix. `highpass` is the
+panel's **Low cut** and `lowpass` its **High cut**; the ids stay the same for
+backward compatibility. Unknown types become `bell` and a missing `slope`
+becomes 24, so old configs keep working. `normalize_eq_bands` clamps every
+value, fills a missing slot with the log-spaced default for that position and
+sorts the list, so a malformed band never shifts the rest of the curve. The
+panel always writes an explicit list; a `Reaction` built directly without one
+keeps the classic 5-band layout for compatibility.
+
+`react_eq_scale` (0–200 %, default 100) scales every band gain before the
+detector sees it; `react_eq_adaptive` (default `false`) widens the effective Q
+with gain. Both are persisted by the panel and baked into the Lua plan. The EQ
+**Output** gain and the **Stereo / L / R / Mid-Side** processing mode are
+display-only and never reach the plan.
 
 The default centres are `(16000/32) ** (1/(N-1))` apart, starting at 32 Hz;
 for N=8 that is 32, 78, 189, 459, 1.1k, 2.7k, 6.6k and 16k Hz. `eq_splits`
@@ -226,6 +249,17 @@ per-band detector: each band keeps a slow floor (fast down, slow up), must sit
 4 dB above it and stay there for 180 ms (`ACTIVE_MARGIN_DB`, `ACTIVE_HOLD`),
 and an inactive band contributes zero even if it is above the gate.
 
+`react_eq_enabled` and `react_comp_enabled` are the two device power switches
+(default `true`). When the EQ is off, the sync sends `eq_on: false` to Lua,
+which keeps the same band plan but routes every filter copy through `anull`;
+the channel layout, band colours and assignments stay aligned and only the
+filtering disappears. When the dynamics stage is off, `Reaction._read_audio`
+uses `direct_level` instead of `pulse_level`: a plain dBFS window
+(`AUDIO_BYPASS_LOW_DB` −48 to `AUDIO_BYPASS_HIGH_DB` −6), with no gate and no
+punch exponent. `dimming()` then skips `_auto_level` and uses the knob release
+instead of the auto mode. Beat detection still uses its threshold, because it
+is a detector rather than the brightness curve.
+
 `react_color_mode` picks where an audio bulb's colour comes from:
 `bands` (the list above), `spectrum` (a fixed hue per band), `rainbow` (a hue
 that rotates with time and is offset per band), `range` (a blend from
@@ -238,7 +272,7 @@ are `--react-color-mode`, `--react-color-a` and `--react-color-b`.
 
 The pure helpers are in `mpv_ambilight.py`: `scene_luma`, `rgb_distance`,
 `hue_shift`, `hsv_rgb`, `blend_rgb`, `equalize_gain`, `pulse_level`,
-`vu_level`, `hot_db`, `beat_pulse`, `cut_pulse`, `finite_float`, `band_for`,
+`direct_level`, `vu_level`, `hot_db`, `beat_pulse`, `cut_pulse`, `finite_float`, `band_for`,
 `normalize_band_colors`, `parse_band_colors`, `normalize_audio_color` and the
 `Reaction` state class. `Reaction.update()` runs when Lua writes a state frame;
 `Reaction.dimming()` runs on every send tick so a 120 ms flash is not lost
@@ -269,6 +303,8 @@ non-numeric or out-of-range bands; `band_chain` maps a shape to a filter:
 `lowpass`/`highpass` stages for the cuts and the band pass (`poles=2` per
 stage, one stage per 12 dB/oct) and `anull` for flat. Changing the plan in a
 running script removes and re-adds the chain (the plans are compared first).
+When `eq_on` is false, `eq_filter` substitutes `anull` for every band chain, so
+the graph keeps the same channel count and stops filtering.
 
 `astats` injects `af-metadata/wizstats` with the overall levels. The band graph
 splits a copy of the stereo mix, filters each copy with its band shape, merges
@@ -417,7 +453,7 @@ only for bulbs whose `getPilot` had no `pc`. It asks in a daemon thread so a
 slow or absent device never stalls the request, keeps a reading for
 `POWER_STALE` (90 s), and stops asking a device after `POWER_ATTEMPTS` (3)
 silent answers until a manual scan clears the list. Watts reach the snapshot
-as `power` on each light row and the panel shows them only in **Direct control**
+as `power` on each light row and the panel shows them only in the **Inspector**
 — the target's total, with `(n/m)` when only some bulbs meter — never on a
 Light row.
 

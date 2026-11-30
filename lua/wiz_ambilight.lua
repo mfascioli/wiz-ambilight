@@ -68,6 +68,7 @@ local S = {
     react = "color",
     bands = nil,
     eq = nil,
+    eq_on = true,
     audio_warned = false,
     audio_retry = nil,
     audio_check = 0,
@@ -226,6 +227,10 @@ local function sanitize_eq(value)
                 end
                 local q = tonumber(item.q) or 1.4
                 local slope = tonumber(item.slope) or 24
+                local enabled = item.enabled
+                enabled = not (
+                    enabled == false or enabled == 0 or enabled == "false"
+                )
                 if slope >= 36 then
                     slope = 48
                 elseif slope >= 18 then
@@ -238,6 +243,7 @@ local function sanitize_eq(value)
                     type = kind,
                     q = math.max(0.1, math.min(18.0, q)),
                     slope = slope,
+                    enabled = enabled,
                 }
             end
         end
@@ -264,6 +270,7 @@ local function eq_equal(first, second)
             or math.abs(a.freq - b.freq) > 0.01
             or math.abs(a.q - b.q) > 0.01
             or a.slope ~= b.slope
+            or a.enabled ~= b.enabled
         then
             return false
         end
@@ -281,6 +288,9 @@ local function cut_chain(kind, freq, slope)
 end
 
 local function band_chain(band)
+    if band.enabled == false then
+        return "anull"
+    end
     local freq = string.format("%.2f", band.freq)
     local q = string.format("%.2f", band.q)
     if band.type == "lowpass" then
@@ -294,7 +304,7 @@ local function band_chain(band)
     elseif band.type == "bandpass" then
         -- A steeper band than the bell: Q sets the edges, slope sets how hard
         -- the mix falls away outside them.
-        local edge = 2.0 ^ (0.5 / math.max(0.4, band.q))
+        local edge = 2.0 ^ (0.5 / math.max(0.1, band.q))
         local low = string.format("%.2f", band.freq / edge)
         local high = string.format("%.2f", band.freq * edge)
         return cut_chain("highpass", low, band.slope)
@@ -303,11 +313,13 @@ local function band_chain(band)
     return "bandpass=f=" .. freq .. ":width_type=q:w=" .. q
 end
 
-local function eq_filter(eq, astats)
+local function eq_filter(eq, astats, flat)
     local count = #eq
     -- The analysis filters run on a copy of the mix. The original is merged
     -- back as the last two channels and the pan selects only those, so the
     -- audible signal is untouched while `astats` sees every shaped band.
+    -- A bypassed EQ keeps the same band layout but routes each copy through
+    -- `anull`, so every band reports the full mix and the split stays aligned.
     local parts = { "aformat=channel_layouts=stereo,asplit=2[main][mon]" }
     local labels = {}
     for index = 0, count - 1 do
@@ -317,7 +329,8 @@ local function eq_filter(eq, astats)
     local outs = {}
     for index = 0, count - 1 do
         outs[#outs + 1] = "[f" .. index .. "]"
-        parts[#parts + 1] = "[m" .. index .. "]" .. band_chain(eq[index + 1])
+        local chain = flat and "anull" or band_chain(eq[index + 1])
+        parts[#parts + 1] = "[m" .. index .. "]" .. chain
             .. "[f" .. index .. "]"
     end
     parts[#parts + 1] = table.concat(outs)
@@ -355,7 +368,7 @@ end
 
 local function band_filter(astats)
     if S.eq and #S.eq > 0 then
-        return eq_filter(S.eq, astats)
+        return eq_filter(S.eq, astats, not S.eq_on)
     end
     return crossover_filter(astats)
 end
@@ -1032,6 +1045,16 @@ local function start(cfg, from_control)
             S.eq = next_eq
             audio_stats_off()
         end
+        local next_eq_on = cfg.eq_on
+        if next_eq_on ~= nil then
+            next_eq_on = next_eq_on ~= false
+                and next_eq_on ~= "false"
+                and next_eq_on ~= 0
+            if next_eq_on ~= S.eq_on then
+                S.eq_on = next_eq_on
+                audio_stats_off()
+            end
+        end
         sync_audio_filter()
         return
     end
@@ -1047,6 +1070,9 @@ local function start(cfg, from_control)
     end
     S.bands = sanitize_bands(cfg.bands)
     S.eq = sanitize_eq(cfg.eq)
+    S.eq_on = cfg.eq_on ~= false
+        and cfg.eq_on ~= "false"
+        and cfg.eq_on ~= 0
     apply_sampling(cfg, true)
     S.from_control = from_control or false
     S.active = true

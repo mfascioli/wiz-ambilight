@@ -83,6 +83,7 @@ from `--style`; the style table is in the [README](../README.md#-styles).
 | `--react-bands` | [8 defaults](../README.md#-audio-colors) | exactly `--react-eq-bands` `#rrggbb` values | One color per EQ band, low to high (`bands` mode). |
 | `--react-eq-bands` | `8` | 2–16 | Number of graphic-EQ bands. |
 | `--react-eq` | log-spaced 32 Hz-16 kHz | JSON array | Per-band `{freq,type,slope,gain,q,lamp,solo}`; `type` is `bell`, `bandpass`, `lowpass`, `highpass`, `notch` or `flat`, `slope` is 12, 24 or 48 dB/oct, `lamp` is a 0-based enabled-bulb index or `-1` for auto, and `solo` makes every bulb follow that band. |
+| `--no-react-eq` | EQ on | flag | Bypass the graphic EQ analysis: the band plan, colors and assignments stay, but every band sees the full mix. |
 | `--react-auto` | `off` | `off`, `ssl`, `api`, `hybrid` | Light-envelope auto release; `ssl` uses dual program-dependent release, `api` adds a soft knee and low-end thrust. Lives in the Dynamics strip, not the EQ. |
 | `--react-active-bands` | off | flag | Only bands above their own noise floor (4 dB, 180 ms hold) light a bulb. |
 | `--react-color-mode` | `bands` | `bands`, `spectrum`, `rainbow`, `range`, `level`, `single` | Where audio bulb colors come from. |
@@ -92,6 +93,7 @@ from `--style`; the style table is in the [README](../README.md#-styles).
 | `--react-attack` | profile (`1` ms on `balanced`) | 0–200 ms | Envelope attack. |
 | `--react-release` | profile (`55` ms on `balanced`) | 20–1000 ms | Envelope release. |
 | `--react-punch` | profile (`3.0` on `balanced`) | 1–4 | How hard levels above the gate drive brightness. |
+| `--no-react-comp` | dynamics on | flag | Bypass the gate and punch curve; the bulbs follow a plain −48…−6 dBFS window and Attack/Release still smooth it. |
 
 The audio profile values are `soft` −30 dBFS / 12 ms / 200 ms / 1.4, `balanced`
 −18 / 1 / 55 / 3.0 and `strong` −14 / 0 / 30 / 4.0 (threshold / attack /
