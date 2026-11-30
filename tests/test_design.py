@@ -135,14 +135,13 @@ class ShellTests(unittest.TestCase):
         self.assertNotIn("grid-template-rows: 238px", devices)
         self.assertIn("grid-template-rows: minmax(0, 1fr)", CSS)
 
-    def test_transport_has_stop_play_attach_and_perf(self):
+    def test_transport_has_stop_play_media_and_perf(self):
         for control in (
             "statusDot",
             "syncLabel",
             "syncMeta",
             "playBtn",
             "stopBtn",
-            "modeTag",
             "mediaName",
             "cpuVal",
             "ramVal",
@@ -171,7 +170,7 @@ class ShellTests(unittest.TestCase):
         for control in ("sceneBoard", "sceneStatus", "captureSceneBtn", "stopScenes"):
             with self.subTest(control=control):
                 self.assertIn(f'id="{control}"', HTML)
-        board = JS[JS.index("function renderSessionBoard"):JS.index("function renderQuickScenes")]
+        board = JS[JS.index("function renderSessionBoard"):JS.index("function applyScene")]
         for token in ("group-head", "group-clip", "scene-cell name", "GRP"):
             with self.subTest(token=token):
                 self.assertIn(token, board)
@@ -187,9 +186,9 @@ class ShellTests(unittest.TestCase):
         for title in ("EQ", "DYNAMICS", "MAPPER", ">01<", ">02<", ">03<"):
             with self.subTest(title=title):
                 self.assertIn(title, HTML)
-        for stage in ("01 · EQ", "02 · Dynamics", "03 · Mapper"):
-            with self.subTest(stage=stage):
-                self.assertIn(stage, HTML)
+        # The browser must not repeat the chain as a second signal-path list.
+        self.assertNotIn("SIGNAL PATH", HTML)
+        self.assertNotIn("routeEq", HTML)
         for power in ("eqPower", "compPower"):
             with self.subTest(power=power):
                 self.assertIn(f'id="{power}"', HTML)
@@ -242,24 +241,26 @@ class ShellTests(unittest.TestCase):
         self.assertLess(HTML.index('class="panel bulb-panel"'), HTML.index('class="panel look-panel"'))
         self.assertLess(HTML.index('class="panel look-panel"'), HTML.index('class="panel perf-panel"'))
 
-    def test_mixer_has_group_channels_a_master_and_an_analyser(self):
+    def test_mixer_has_group_channels_and_a_master(self):
         for control in (
             "channelList",
             "masterFader",
             "masterPower",
             "masterAll",
-            "specBars",
-            "inRms",
-            "inPeak",
-            "inCrest",
-            "inZcr",
         ):
             with self.subTest(control=control):
                 self.assertIn(f'id="{control}"', HTML)
-        self.assertIn("group trim × bulb dim · stack both", HTML)
-        self.assertIn("SIGNAL PATH", HTML)
+        self.assertIn("group level × bulb level", HTML)
+        # The audio analyser and the quick mix widgets were audio-program
+        # duplicates of the mixer and the session board.
+        self.assertNotIn("INPUT ANALYSER", HTML)
+        self.assertNotIn("specBars", HTML)
+        self.assertNotIn("quickGroups", HTML)
+        self.assertNotIn("quickScenes", HTML)
         self.assertIn("channel group", JS)
         self.assertIn('"channel child"', JS)
+        master = CSS[CSS.index(".master {"):CSS.index("}", CSS.index(".master {"))]
+        self.assertIn("margin-left: auto", master)
 
 
 class GroupTests(unittest.TestCase):
@@ -333,13 +334,10 @@ class EqTests(unittest.TestCase):
             "eqPower",
             "eqCanvas",
             "eqBands",
-            "eqMode",
             "eqAdaptive",
-            "eqAudition",
+            "eqSolo",
             "eqScale",
-            "eqOutput",
             "eqScaleOut",
-            "eqOutOut",
             "eqFreqOut",
             "eqGainOut",
             "eqQOut",
@@ -392,24 +390,19 @@ class EqTests(unittest.TestCase):
         self.assertIn("addBand", block)
         self.assertIn("freqFromX", block)
 
-    def test_band_power_and_audition_write_the_band_plan(self):
+    def test_band_power_and_solo_write_the_band_plan(self):
         self.assertIn("band.enabled", JS)
         self.assertIn("band.solo", JS)
         self.assertIn("solo: Boolean(band.solo)", JS)
         self.assertIn("enabled: band.enabled !== false", JS)
-        self.assertIn("audition", JS.lower())
-        self.assertIn('title="Audition the selected band (solo)"', HTML)
+        self.assertIn('title="Solo the selected band"', HTML)
 
-    def test_ab_memory_is_panel_side_and_recall_saves(self):
-        self.assertIn("EQ_MEMORY_KEY", JS)
-        self.assertIn("localStorage", JS)
-        for slot in ("A", "B"):
-            with self.subTest(slot=slot):
-                self.assertIn(f'data-ab="{slot}"', HTML)
-        self.assertIn("function storeEqMemory", JS)
-        self.assertIn("function recallEqMemory", JS)
-        self.assertIn("event.shiftKey", JS)
-        self.assertIn("scheduleEqSave(0)", JS)
+    def test_audio_only_eq_controls_are_gone(self):
+        # Processing mode, output trim and A/B memory did nothing to the
+        # lights; they were audio-console decoration.
+        for gone in ("eqMode", "eqOutput", "eqOutOut", "data-ab", "EQ_MEMORY_KEY"):
+            with self.subTest(gone=gone):
+                self.assertNotIn(gone, HTML + JS)
 
     def test_scale_and_adaptive_q_are_saved(self):
         self.assertIn("react_eq_scale", JS)
@@ -418,11 +411,10 @@ class EqTests(unittest.TestCase):
         self.assertIn("state.eq.scale", JS)
         self.assertIn("state.eq.adaptive", JS)
 
-    def test_output_and_processing_mode_stay_display_only(self):
-        self.assertIn('aria-label="Processing mode (display only)"', HTML)
-        self.assertIn('aria-label="EQ output gain (display only)"', HTML)
+    def test_eq_persists_only_light_relevant_fields(self):
         payload = JS[JS.index("async function persistEq"):JS.index("function addBand")]
         self.assertIn("react_eq_scale", payload)
+        self.assertIn("react_eq_adaptive", payload)
         self.assertNotIn("eqOutput", payload)
         self.assertNotIn("eqMode", payload)
 
@@ -551,7 +543,6 @@ class ResponsiveTests(unittest.TestCase):
         self.assertIn(".device { flex: 0 0 320px; height: 220px;", block)
         self.assertIn(".eq-device { flex-basis: 520px; }", block)
         self.assertIn(".inspector { display: block; }", block)
-        self.assertIn(".input-block { display: none; }", block)
         self.assertIn(".channel { width: 96px;", block)
 
 
@@ -568,13 +559,12 @@ class ActivityTests(unittest.TestCase):
                 self.assertIn(key, WEBUI)
         self.assertIn('get_property_native("pid")', LUA)
 
-    def test_input_analyser_reads_the_eq_band_plan(self):
-        self.assertIn("function renderSpec", JS)
-        self.assertIn("function updateSpec", JS)
-        self.assertIn("astats", HTML + CORE)
-        spec = JS[JS.index("function renderSpec"):JS.index("function updateMeters")]
-        self.assertIn("eqBands()", spec)
-        self.assertIn("data-spec-index", spec)
+    def test_live_band_levels_feed_the_mapper_not_a_second_analyser(self):
+        self.assertNotIn("function renderSpec", JS)
+        self.assertNotIn("function updateSpec", JS)
+        mapper = JS[JS.index("function updateMapper"):JS.index("function updateMeters")]
+        self.assertIn("state.meter.bands", mapper)
+        self.assertIn("data-map-band", mapper)
 
 
 class FlowTests(unittest.TestCase):

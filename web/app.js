@@ -48,7 +48,6 @@
   ];
   const COMP_DEFAULTS = { threshold: -18, punch: 3, attack: 1, release: 55 };
   const GROUP_UI_KEY = "wiz.groups.ui.v1";
-  const EQ_MEMORY_KEY = "wiz.eq.memory.v1";
 
   const esc = (value) =>
     String(value ?? "").replace(/[&<>"']/g, (ch) => ({
@@ -113,10 +112,6 @@
       selected: 0,
       scale: 100,
       adaptive: true,
-      output: 0,
-      mode: 0,
-      memory: "A",
-      memories: loadJson(EQ_MEMORY_KEY, {}),
       pending: false,
       scheduled: 0,
       dragging: null,
@@ -357,15 +352,12 @@
     renderSceneList();
     renderColorList();
     renderSessionBoard();
-    renderQuickScenes();
-    renderQuickGroups();
     renderInspector();
     renderLook();
     renderChannels();
     renderEqBands();
     renderEqControls();
     renderMapper();
-    renderSpec();
     updateTransportPerf();
     paintColors();
     if (!document.hidden) {
@@ -389,7 +381,6 @@
     $("stopBtn").classList.toggle("active", !running);
     $("statusDot").classList.toggle("crazy", Boolean(snapshot.crazy?.active));
     const mode = String(cfg.mode || "attach").toUpperCase();
-    setText($("modeTag"), mode);
     const media = String(cfg.media || "").split("/").filter(Boolean).pop() || "";
     const scene = state.scene.playing !== null ? snapshot.scenes?.[state.scene.playing]?.name : null;
     let name;
@@ -531,26 +522,7 @@
         });
       }
     }
-    renderQuickGroups();
     paintColors();
-  }
-
-  function renderQuickGroups() {
-    if (state.rangeDrag) return;
-    const root = $("quickGroups");
-    const list = uiGroups();
-    setText($("quickGroupCount"), String(list.length));
-    const html = list.map((group) => `<div class="quick-group" data-c="${group.color}">
-      <span class="dot"></span>
-      <span class="qg-name">${esc(group.name)}</span>
-      <input type="range" min="0" max="100" value="${group.dim}" data-group-dim="${esc(group.name)}" aria-label="${esc(group.name)} group brightness">
-      <span class="qg-val" data-group-val="${esc(group.name)}">${group.dim}</span>
-      <button class="${group.ui.solo ? "on" : ""}" data-group-solo="${esc(group.name)}" aria-pressed="${group.ui.solo}" title="Solo ${esc(group.name)}" aria-label="Solo ${esc(group.name)}">S</button>
-      <button class="${group.ui.mute ? "on" : ""}" data-group-mute="${esc(group.name)}" aria-pressed="${group.ui.mute}" title="Mute ${esc(group.name)}" aria-label="Mute ${esc(group.name)}">M</button>
-    </div>`).join("");
-    const key = JSON.stringify(list.map((group) => [group.name, group.color, group.dim, group.ui.solo, group.ui.mute]));
-    mountHTML(root, html, key);
-    paintColors(root);
   }
 
   function sceneEntries() {
@@ -725,7 +697,6 @@
         ? `${active[0]} · armed`
         : `${list.map((group) => `${group.name} ${state.scene.groups[group.name] || "—"}`).join(" · ")}`;
     if ($("sceneStatus").textContent !== status) $("sceneStatus").textContent = status;
-    renderQuickScenes();
     updateTransportMedia();
   }
 
@@ -749,25 +720,6 @@
       if (node.style.getPropertyValue("--c") !== color) node.style.setProperty("--c", color);
       node.classList.toggle("muted", !light.state);
     });
-  }
-
-  function renderQuickScenes() {
-    const root = $("quickScenes");
-    const scenes = sceneEntries();
-    setText($("quickSceneCount"), String(scenes.length));
-    const groups = uiGroups();
-    const html = scenes.map((scene) => {
-      const dots = groups.map((group) => `<i class="${state.scene.groups[group.name] === scene.name ? "on" : ""}" data-c="${group.color}" title="${esc(group.name)}"></i>`).join("");
-      return `<button class="quick-scene${state.scene.playing === scene.name ? " playing" : ""}" data-scene-apply="${esc(scene.name)}" data-scene-target="all" title="${esc(scene.name)} · launch every group">
-        <span>${state.scene.playing === scene.name ? "▶ " : ""}${esc(scene.name)}</span><span class="dots">${dots}</span>
-      </button>`;
-    }).join("") || '<div class="rows-note">No scenes yet.</div>';
-    const key = JSON.stringify({
-      scenes: scenes.map((scene) => scene.name),
-      groups: groups.map((group) => [group.name, group.color, state.scene.groups[group.name] || null]),
-      all: state.scene.playing,
-    });
-    if (mountHTML(root, html, key)) paintColors(root);
   }
 
   async function applyScene(name, target) {
@@ -1503,7 +1455,6 @@
     $("eqPower").classList.toggle("on", enabled);
     setAttr($("eqPower"), "aria-pressed", String(enabled));
     setText($("eqAssign"), `${bands.length} bands · ${active} active`);
-    setText($("routeEq"), `${bands.length} bands · ${enabled ? "on" : "bypassed"}`);
     document.querySelectorAll("[data-count]").forEach((button) => {
       button.classList.toggle("on", Number(button.dataset.count) === bands.length);
     });
@@ -1513,15 +1464,9 @@
     $("eqAdaptive").classList.toggle("on", state.eq.adaptive);
     setAttr($("eqAdaptive"), "aria-pressed", String(state.eq.adaptive));
     const band = currentBand();
-    const audition = Boolean(band && band.solo);
-    $("eqAudition").classList.toggle("on", audition);
-    setAttr($("eqAudition"), "aria-pressed", String(audition));
-    if (document.activeElement !== $("eqOutput")) $("eqOutput").value = String(state.eq.output);
-    setText($("eqOutOut"), `${state.eq.output.toFixed(1)} dB`);
-    $("eqMode").selectedIndex = state.eq.mode;
-    document.querySelectorAll("[data-ab]").forEach((button) => {
-      button.classList.toggle("on", button.dataset.ab === state.eq.memory);
-    });
+    const solo = Boolean(band && band.solo);
+    $("eqSolo").classList.toggle("on", solo);
+    setAttr($("eqSolo"), "aria-pressed", String(solo));
     syncEqKnobs();
     updateEqDetail();
   }
@@ -1723,37 +1668,6 @@
     renderEqControls();
     drawEq();
     scheduleEqSave(60);
-  }
-
-  function storeEqMemory(slot) {
-    state.eq.memories[slot] = {
-      bands: eqBands().map((band) => ({ ...band, solo: false })),
-      scale: state.eq.scale,
-      adaptive: state.eq.adaptive,
-    };
-    saveJson(EQ_MEMORY_KEY, state.eq.memories);
-    state.eq.memory = slot;
-    toast(`EQ memory ${slot} stored`);
-    renderEqControls();
-  }
-
-  function recallEqMemory(slot) {
-    const memory = state.eq.memories[slot];
-    if (!memory) {
-      storeEqMemory(slot);
-      return;
-    }
-    state.eq.bands = memory.bands.map((band) => ({ ...band, solo: false }));
-    state.eq.scale = clamp(Number(memory.scale) || 100, 0, 200);
-    state.eq.adaptive = memory.adaptive !== false;
-    state.eq.selected = clamp(state.eq.selected, 0, state.eq.bands.length - 1);
-    state.eq.memory = slot;
-    state.eq.bandPlan = "";
-    renderEqBands();
-    renderEqControls();
-    drawEq();
-    scheduleEqSave(0);
-    toast(`EQ memory ${slot} recalled`);
   }
 
   // ------------------------------------------------------------- EQ canvas
@@ -2007,7 +1921,6 @@
     $("compDevice").classList.toggle("off", !compOn);
     $("compPower").classList.toggle("on", compOn);
     setAttr($("compPower"), "aria-pressed", String(compOn));
-    setText($("routeComp"), `${Math.round(state.comp.threshold)} dB · ${compOn ? "on" : "bypassed"}`);
     const dynamics = state.snapshot?.dynamics || [];
     fillSelect($("compPreset"), [["custom", "Custom"], ...dynamics.map((preset) => [preset.id, preset.label])], presetForDynamics(dynamics));
     fillSelect($("compAuto"), [["off", "Off"], ...(state.snapshot?.auto_modes || []).map((mode) => [mode.id, mode.label])], cfg.react_auto || "off");
@@ -2167,13 +2080,8 @@
     const meter = state.meter;
     if (Number.isFinite(meter.db)) {
       setText($("dbVal"), `${minus(meter.db.toFixed(1))} dB`);
-      const reduction = meter.db > state.comp.threshold && config().react_comp_enabled !== false
-        ? (meter.db - state.comp.threshold) * -0.4
-        : 0;
-      setText($("grVal"), `${minus(reduction.toFixed(1))} dB`);
     } else {
       setText($("dbVal"), `${MINUS}∞ dB`);
-      setText($("grVal"), "0.0 dB");
       setText($("driveVal"), "LIGHT 0 %");
     }
     const selected = document.querySelector('.knob[data-knob="threshold"] .live');
@@ -2249,7 +2157,6 @@
     }
     syncMapperColors();
     setText($("mapAssign"), `${bands.length} bands · ${lamps.length} bulbs · ${config().react_active_bands ? "active" : "auto"}`);
-    setText($("routeMap"), `${bands.length} → ${lamps.length} bulbs`);
   }
 
   function syncMapperColors() {
@@ -2280,41 +2187,6 @@
       const next = normalized.toFixed(3);
       if (cell.style.getPropertyValue("--a") !== next) cell.style.setProperty("--a", next);
     });
-  }
-
-  // ---------------------------------------------------------- input analyser
-
-  function renderSpec() {
-    const root = $("specBars");
-    const bands = eqBands();
-    const html = bands.map((band, index) => `<div class="spec-bar" data-c="${band.color || PALETTE[index % PALETTE.length]}">
-      <div class="spec-well"><i data-spec-index="${index}"></i></div>
-      <span>${esc(fmtFreq(band.freq))}</span>
-    </div>`).join("");
-    const key = JSON.stringify(bands.map((band, index) => [band.freq, band.color || PALETTE[index % PALETTE.length]]));
-    if (mountHTML(root, html, key)) {
-      paintColors(root);
-      updateSpec();
-    }
-  }
-
-  function updateSpec() {
-    const levels = state.meter.bands || [];
-    document.querySelectorAll("[data-spec-index]").forEach((bar) => {
-      const index = Number(bar.dataset.specIndex);
-      const level = Number(levels[index]);
-      const height = Number.isFinite(level) ? clamp((level + 60) / 60, 0.02, 1) * 100 : 2;
-      const next = `${height.toFixed(1)}%`;
-      if (bar.style.height !== next) bar.style.height = next;
-    });
-    const meter = state.meter;
-    setText($("inRms"), Number.isFinite(meter.rms) ? `${minus(meter.rms.toFixed(1))}` : "—");
-    setText($("inPeak"), Number.isFinite(meter.peak) ? `${minus(meter.peak.toFixed(1))}` : "—");
-    setText($("inCrest"), Number.isFinite(meter.peak) && Number.isFinite(meter.rms) ? `${round1(meter.peak - meter.rms)}` : "—");
-    setText($("inZcr"), "—");
-    const res = state.snapshot?.resources || {};
-    setText($("inRate"), Number.isFinite(res.capture_fps) ? `${round1(res.capture_fps)} fps` : "—");
-    setText($("inChannels"), res.capture_w && res.capture_h ? `${res.capture_w}×${res.capture_h}` : "—");
   }
 
   function updateMeters() {
@@ -2501,12 +2373,6 @@
       const bulb = event.target.closest("[data-select-ip]");
       if (bulb) return selectIp(bulb.dataset.selectIp);
     });
-    on("quickGroups", "click", (event) => {
-      const solo = event.target.closest("[data-group-solo]");
-      if (solo) return toggleGroupFlag(solo.dataset.groupSolo, "solo");
-      const mute = event.target.closest("[data-group-mute]");
-      if (mute) return toggleGroupFlag(mute.dataset.groupMute, "mute");
-    });
     on("newGroupBtn", "click", () => groupEdit(null));
     on("groupColors", "click", (event) => {
       const button = event.target.closest("[data-group-color]");
@@ -2555,10 +2421,6 @@
       const clip = event.target.closest("[data-scene-apply]");
       if (!clip) return;
       applyScene(clip.dataset.sceneApply, clip.dataset.sceneTarget || "all");
-    });
-    on("quickScenes", "click", (event) => {
-      const clip = event.target.closest("[data-scene-apply]");
-      if (clip) applyScene(clip.dataset.sceneApply, clip.dataset.sceneTarget || "all");
     });
     on("sceneList", "click", (event) => {
       const apply = event.target.closest("[data-scene-apply]");
@@ -2773,26 +2635,13 @@
       drawEq();
       scheduleEqSave(60);
     });
-    on("eqAudition", "click", () => {
+    on("eqSolo", "click", () => {
       const band = currentBand();
       if (!band) return;
       band.solo = !band.solo;
       renderEqControls();
       drawEq();
       scheduleEqSave(60);
-    });
-    document.querySelectorAll("[data-ab]").forEach((button) => {
-      button.addEventListener("click", (event) => {
-        if (event.shiftKey) storeEqMemory(button.dataset.ab);
-        else recallEqMemory(button.dataset.ab);
-      });
-    });
-    on("eqMode", "change", () => {
-      state.eq.mode = $("eqMode").selectedIndex;
-    });
-    on("eqOutput", "input", () => {
-      state.eq.output = Number($("eqOutput").value);
-      $("eqOutOut").textContent = `${state.eq.output.toFixed(1)} dB`;
     });
 
     on("eqBands", "click", (event) => {
@@ -3131,7 +2980,6 @@
         ceiling: Number.isFinite(data.ceiling) ? data.ceiling : -6,
         bands: Array.isArray(data.bands) ? data.bands : [],
       };
-      updateSpec();
       updateMeters();
       updateDynamicsReadout();
       updateMapper();

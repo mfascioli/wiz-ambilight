@@ -108,8 +108,8 @@ third-party assets.
   **EQ** is the parametric device: band count (2–16), active-band detection, a
   response canvas with draggable numbered nodes, one fader per band, the
   selected band's shape, slope, frequency, Q, gain and lamp in a compact readout
-  under the header, and a global rail with **Adapt Q**, **Audition**, **Scale**,
-  A/B memory and the display-only **Output** and processing mode. Drag a node to
+  under the header, and a global rail with **Adapt Q**, **Solo** and **Scale**.
+  Drag a node to
   move frequency/gain, wheel or Alt-drag for Q, Shift for fine, double-click
   empty canvas to add the next free band, double-click a node or its power lamp
   to disable it (`anull`, keeping its slot). EQ bypass keeps the band plan and
@@ -117,22 +117,22 @@ third-party assets.
   **Dynamics** is the gate + envelope for the light drive: a scrolling
   five-second transfer timeline on a −36…0 dBFS scale with an amber input trace,
   a red light-drive curtain attached to the top border and descending by the
-  brightness the bulbs are asked for, a draggable amber threshold line, a Preset
+  brightness the bulbs are asked for, a draggable amber gate line, a Preset
   select (a starting point, not a locked mode), an Auto release select (off /
   SSL / API 2500 / Hybrid) with a one-line hint, and four small round knobs in
-  Threshold, Punch, Attack, Release order over hidden range inputs. The
-  threshold knob carries the live input on an outer ring on the same −36…0 dB
+  Gate, Punch, Rise, Fall order over hidden range inputs. The
+  gate knob carries the live input on an outer ring on the same −36…0 dB
   scale: the dot walks toward 0 as the song gets louder, turns red above the
-  gate and crosses an amber gate tick. Threshold itself stays −36…0 dB, so its
+  gate and crosses an amber gate tick. Gate level itself stays −36…0 dB, so its
   minimum sits at the left end. This stage is a gate, an envelope follower and a
   punch curve for the light drive; it is not an audio compressor and never
   touches mpv's audio. Auto release shapes only the lamp envelope, which is why
   it lives here and not in the EQ. COMP bypass skips the gate and punch curve
-  and follows a plain −48…−6 dBFS window; Attack/Release still smooth it.
+  and follows a plain −48…−6 dBFS window; Rise/Fall still smooth it.
   **Look** keeps flat key/value rows: source mode, video path, the reaction
-  group (dropdown, then strength), **Auto Lux**, **Audio colors**, **White
+  group (dropdown, then strength), **Auto Lux**, **Color mode**, **White
   LEDs**, capture/fade preset, style, Brightness, **Vibrance**, **Dry Run** and
-  the attach **Install Lua script** action. **Audio colors** is a mode select —
+  the attach **Install Lua script** action. **Color mode** is a mode select —
   `bands`, `spectrum`, `rainbow`, `range`, `level` or `single` — plus the
   controls that mode uses: one swatch per EQ band for `bands`, a two-color
   Low/High row for `range`, a Soft/Loud row for `level`, one swatch for

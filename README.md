@@ -135,15 +135,15 @@ scrolling:
 
 | Area | What it does |
 | --- | --- |
-| **Transport** | Status square, **Browse**, sync state, stop/start, media name and mode, live CPU/RAM/UDP, the demo and version badges, and **Quit** (stops the sync and closes the panel). |
+| **Transport** | Status square, **Browse**, sync state, stop/start, media name, live CPU/RAM/UDP, the demo and version badges, and **Quit** (stops the sync and closes the panel). |
 | **Browser** | **Lights**, **Groups**, **Scenes** and **Colors** tabs behind one search field. Name and include bulbs, assign zones, **Identify**, two-step **Forget**; create, colour and fill **groups** with their members; launch or delete saved scenes and colors; **Scan**. |
 | **Session** | The **scenes × groups × bulbs** clip board: capture the current look, launch a scene into one group or all bulbs, and clear the playing state. |
-| **EQ** | The parametric device: 2–16 bands, draggable numbered nodes, wheel/Alt-drag Q, Shift fine, double-click to add or mute, **Detect active bands**, **Adapt Q**, **Audition**, **Scale**, panel-side A/B memory, and display-only **Output** / processing mode. Bypass keeps the plan and runs every filter through `anull`. |
-| **Dynamics** | The light-drive gate: a scrolling transfer timeline, a red drive curtain, a draggable threshold, and Threshold/Punch/Attack/Release knobs. It shapes the bulbs only and never touches mpv's audio. |
+| **EQ** | The parametric device: 2–16 bands, draggable numbered nodes, wheel/Alt-drag Q, Shift fine, double-click to add or mute, **Detect active bands**, **Adapt Q**, **Solo** and **Scale**. Bypass keeps the plan and runs every filter through `anull`. |
+| **Dynamics** | The light-drive gate: a scrolling transfer timeline, a red drive curtain, a draggable gate line, and Gate/Punch/Rise/Fall knobs. It shapes the bulbs only and never touches mpv's audio. |
 | **Mapper** | A read-only **bands → bulbs** grid showing the spread, explicit lamp assignments and solo overrides. |
 | **Inspector** | The selected bulb: power, dimming, colour, zone, group, sync inclusion, **Forget**, RSSI/firmware/model, plus metered draw. |
-| **Look** | Source mode and video path, **Reaction** (Video / Audio groups), strength, **Auto Lux**, **Audio colors**, **White LEDs**, capture/fade preset, style, **Brightness**, **Vibrance**, **Dry Run** and the attach **Install Lua script** action. |
-| **Mixer** | One channel per group and per bulb, the input analyser, and the master fader. Group trim multiplies the bulb dim (`bulb.dim × group.dim / 100`); mute/solo gate the sends. |
+| **Look** | Source mode and video path, **Reaction** (Video / Audio groups), strength, **Auto Lux**, **Color mode**, **White LEDs**, capture/fade preset, style, **Brightness**, **Vibrance**, **Dry Run** and the attach **Install Lua script** action. |
+| **Mixer** | One channel per group and per bulb, plus the master fader pinned right. Group level multiplies the bulb level (`bulb.dim × group.dim / 100`); mute/solo gate the sends. |
 | **Activity** | Live CPU, RAM and WiZ UDP chart for mpv and the panel, plus the video and capture resolution, read fps and process count. |
 
 The header shows the status square, the demo and version badges, and **Quit**,
@@ -387,17 +387,17 @@ The **COMP** device is four **dynamics** controls: a dBFS gate,
 an envelope follower and a punch curve that decide how hard the bulbs are
 driven. The look is compressor-style, in the spirit of an SSL bus compressor,
 but this stage never compresses the audio mpv plays — it only shapes the light.
-**Threshold** is the dBFS gate where the bulbs start to open, **Attack** and
-**Release** are the envelope in milliseconds, and **Punch** is how hard levels
+**Gate** is the dBFS level where the bulbs start to open, **Rise** and
+**Fall** are the envelope in milliseconds, and **Punch** is how hard levels
 above the gate drive the brightness: at 1× the bulbs rise gently, at 4× a small
 push above the gate reaches full brightness. Switching **COMP** off bypasses
 the gate and the punch curve: the bulbs follow a plain **−48…−6 dBFS** window,
-and Attack and Release still smooth the envelope.
-The timeline stops at **−36 dBFS**, like Pro-C 2. The threshold knob carries
+and Rise and Fall still smooth the envelope.
+The timeline stops at **−36 dBFS**, like Pro-C 2. The gate knob carries
 the plugin's **−36…0 dB** side-chain ring: a white dot walks toward 0 dB as the
 song gets louder, turns red while the input is above the gate, and crosses an
-amber tick that marks the threshold. The amber dial inside the ring is the
-threshold itself, and the knob, the tick and the timeline share the same scale,
+amber tick that marks the gate. The amber dial inside the ring is the
+gate itself, and the knob, the tick and the timeline share the same scale,
 so the minimum sits at the left end.
 
 The gate keeps at least **12 dB** of range above it, even when the profile
@@ -467,17 +467,12 @@ together, and a sideways drag keeps the band gain.
   falls away outside its edges. Bell and notch ignore it.
 - **Gain** moves the band ±18 dB in the detector only. It never changes the
   audio mpv plays; it decides how hard that band drives its lamp. **Scale**
-  (0–200 %) multiplies every band's gain, and **Audition** solos the selected
+  (0–200 %) multiplies every band's gain, and **Solo** isolates the selected
   band.
 - **Lamp** assigns the band to one enabled bulb, in the panel's light order.
   **Auto** keeps the even spread.
 - **Solo** (the **S** on each fader) makes every bulb follow only the soloed
   bands, ignoring lamp assignments until you switch it off.
-
-**A/B memory** stores the current band list in slot A or B on `Shift`-click and
-recalls it on a plain click; it is panel-side (`localStorage`) and a recall
-PATCHes the band plan. The **Output** gain and the **Stereo / L / R / Mid-Side**
-processing mode are display-only and never reach the plan.
 
 Bands are stored low-to-high. Two or more bands can share a bulb: the bulb
 averages their active levels and takes the color of the strongest one. A bulb
@@ -515,7 +510,7 @@ They are `--react-auto off|ssl|api|hybrid`, and active detection is
 
 ### 🎵 Audio Colors
 
-Audio modes have six color sources, picked in the **Audio colors** row of
+Audio modes have six color sources, picked in the **Color mode** row of
 **Look**. The panel swaps its controls to match the mode, and `lights.json` /
 the CLI use the same names.
 
@@ -543,7 +538,7 @@ the CLI use the same names.
 
 Change any centre and the label follows; the palette keeps cycling through 16
 distinct swatches for larger EQs. Each band has its own color picker in
-the **Audio colors** row when `bands` is selected; from the CLI pass exactly one
+the **Color mode** row when `bands` is selected; from the CLI pass exactly one
 `#rrggbb` per band, e.g.
 `--react-bands '#rrggbb,#rrggbb,#rrggbb,#rrggbb,#rrggbb,#rrggbb,#rrggbb,#rrggbb'`.
 `range` and `level` use two colors, `--react-color-a` and `--react-color-b`

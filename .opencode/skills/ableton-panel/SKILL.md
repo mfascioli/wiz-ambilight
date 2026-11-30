@@ -73,11 +73,11 @@ Each device is a title bar plus a body:
 
 EQ: knob rail (`FREQ`, `GAIN`, `Q`), response canvas with numbered draggable
 nodes, one fader per band, a compact `BAND` readout, and a global rail
-(processing mode, A/B memory, Adapt Q, Audition, Scale, Output).
+(Adapt Q, Solo, Scale).
 
-Dynamics: scrolling transfer timeline, threshold line, four knobs (Threshold,
-Punch, Attack, Release), GR/Ratio/Knee readouts, Preset and Auto selects. It is
-a gate and envelope for the light drive, not an audio compressor.
+Dynamics: scrolling transfer timeline, gate line, four knobs (Gate, Punch,
+Rise, Fall), Preset and Auto selects. It is a gate and envelope for the light
+drive, not an audio compressor. No ratio/knee/gain-reduction readouts.
 
 Mapper: band → bulb routing grid, read-only. Its corner cell carries the key
 (filled dot = assigned, outline = unused); each cell has a tooltip naming the

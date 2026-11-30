@@ -22,7 +22,6 @@
       <button class="tbtn" id="stopBtn" title="Stop sync" aria-label="Stop sync">■</button>
       <button class="tbtn play" id="playBtn" title="Start sync" aria-label="Start sync">▶</button>
       <div class="media">
-        <span class="mode" id="modeTag">ATTACH</span>
         <span class="name" id="mediaName">No media · attach mode</span>
       </div>
     </div>
@@ -61,21 +60,12 @@
         <div class="tab-panel active" data-panel="lights">
           <div class="tree-group"><span>GROUPS / LIGHTS</span><span id="enabledCount">0</span></div>
           <div id="lightList"></div>
-          <div class="tree-group"><span>SIGNAL PATH</span><span>3 stages</span></div>
-          <div class="route-list">
-            <div class="route-stage"><b>01 · EQ</b><span id="routeEq">8 bands</span><i data-c="#fcbe11"></i></div>
-            <div class="route-stage"><b>02 · Dynamics</b><span id="routeComp">light drive</span><i data-c="#d9a90f"></i></div>
-            <div class="route-stage"><b>03 · Mapper</b><span id="routeMap">8 → 0 bulbs</span><i data-c="#2dd4bf"></i></div>
-          </div>
-          <div class="tree-group"><span>QUICK SCENES</span><span id="quickSceneCount">0</span></div>
-          <div id="quickScenes" class="quick-scenes"></div>
-          <div class="tree-group"><span>GROUP MIX</span><span id="quickGroupCount">0</span></div>
-          <div id="quickGroups" class="quick-groups"></div>
+          <div class="rows-note">Select a bulb to inspect it. Its dimmer lives in the mixer, and the chain below turns the audio into colour.</div>
         </div>
         <div class="tab-panel" data-panel="groups">
           <div class="tree-group"><span>GROUPS</span><span><span id="groupCount">0</span> · <button class="ghost" id="newGroupBtn">+ New group</button></span></div>
           <div id="groupList"></div>
-          <div class="rows-note">Group faders trim every bulb in the group. Child faders stay independent, so group and instrument levels stack. A bulb can live in one group; solo and mute gate direct control.</div>
+          <div class="rows-note">Group level multiplies each bulb's level. A bulb belongs to one group; solo and mute gate direct control.</div>
         </div>
         <div class="tab-panel" data-panel="scenes">
           <div class="tree-group"><span>SCENES</span><span><span id="sceneCount">0</span> · <button class="ghost" id="saveSceneBtn">Capture</button></span></div>
@@ -184,7 +174,7 @@
             <div class="top"><span class="label">AUTO LUX</span><span class="switch" id="autoLux" role="switch" aria-checked="false"></span></div>
           </div>
           <div class="look-row">
-            <div class="top"><span class="label">AUDIO COLORS</span><span class="value" id="colorModeTag">BANDS</span></div>
+            <div class="top"><span class="label">COLOR MODE</span><span class="value" id="colorModeTag">BANDS</span></div>
             <select id="colorMode"></select>
             <div class="palette look-palette" id="palette"></div>
           </div>
@@ -285,34 +275,15 @@
           </div>
           <div class="eq-global">
             <div class="eg-block">
-              <span class="eg-label">Processing</span>
-              <select id="eqMode" aria-label="Processing mode (display only)">
-                <option selected>Stereo</option>
-                <option>L / R</option>
-                <option>Mid / Side</option>
-              </select>
-            </div>
-            <div class="eg-block">
-              <span class="eg-label">Memory</span>
-              <div class="eg-ab">
-                <button type="button" class="on" data-ab="A" title="Recall memory A">A</button>
-                <button type="button" data-ab="B" title="Recall memory B">B</button>
-              </div>
+              <div class="eg-row"><span class="eg-label">Scale</span><b id="eqScaleOut">100%</b></div>
+              <input class="slider" type="range" id="eqScale" min="0" max="200" step="5" value="100" aria-label="Band gain scale">
             </div>
             <div class="eg-block">
               <span class="eg-label">Options</span>
               <div class="eg-toggles">
-                <button type="button" class="eg-toggle on" id="eqAdaptive" aria-pressed="true" title="Adaptive Q">Adapt Q</button>
-                <button type="button" class="eg-toggle" id="eqAudition" aria-pressed="false" title="Audition the selected band (solo)">Audition</button>
+                <button type="button" class="eg-toggle on" id="eqAdaptive" aria-pressed="true" title="Adapt Q to the band spacing">Adapt Q</button>
+                <button type="button" class="eg-toggle" id="eqSolo" aria-pressed="false" title="Solo the selected band">Solo</button>
               </div>
-            </div>
-            <div class="eg-block">
-              <div class="eg-row"><span class="eg-label">Scale</span><b id="eqScaleOut">100%</b></div>
-              <input class="slider" type="range" id="eqScale" min="0" max="200" step="5" value="100" aria-label="EQ gain scale">
-            </div>
-            <div class="eg-block">
-              <div class="eg-row"><span class="eg-label">Output</span><b id="eqOutOut">0.0 dB</b></div>
-              <input class="slider" type="range" id="eqOutput" min="-12" max="12" step="0.5" value="0" aria-label="EQ output gain (display only)">
             </div>
           </div>
         </div>
@@ -323,7 +294,7 @@
           <button class="power on" id="compPower" aria-pressed="true" title="Bypass the gate and punch curve" aria-label="Bypass the gate and punch curve"><i></i></button>
           <span class="dev-index">02</span>
           <span class="dev-title">DYNAMICS</span>
-          <span class="dev-sub">gate + envelope · light drive</span>
+          <span class="dev-sub">gate + rise/fall · light drive</span>
           <span class="bypass-tag">BYPASSED</span>
           <div class="dev-tools">
             <label class="tool">Preset
@@ -345,26 +316,21 @@
             <div class="scope-body"><canvas id="dynCanvas"></canvas></div>
           </div>
           <div class="knobs" id="knobs">
-            <div class="knob" role="slider" tabindex="0" aria-label="Threshold" aria-valuemin="-36" aria-valuemax="0" aria-valuenow="-18" title="Threshold — drag vertically, double-click to reset" data-knob="threshold" data-min="-36" data-max="0" data-value="-18">
+            <div class="knob" role="slider" tabindex="0" aria-label="Gate level" aria-valuemin="-36" aria-valuemax="0" aria-valuenow="-18" title="Gate level — drag vertically, double-click to reset" data-knob="threshold" data-min="-36" data-max="0" data-value="-18">
               <div class="dial"><span class="needle"></span><span class="live"></span></div>
-              <output>−18 dB</output><span>THRESHOLD</span>
+              <output>−18 dB</output><span>GATE</span>
             </div>
             <div class="knob" role="slider" tabindex="0" aria-label="Punch" aria-valuemin="1" aria-valuemax="4" aria-valuenow="3" title="Punch — drag vertically, double-click to reset" data-knob="punch" data-min="1" data-max="4" data-step="0.1" data-value="3">
               <div class="dial"><span class="needle"></span></div>
               <output>3.0×</output><span>PUNCH</span>
             </div>
-            <div class="knob" role="slider" tabindex="0" aria-label="Attack" aria-valuemin="0" aria-valuemax="200" aria-valuenow="1" title="Attack — drag vertically, double-click to reset" data-knob="attack" data-min="0" data-max="200" data-value="1">
+            <div class="knob" role="slider" tabindex="0" aria-label="Rise time" aria-valuemin="0" aria-valuemax="200" aria-valuenow="1" title="Rise — drag vertically, double-click to reset" data-knob="attack" data-min="0" data-max="200" data-value="1">
               <div class="dial"><span class="needle"></span></div>
-              <output>1 ms</output><span>ATTACK</span>
+              <output>1 ms</output><span>RISE</span>
             </div>
-            <div class="knob" role="slider" tabindex="0" aria-label="Release" aria-valuemin="20" aria-valuemax="1000" aria-valuenow="55" title="Release — drag vertically, double-click to reset" data-knob="release" data-min="20" data-max="1000" data-value="55">
+            <div class="knob" role="slider" tabindex="0" aria-label="Fall time" aria-valuemin="20" aria-valuemax="1000" aria-valuenow="55" title="Fall — drag vertically, double-click to reset" data-knob="release" data-min="20" data-max="1000" data-value="55">
               <div class="dial"><span class="needle"></span></div>
-              <output>55 ms</output><span>RELEASE</span>
-            </div>
-            <div class="comp-stats">
-              <span>GR <b id="grVal">0.0 dB</b></span>
-              <span>RATIO <b>3:1</b></span>
-              <span>KNEE <b>6 dB</b></span>
+              <output>55 ms</output><span>FALL</span>
             </div>
             <div class="comp-note">Shapes the light drive only. mpv's audio is never compressed.</div>
           </div>
@@ -391,27 +357,13 @@
   <footer class="mixer panel">
     <div class="panel-head">
       <span class="label">MIXER</span>
-      <span class="sub">group trim × bulb dim · stack both</span>
+      <span class="sub">group level × bulb level</span>
       <div class="right">
         <span class="shortcuts">SPACE start/stop · 1–9 select bulb · ESC close browser</span>
       </div>
     </div>
     <div class="channels">
       <div class="channel-list" id="channelList"></div>
-      <div class="input-block">
-        <div class="input-head">
-          <span class="label">INPUT ANALYSER</span>
-          <span class="sub">astats · live</span>
-          <span class="input-stats">
-            <span><b id="inRms">—</b> RMS</span>
-            <span><b id="inPeak">—</b> PEAK</span>
-            <span><b id="inCrest">—</b> CREST</span>
-            <span><b id="inZcr">—</b> ZCR</span>
-          </span>
-        </div>
-        <div class="spec" id="specBars"></div>
-        <div class="input-foot"><span id="inRate">—</span><span id="inChannels">—</span><span>transparent</span></div>
-      </div>
       <div class="channel master">
         <div class="ch-head">
           <span class="ch-name">Master</span>

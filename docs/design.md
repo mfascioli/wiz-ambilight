@@ -53,14 +53,14 @@ and what is actually lit (inspector and mixer).
 The app is a four-row grid, then a three-column workspace:
 
 - **Row 1 — transport** (`52px`): brand and status square, **Browse**, sync
-  state, stop/start, the media name and mode tag, live CPU/RAM/UDP figures, the
-  version and demo badges, and **Quit**.
+  state, stop/start, the media name, live CPU/RAM/UDP figures, the version and
+  demo badges, and **Quit**.
 - **Row 2 — workspace**: the browser drawer, the centre session column, and the
   inspector.
 - **Row 3 — device chain** (`220px`): the fixed **EQ → COMP → MAPPER** chain in
   one horizontal band across the full width, like Ableton's Device View.
-- **Row 4 — mixer** (`198px`): group and bulb channel strips, the input
-  analyser, and the master fader.
+- **Row 4 — mixer** (`198px`): group and bulb channel strips and the master
+  fader, pinned to the right like a DAW master.
 
 The workspace is `248px | 1fr | 300px`. The centre column is the **Session**
 board alone, so it keeps the whole workspace height. The device chain is a
@@ -114,11 +114,11 @@ stacking when it is narrow.
 
 **01 · EQ** (parametric, 2–16 bands, default 8). The main body is a three-zone
 grid: a knob rail (`FREQ` / `GAIN` / `Q`), the response canvas with the band
-fader strip under it, and a global rail (processing mode, A/B memory, Adapt Q
-and Audition, **Scale**, **Output**). The header holds the band-count buttons,
-**Detect active bands** and an assignment summary. Each band node carries its
-number; the selected band is amber and its shape, slope, frequency, Q, gain and
-lamp sit in a compact **BAND** readout directly under the header.
+fader strip under it, and a global rail with **Scale**, **Adapt Q** and
+**Solo**. The header holds the band-count buttons, **Detect active bands** and
+an assignment summary. Each band node carries its number; the selected band is
+amber and its shape, slope, frequency, Q, gain and lamp sit in a compact
+**BAND** readout directly under the header.
 
 EQ gestures:
 
@@ -134,39 +134,37 @@ EQ gestures:
   Home/End; icon-only controls carry explicit labels.
 
 **Bands** resets the count and pads missing slots. **Adapt Q** widens the
-effective Q with gain (baked into the Lua plan only). **Audition** solos the
-selected band. **A/B** stores on Shift-click and recalls on a plain click;
-memory is panel-side (`localStorage`) and recall PATCHes `react_eq`. **Scale**
-sets the percentage applied to every gain, and band enable, scale and adaptive
-Q are persisted with the band plan.
-
-Processing mode (**Stereo / L / R / Mid-Side**) and **Output** gain are
-display-only readouts — they show the EQ Eight vocabulary without changing the
-light plan. EQ bypass keeps the band plan, colours and assignments but sends
-every filter copy through `anull`, so each band reports the full mix.
+effective Q with gain (baked into the Lua plan only). **Solo** isolates the
+selected band so its colour can be checked alone. **Scale** sets the percentage
+applied to every gain, and band enable, scale and adaptive Q are persisted with
+the band plan. There is no processing-mode, output-trim or A/B-memory rail:
+those were audio-console controls that never reached the lights. EQ bypass
+keeps the band plan, colours and assignments but sends every filter copy
+through `anull`, so each band reports the full mix.
 
 Low cut is the `highpass` shape and high cut is the `lowpass` shape; the ids and
 the CLI stay backward compatible, only the labels changed.
 
-**02 · Dynamics** (gate + envelope, light drive). The left side is a scrolling
+**02 · Dynamics** (gate + rise/fall, light drive). The left side is a scrolling
 five-second transfer timeline on a canvas: a −36…0 dBFS grid in 6 dB steps, the
 amber input trace, a red light-drive curtain attached to the top border and
 descending by the same `pulse_level` percentage the bulbs receive, and a
-draggable amber threshold line. The header pairs the live dBFS value with
+draggable amber gate line. The header pairs the live dBFS value with
 **LIGHT n %**, red once the drive is above zero. The right side holds **Preset**,
 **Auto** release (off / SSL / API 2500 / Hybrid) and four round knobs in
-Threshold, Punch, Attack, Release order. The threshold knob is a side-chain
-meter: an outer −36…0 dB ring with a live dot that turns red above the gate and
-crosses an amber tick at the threshold, and an inner amber dial on the same
-scale, so the minimum always sits at the left end. Each knob is a hidden range
-input over a conic dial; vertical drag changes the value, Shift is fine, and
-the arrows work when focused.
+Gate, Punch, Rise, Fall order. The gate knob is a side-chain meter: an outer
+−36…0 dB ring with a live dot that turns red above the gate and crosses an
+amber tick at the gate, and an inner amber dial on the same scale, so the
+minimum always sits at the left end. Each knob is a hidden range input over a
+conic dial; vertical drag changes the value, Shift is fine, and the arrows work
+when focused.
 
 This stage shapes the **light envelope only** — the drive and the punch curve —
-and never touches mpv's audio. A permanent note says so. Bypass skips the gate
-and punch curve and follows a plain −48…−6 dBFS window; Attack and Release still
-smooth it. Auto release shapes only the lamp envelope, which is why it lives
-here and not in the EQ.
+and never touches mpv's audio. A permanent note says so. There are no
+ratio/knee/gain-reduction readouts; they were compressor decoration. Bypass
+skips the gate and punch curve and follows a plain −48…−6 dBFS window; Rise and
+Fall still smooth it. Auto release shapes only the lamp envelope, which is why
+it lives here and not in the EQ.
 
 **03 · Mapper** (bands → bulbs) is a read-only grid. It shows which band drives
 which bulb under the current spread, explicit lamp assignments and solo
@@ -186,8 +184,8 @@ The right column stacks three panels:
   live here, never on a browser row; a bulb that does not report metering shows
   `On` with no number, and no draw is invented.
 - **Look** — source mode (`Attach` / `Launch`), the video path and picker, the
-  reaction select with a one-line hint, strength, **Auto Lux**, **Audio
-  colors** (mode select plus the swatches that mode uses), **White LEDs**,
+  reaction select with a one-line hint, strength, **Auto Lux**, **Color mode**
+  (mode select plus the swatches that mode uses), **White LEDs**,
   capture/fade preset, style, **Brightness**, **Vibrance**, **Dry Run** and the
   attach **Install Lua script** action. Rows are flat key/value pairs, never
   nested boxes.
@@ -196,8 +194,8 @@ The right column stacks three panels:
 ### Mixer
 
 The footer is the mixer: one channel per group, then one per bulb child, then
-the input analyser and the master. A channel has a colour dot, name, power,
-its zone/IP line, a fader beside a level meter, the value and its buttons.
+the master pinned to the right. A channel has a colour dot, name, power, its
+zone/IP line, a fader beside a level meter, the value and its buttons.
 Group dim multiplies the bulb dim for direct control
 (`bulb.dim × group.dim / 100`): the panel derives the untrimmed base dim from
 the live value and re-sends `base × trim / 100`, so a retrim never compounds.
@@ -235,7 +233,7 @@ ticks or when their data changes, not on every animation frame.
   keeps a `240px` height and the device chain keeps its horizontal row.
 - At **≤720px** the device chain stays horizontal and scrolls sideways (EQ
   `520px`, Dynamics `400px`, Mapper `340px`), the inspector stacks its panels,
-  the input analyser is hidden, and channels narrow to `96px`.
+  and channels narrow to `96px`.
 - `prefers-reduced-motion: reduce` collapses animation and transition
   durations; the panel has no decorative motion of its own.
 
@@ -261,9 +259,10 @@ window is relative and redraws on resize. A small line above the chart names the
 video and capture resolution, the read rate and the process count, so the
 resolution is readable without hovering.
 
-The **Input analyser** in the mixer reads the same EQ band plan: one bar per
-band, labelled with its frequency and coloured from the band palette, fed by
-`astats` levels and scaled −60…0 dBFS.
+There is no separate input analyser in the mixer. The **Mapper** already shows
+the same live band levels as pulsing dots, one cell per band and bulb, so a
+second spectrum display was redundant. The Activity chart owns the system
+figures and the Dynamics scope owns the input level.
 
 ## Contract
 

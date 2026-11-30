@@ -13,8 +13,7 @@ amber marks values. Each device keeps its settings and slot when bypassed.
 - **Body**: three zones.
   - Knob rail: `FREQ`, `GAIN`, `Q` for the selected band.
   - Graph: response canvas with numbered nodes and one fader per band below it.
-  - Global rail: processing mode (display only), A/B memory, Adapt Q, Audition,
-    Scale, Output (display only).
+  - Global rail: Adapt Q, Solo, Scale.
 - **Gestures**:
   - Drag a node: frequency horizontally, gain vertically.
   - Wheel or Alt-drag: Q. Shift: fine.
@@ -29,13 +28,12 @@ amber marks values. Each device keeps its settings and slot when bypassed.
 
 - **Header**: power (`#compPower`), `02`, `DYNAMICS`, Preset and Auto selects.
 - **Body**: scrolling five-second transfer timeline on a −36…0 dBFS scale, amber
-  input trace, red light-drive curtain, draggable amber threshold line, and four
-  knobs in Threshold, Punch, Attack, Release order.
-- The threshold knob carries the live input on an outer ring on the same scale;
+  input trace, red light-drive curtain, draggable amber gate line, and four
+  knobs in Gate, Punch, Rise, Fall order.
+- The gate knob carries the live input on an outer ring on the same scale;
   it turns red above the gate and crosses an amber gate tick.
-- **Readouts**: GR, Ratio, Knee.
 - **Bypass**: skips the gate and punch curve and follows a plain −48…−6 dBFS
-  window; Attack/Release still smooth it.
+  window; Rise/Fall still smooth it.
 - **Domain**: this is a gate and envelope follower for the light drive. It is
   not an audio compressor and never touches mpv's audio.
 
