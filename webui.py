@@ -1755,6 +1755,19 @@ class Panel:
                     members = list(groups.get(source) or [])
                     if not members:
                         raise ValueError("a group needs at least one light")
+                # A bulb belongs to one group: saving it here moves it out of
+                # any other group. A group left empty is dropped with its
+                # colour and dim.
+                for other in list(groups):
+                    if other in (name, previous):
+                        continue
+                    groups[other] = [
+                        member for member in groups[other] if member not in members
+                    ]
+                    if not groups[other]:
+                        groups.pop(other)
+                        colors.pop(other, None)
+                        dims.pop(other, None)
                 if previous and previous != name:
                     groups.pop(previous, None)
                     if previous in colors:
@@ -1778,6 +1791,46 @@ class Panel:
                         raise ValueError("dim must be a number between 0 and 100")
                 elif name not in dims:
                     dims[name] = 100
+            self.config["groups"] = groups
+            self.config["group_colors"] = colors
+            self.config["group_dims"] = dims
+            self._persist()
+        return self.snapshot()
+
+    def assign_light_group(self, payload: dict) -> dict:
+        """Move one bulb into a group, or out of every group.
+
+        A bulb belongs to one group, so the move is one request: the bulb is
+        removed from any other group and added to the target. Groups left
+        without members are dropped with their colour and dim.
+        """
+        if not isinstance(payload, dict):
+            raise ValueError("expected a JSON object")
+        ip = str(payload.get("ip") or "").strip()
+        name = "".join(
+            ch for ch in str(payload.get("group") or "") if ch.isprintable()
+        ).strip()[:40]
+        with self.lock:
+            if ip not in self.config["lights"]:
+                raise ValueError("unknown light")
+            groups = json.loads(json.dumps(self.config["groups"]))
+            colors = json.loads(json.dumps(self.config.get("group_colors") or {}))
+            dims = json.loads(json.dumps(self.config.get("group_dims") or {}))
+            if name and name not in groups:
+                raise ValueError("unknown group")
+            for group_name in list(groups):
+                if group_name == name:
+                    continue
+                if ip in groups[group_name]:
+                    groups[group_name] = [
+                        member for member in groups[group_name] if member != ip
+                    ]
+                    if not groups[group_name]:
+                        groups.pop(group_name)
+                        colors.pop(group_name, None)
+                        dims.pop(group_name, None)
+            if name and ip not in groups[name]:
+                groups[name].append(ip)
             self.config["groups"] = groups
             self.config["group_colors"] = colors
             self.config["group_dims"] = dims
@@ -2368,6 +2421,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(self.panel.delete_light(str(payload.get("ip") or "")))
             elif path == "/api/group":
                 self._json(self.panel.set_group(payload))
+            elif path == "/api/group/assign":
+                self._json(self.panel.assign_light_group(payload))
             elif path == "/api/color":
                 self._json(self.panel.save_color(payload))
             elif path == "/api/scan":

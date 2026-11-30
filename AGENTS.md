@@ -84,12 +84,13 @@ third-party assets.
 - **Panel ergonomics.** The shell is a transport bar, a three-column workspace
   (browser / centre / inspector), a horizontal device chain and a mixer footer,
   all on one screen. At desktop the page itself never scrolls: the shell fills
-  a 1920×1080 viewport and only the browser, session, inspector and Look lists
-  scroll internally. Every control is reachable and operable by keyboard:
+  a 1920×1080 viewport and only the browser, session and inspector (on non-desktop
+  sizes) scroll internally. Every control is reachable and operable by keyboard:
   switches are buttons, browser tabs follow the tablist pattern, dialogs trap
   focus and restore it, and a closed mobile drawer is `inert`. The browser has
-  **Lights**, **Groups**, **Scenes**, **Colors** and **Control** tabs behind one
-  search field. **Control** targets all bulbs, a group or one bulb for white
+  **Lights**, **Groups**, **Scenes** and **Colors** tabs behind one search field.
+  Direct control is the **Manual** strip between the device chain and the mixer:
+  it targets all bulbs, a group or one bulb for colour, power, white
   temperature, WiZ scenes and sync inclusion, and holds **Include all** /
   **Include none**. Zones are explained by the preview on each bulb row, never
   only with the raw name; do not add a separate Zone map column. Each bulb row
@@ -103,13 +104,19 @@ third-party assets.
   document the gesture.
 - **Panel layout.** The workspace puts the **Session** board in the centre; the
   fixed **EQ → COMP → MAPPER** chain is a full-width horizontal band at the base
-  of the screen, above the mixer, and scrolls sideways when it does not fit. The
-  inspector stacks **Inspector**, **Look** and **Activity**; the mixer runs along
-  the bottom. **Look** keeps the common reaction controls inline and moves
-  layout, reaction profile and target, manual sampling and the Auto Lux target
-  into a **Setup** dialog, so the Look body still fits at 1920×1080 and
-  1920×950 without an internal scroll. **Activity** opens the session log in a
-  **Log** dialog. The mixer's read-only **Input analyser** mirrors the same
+  of the screen, above the **Manual** strip and the mixer, and scrolls sideways
+  when it does not fit. The inspector holds **Inspector**, **Look** and
+  **Activity**; on desktop widths and heights it becomes a two-column bank so
+  Look never scrolls. **Look** keeps the common reaction controls inline and
+  moves layout, reaction profile and target, manual sampling and the Auto Lux
+  target into a **Setup** dialog, so the Look body still fits at 1280×900,
+  1440×900 and 1920×1080 without an internal scroll. **Manual** sits above the
+  mixer and owns direct control: target, power, colour, white temperature, WiZ
+  scene and speed, **Apply scene**, **Include all** / **Include none**.
+  **Activity** opens the session log in a
+  **Log** dialog. Mixer strips stay narrow (`84px` per bulb, `96px` per group
+  and for the master) so a few bulbs do not spread across the footer. The
+  mixer's read-only **Input analyser** mirrors the same
   `state.meter` bands the Mapper uses and adds RMS, peak, crest, capture fps and
   resolution; it is a view, never a second analysis pass. **EQ** and **COMP**
   are power buttons that write
@@ -124,7 +131,8 @@ third-party assets.
   under the header, and a global rail with **Adapt Q**, **Solo**, **Scale** and
   **A/B** memory. A/B stores the band plan, scale and adaptive flag in local
   storage and recalls it; it never sends audio-console settings. Drag a node to
-  move frequency/gain, wheel or Alt-drag for Q, Shift for fine, double-click
+  move frequency and gain (every shape has both; on a cut or notch the gain is
+  a detection trim), wheel or Alt-drag for Q, Shift for fine, double-click
   empty canvas to add the next free band, double-click a node or its power lamp
   to disable it (`anull`, keeping its slot). EQ bypass keeps the band plan and
   colours but sends every filter copy through `anull`.
@@ -143,7 +151,8 @@ third-party assets.
   touches mpv's audio. Auto release shapes only the lamp envelope, which is why
   it lives here and not in the EQ. COMP bypass skips the gate and punch curve
   and follows a plain −48…−6 dBFS window; Rise/Fall still smooth it.
-  **Look** keeps flat key/value rows: source mode, video path, the reaction
+  **Look** keeps flat key/value rows (paired two per line on short desktops):
+  source mode, video path, the reaction
   group (dropdown, then strength), **Auto Lux**, **Color mode**, **White
   LEDs**, capture/fade preset, style, Brightness, **Vibrance**, **Dry Run** and
   the attach **Install Lua script** action. **Color mode** is a mode select —
@@ -160,11 +169,12 @@ third-party assets.
   restarts the sync. Direct control multiplies the bulb dim by the group trim:
   `bulb.dim × group.dim / 100`. The panel derives the untrimmed base first so a
   retrim never compounds. Group mute/solo and bulb mute gate every direct-control
-  send, including group-dim sends. Power lives only in the Inspector, never on a
-  browser row, and that is where metered watts go too (`pc` from `getPilot`,
-  then `getPower` on older metering firmware, following cB-Sigma/wiz). Bulbs
-  without metering show `On` with no number; never invent a draw or claim a
-  reading for a model that did not answer.
+  send, including group-dim sends. Power is available in the Manual strip, the
+  mixer strip and the browser row; the Inspector reports the selected bulb's
+  state instead of repeating the control, and that is where metered watts go too
+  (`pc` from `getPilot`, then `getPower` on older metering firmware, following
+  cB-Sigma/wiz). Bulbs without metering show `On` with no number; never invent a
+  draw or claim a reading for a model that did not answer.
 - **Reactions and audio.** `react` is one of `color`, `equalize`, `cut`,
   `motion`, `duotone`, `beat`, `vu`; `color` stays the default. Every reaction
   is scaled by `react_amount`, so `0` is a no-op. Video reactive modes share
@@ -179,7 +189,10 @@ third-party assets.
   `lamp`, `solo` and `enabled`; `type` is one of `EQ_BAND_TYPES` (`bell`,
   `bandpass`, `lowpass`, `highpass`, `notch`, `flat`), `slope` snaps to
   12/24/48 dB/oct and only applies to the cuts and the band pass, `q` is
-  0.1–18, and gain shapes detection only, never mpv's output. `highpass` is the
+  0.1–18 and sets the resonance of a cut or the width of a bell, notch or band
+  pass, and gain shapes detection only, never mpv's output. Every shape carries
+  that detection gain: on a cut or notch it trims how much of the removed band
+  still reaches the lights. `highpass` is the
   panel's **Low cut** and `lowpass` its **High cut**; keep the ids. A band with
   `enabled: false` keeps its slot but runs through `anull` and reports the full
   mix. `react_eq_scale` (0–200 %) scales every gain and `react_eq_adaptive`

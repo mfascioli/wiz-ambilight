@@ -5,12 +5,15 @@ checklist, not a copy of those guides.
 
 ## Structure
 
-- [ ] Transport, workspace, device chain and mixer are stable zones.
+- [ ] Transport, workspace, device chain, manual strip and mixer are stable
+      zones.
 - [ ] The chain is one horizontal row at every width.
 - [ ] The desktop shell fits 1920×1080 without page scroll; only panel lists
       scroll internally.
-- [ ] At ≥1600px the Look panel shows every control with no internal scroll.
+- [ ] From 1181×740 the Look panel shows every control with no internal scroll.
 - [ ] Session fills the centre; the chain is not inside it.
+- [ ] Direct control lives in the Manual strip, not in a browser tab; the
+      browser keeps four tabs.
 - [ ] No panel repeats another panel's job.
 - [ ] The selected band drives the EQ readout; the selected bulb drives the
       inspector.

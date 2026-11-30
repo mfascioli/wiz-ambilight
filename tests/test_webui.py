@@ -1043,6 +1043,34 @@ class DemoPanelTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             panel.set_group({"name": "Bad", "ips": [first], "color": "red"})
 
+    def test_group_assignment_moves_one_bulb_and_drops_empty_groups(self):
+        panel = webui.Panel(m, demo=True)
+        first, second, third = sorted(panel.config["lights"])[:3]
+        panel.set_group({"name": "Desk", "ips": [first, second]})
+        panel.set_group({"name": "Wall", "ips": [third]})
+        panel.assign_light_group({"ip": first, "group": "Wall"})
+        self.assertEqual(
+            panel.config["groups"], {"Desk": [second], "Wall": [third, first]}
+        )
+        panel.assign_light_group({"ip": second, "group": ""})
+        self.assertEqual(panel.config["groups"], {"Wall": [third, first]})
+        panel.assign_light_group({"ip": third, "group": "Wall"})
+        self.assertEqual(panel.config["groups"], {"Wall": [third, first]})
+        with self.assertRaises(ValueError):
+            panel.assign_light_group({"ip": "8.8.8.8", "group": "Wall"})
+        with self.assertRaises(ValueError):
+            panel.assign_light_group({"ip": first, "group": "Nope"})
+
+    def test_saving_a_group_moves_bulbs_out_of_other_groups(self):
+        panel = webui.Panel(m, demo=True)
+        first, second = sorted(panel.config["lights"])[:2]
+        panel.set_group({"name": "Desk", "ips": [first]})
+        panel.set_group({"name": "Wall", "ips": [second]})
+        panel.set_group({"name": "Wall", "ips": [first, second]})
+        self.assertEqual(panel.config["groups"], {"Wall": [first, second]})
+        self.assertEqual(set(panel.config["group_colors"]), {"Wall"})
+        self.assertEqual(set(panel.config["group_dims"]), {"Wall"})
+
     def test_saved_colors_store_hex_and_brightness(self):
         panel = webui.Panel(m, demo=True)
         panel.save_color({"hex": "#ABCDEF"})

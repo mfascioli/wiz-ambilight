@@ -12,7 +12,7 @@
   const GROUP_COLORS = ["#fcbe11", "#2dd4bf", "#38bdf8", "#c084fc", "#f87171", "#facc15", "#4ade80", "#fb923c"];
   const PALETTE = ["#ff5a3c", "#fcbe11", "#7ad66b", "#38bdf8", "#a78bfa", "#f472b6", "#2dd4bf", "#fb923c"];
   const EQ_TYPES = ["bell", "bandpass", "highpass", "lowpass", "notch", "flat"];
-  const EQ_GAIN_TYPES = new Set(["bell", "bandpass", "flat"]);
+  const EQ_GAIN_TYPES = new Set(["bell", "bandpass", "highpass", "lowpass", "notch", "flat"]);
   const EQ_CUT_TYPES = new Set(["highpass", "lowpass"]);
   const EQ_SLOPE_TYPES = new Set(["highpass", "lowpass", "bandpass"]);
   const TYPE_LABEL = {
@@ -341,6 +341,9 @@
   // built from and only re-mount when it really changes; volatile values are
   // painted in place.
   const RENDER_KEYS = new WeakMap();
+  // The session board always shows at least this many scene rows, so an empty
+  // board reads as a grid of clip slots instead of a blank field.
+  const BOARD_MIN_ROWS = 10;
 
   function sameRender(root, key) {
     return RENDER_KEYS.get(root) === key;
@@ -640,6 +643,11 @@
     const html = colors.map((item) => `<i data-color="${esc(item.hex)}" data-brightness="${Number(item.brightness) || 100}" class="color-chip-lg" data-c="${hex(item.hex, "#888")}" title="${esc(item.hex)} · ${Number(item.brightness) || 100}% — click to send, Alt-click to remove"></i>`).join("") ||
       '<span class="sub">No saved colors yet.</span>';
     mountHTML(root, html, JSON.stringify(colors.map((item) => [item.hex, item.brightness])));
+    const manual = $("manualColors");
+    if (manual) {
+      const quick = colors.slice(0, 8).map((item) => `<button type="button" class="manual-swatch" data-manual-color="${esc(item.hex)}" data-c="${hex(item.hex, "#888")}" aria-label="Send ${esc(item.hex)} to the manual target" title="${esc(item.hex)}"></button>`).join("");
+      if (mountHTML(manual, quick, JSON.stringify(colors.map((item) => item.hex)))) paintColors(manual);
+    }
     renderPalette();
     paintColors(root);
   }
@@ -677,7 +685,21 @@
     if (document.activeElement !== $("wizSpeed")) $("wizSpeed").value = String(state.control.speed);
     setText($("wizSpeedOut"), $("wizSpeed").value);
     $("applyWizBtn").disabled = !chosen;
-    setText($("includedCount"), `${lights().filter((item) => item.enabled).length} / ${lights().length}`);
+    setText($("includedCount"), `${lights().filter((item) => item.enabled).length} / ${lights().length} included`);
+    // The manual strip mirrors the chosen target: its first lit bulb supplies
+    // the swatch and the picker, while the power lamp follows the whole target.
+    const targetLights = controlTargetLights();
+    const anyOn = targetLights.some((item) => item.state);
+    const lead = targetLights.find((item) => item.state) || targetLights[0] || null;
+    if (lead) {
+      const shown = hex(lead.hex, "#ff9227");
+      if ($("manualColor") && document.activeElement !== $("manualColor")) $("manualColor").value = shown;
+      setText($("manualHex"), shown);
+    }
+    if ($("manualPower")) {
+      $("manualPower").classList.toggle("on", anyOn);
+      setAttr($("manualPower"), "aria-pressed", String(anyOn));
+    }
   }
 
   // --------------------------------------------------------------- session
@@ -712,6 +734,7 @@
       return;
     }
     const columns = list.reduce((total, group) => total + 1 + group.ips.length, 0);
+    const rows = Math.max(BOARD_MIN_ROWS, scenes.length);
     const cells = [];
     const corner = document.createElement("div");
     corner.className = "scene-cell corner";
@@ -746,13 +769,6 @@
         head.title = `${light.name || ip} · ${ip}`;
         cells.push(head);
       }
-    }
-    if (!scenes.length) {
-      const note = document.createElement("div");
-      note.className = "scene-cell";
-      note.style.gridColumn = "1 / -1";
-      note.innerHTML = 'No scenes stored — <b class="amber">Capture</b> the current colours to start the board.';
-      cells.push(note);
     }
     scenes.forEach((scene) => {
       const label = document.createElement("button");
@@ -789,6 +805,37 @@
         }
       }
     });
+    // Keep the board a full grid: Ableton shows empty clip slots, not a blank
+    // field. The empty rows carry the same group/bulb column structure.
+    for (let row = scenes.length; row < rows; row += 1) {
+      const nameSlot = document.createElement("div");
+      nameSlot.className = "scene-cell slot-name";
+      nameSlot.textContent = "·";
+      nameSlot.setAttribute("aria-hidden", "true");
+      cells.push(nameSlot);
+      for (const group of list) {
+        const groupSlot = document.createElement("div");
+        groupSlot.className = "clip slot group-slot";
+        groupSlot.style.setProperty("--c", group.color);
+        groupSlot.setAttribute("aria-hidden", "true");
+        cells.push(groupSlot);
+        for (const ip of group.ips) {
+          const light = lightByIp(ip);
+          if (!light) continue;
+          const bulbSlot = document.createElement("div");
+          bulbSlot.className = "clip slot";
+          bulbSlot.style.setProperty("--c", colorOf(light));
+          bulbSlot.setAttribute("aria-hidden", "true");
+          cells.push(bulbSlot);
+        }
+      }
+    }
+    if (!scenes.length) {
+      const hint = document.createElement("div");
+      hint.className = "board-hint";
+      hint.innerHTML = 'No scenes stored — <b class="amber">Capture scene</b> to fill the board.';
+      cells.push(hint);
+    }
     const key = JSON.stringify({
       groups: list.map((group) => [group.name, Boolean(group.pseudo), group.ips]),
       bulbs: list.map((group) => group.ips.map((ip) => {
@@ -796,6 +843,7 @@
         return light ? [light.ip, light.name || light.ip] : null;
       })),
       scenes: scenes.map((scene) => scene.name),
+      rows,
       playing: list.map((group) => state.scene.groups[group.name] || null),
       all: state.scene.playing,
     });
@@ -875,9 +923,11 @@
       $("bulbHex").textContent = "—";
       $("bulbDim").value = "62";
       $("bulbDimOut").value = "62";
-      $("bulbPower").classList.remove("on");
-      setAttr($("bulbPower"), "aria-pressed", "false");
-      $("bulbGroup").innerHTML = '<i data-c="#555"></i>none';
+      $("bulbPowerState").textContent = "Off";
+      $("bulbPowerState").classList.remove("on");
+      $("bulbGroupSelect").innerHTML = '<option value="">No group</option>';
+      $("bulbGroupSelect").dataset.sig = "";
+      $("bulbGroupSelect").disabled = true;
       $("bulbEnabled").checked = false;
       $("bulbRssi").textContent = "RSSI —";
       $("bulbFw").textContent = "FW —";
@@ -896,24 +946,26 @@
     setColor($("bulbSwatch"), color);
     setColor($("bulbChip"), color);
     setText($("bulbHex"), color);
-    $("bulbColorInput").value = hex(color, "#ff9227");
     if (document.activeElement !== $("bulbDim")) {
       $("bulbDim").value = String(baseDim(light));
       $("bulbDimOut").value = String(baseDim(light));
     }
-    $("bulbPower").classList.toggle("on", Boolean(light.state));
-    setAttr($("bulbPower"), "aria-pressed", String(Boolean(light.state)));
+    $("bulbPowerState").textContent = light.state ? "On" : "Off";
+    $("bulbPowerState").classList.toggle("on", Boolean(light.state));
     setText($("bulbOnline"), !light.online ? "offline" : light.state ? "online" : "standby");
-    const groupHtml = group
-      ? `<i data-c="${group.color}"></i>${esc(group.name)} · ${group.dim}%`
-      : '<i data-c="#555"></i>none';
-    const groupSig = group ? `${group.name}|${group.color}|${group.dim}` : "none";
-    if ($("bulbGroup").dataset.sig !== groupSig) {
-      $("bulbGroup").innerHTML = groupHtml;
-      $("bulbGroup").dataset.sig = groupSig;
-    }
     const groupName = group ? group.name : "";
-    if ($("bulbGroup").dataset.group !== groupName) $("bulbGroup").dataset.group = groupName;
+    const groupSelect = $("bulbGroupSelect");
+    const groupSig = `${groupName}|${groups().map((item) => item.name).join("|")}`;
+    if (groupSelect.dataset.sig !== groupSig) {
+      groupSelect.innerHTML = [
+        '<option value="">No group</option>',
+        ...groups().map((item) => `<option value="${esc(item.name)}">${esc(item.name)}</option>`),
+        '<option value="__new__">+ New group…</option>',
+      ].join("");
+      groupSelect.dataset.sig = groupSig;
+    }
+    groupSelect.disabled = false;
+    if (document.activeElement !== groupSelect) groupSelect.value = groupName;
     $("bulbEnabled").checked = Boolean(light.enabled);
     setText($("bulbRssi"), "RSSI —");
     setText($("bulbFw"), `FW ${light.firmware || "—"}`);
@@ -1416,7 +1468,7 @@
     }
   }
 
-  function groupEdit(name) {
+  function groupEdit(name, preselect = []) {
     const existing = name ? groupByName(name) : null;
     const all = lights();
     const taken = new Map();
@@ -1424,15 +1476,15 @@
     state.dialogs.group = {
       previous: existing ? existing.name : null,
       color: existing ? existing.color : GROUP_COLORS[groups().length % GROUP_COLORS.length],
-      ips: new Set(existing ? existing.ips : []),
+      ips: new Set(existing ? existing.ips : preselect),
     };
     $("groupEditorTitle").textContent = existing ? `Edit ${existing.name}` : "New group";
     $("groupName").value = existing ? existing.name : "";
     $("groupColors").innerHTML = GROUP_COLORS.map((color) => `<button type="button" data-group-color="${color}" class="${color === state.dialogs.group.color ? "on" : ""}" data-c="${color}" aria-label="Colour ${color}"></button>`).join("");
     $("groupMembers").innerHTML = all.map((light) => {
       const owner = taken.get(light.ip);
-      const blocked = owner && owner !== (existing ? existing.name : null);
-      return `<label${blocked ? ' title="Already in ' + esc(owner) + '"' : ""}><input type="checkbox" value="${esc(light.ip)}"${state.dialogs.group.ips.has(light.ip) ? " checked" : ""}${blocked ? " disabled" : ""}> ${esc(light.name || light.ip)} <span class="sub">${esc(light.ip)}${owner ? ` · ${esc(owner)}` : ""}</span></label>`;
+      const moving = owner && owner !== (existing ? existing.name : null);
+      return `<label><input type="checkbox" value="${esc(light.ip)}"${state.dialogs.group.ips.has(light.ip) ? " checked" : ""}> ${esc(light.name || light.ip)} <span class="sub">${esc(light.ip)}${moving ? ` · moves from ${esc(owner)}` : owner ? ` · ${esc(owner)}` : ""}</span></label>`;
     }).join("") || '<span class="sub">Scan the network to find bulbs first.</span>';
     $("groupDelete").classList.toggle("hidden", !existing);
     paintColors($("groupEditor"));
@@ -1484,6 +1536,14 @@
     saveJson(GROUP_UI_KEY, state.groupUi);
     closeGroupEditor();
     renderAll();
+  }
+
+  async function assignGroup(ip, name) {
+    const light = lightByIp(ip);
+    if (!light) return;
+    const label = name ? `Moved ${light.name || ip} to ${name}` : `Removed ${light.name || ip} from its group`;
+    const data = await action("/api/group/assign", { ip, group: name }, label);
+    if (data) renderAll();
   }
 
   function sceneEditor() {
@@ -1595,22 +1655,26 @@
     const q = effectiveQ(band);
     const octaves = Math.log2(freq / centre);
     const sigma = Math.max(0.045, 0.5 / q);
+    // A cut still resonates at its corner: Q is the peak of the first filter
+    // section, so the curve has to show it or the knob would look dead.
+    const resonance = 20 * Math.log10(Math.max(q, 0.1) / 0.7071);
+    const bump = resonance * Math.exp(-0.5 * Math.pow(octaves / 0.45, 2));
     if (kind === "lowpass") {
       const order = Math.max(1, Number(band.slope || 24) / 6);
-      return -24 * (1 - 1 / (1 + Math.pow(freq / centre, order)));
+      return gain - 24 * (1 - 1 / (1 + Math.pow(freq / centre, order))) + bump;
     }
     if (kind === "highpass") {
       const order = Math.max(1, Number(band.slope || 24) / 6);
-      return -24 * (1 - 1 / (1 + Math.pow(centre / freq, order)));
+      return gain - 24 * (1 - 1 / (1 + Math.pow(centre / freq, order))) + bump;
     }
-    if (kind === "notch") return -24 * Math.exp(-0.5 * Math.pow(octaves / sigma, 2));
-    if (kind === "flat") return 0;
+    if (kind === "notch") return gain - 24 * Math.exp(-0.5 * Math.pow(octaves / sigma, 2));
+    if (kind === "flat") return gain;
     if (kind === "bandpass") {
       const order = Math.max(1, Number(band.slope || 24) / 6);
       const edge = Math.pow(2, 0.5 / q);
       const below = 1 / (1 + Math.pow(centre / edge / freq, order));
       const above = 1 / (1 + Math.pow(freq / (centre * edge), order));
-      return -24 * (1 - below * above);
+      return gain - 24 * (1 - below * above);
     }
     return gain * Math.exp(-0.5 * Math.pow(octaves / sigma, 2));
   }
@@ -1622,8 +1686,9 @@
   }
 
   function bandDisplayGain(band) {
-    if (EQ_CUT_TYPES.has(band.type) || band.type === "bandpass") return bandGain(band.freq, band);
-    return bandAllowsGain(band) ? Number(band.gain) || 0 : 0;
+    // The handle follows the band's own gain, never the filter's -12 dB
+    // corner, so every shape can be raised and lowered from the graph.
+    return Number(band.gain) || 0;
   }
 
   function renderEqBands() {
@@ -1711,9 +1776,10 @@
       const key = knob.dataset.eqknob;
       const min = Number(knob.dataset.min);
       const max = Number(knob.dataset.max);
-      const disabled = (key === "gain" && !bandAllowsGain(band)) || (key === "q" && EQ_CUT_TYPES.has(band.type));
+      const disabled = false;
       knob.classList.toggle("disabled", disabled);
-      const value = Number(band[key]) || min;
+      const raw = Number(band[key]);
+      const value = Number.isFinite(raw) ? raw : min;
       const turn = String(clamp(
         key === "freq"
           ? Math.log(Math.max(min, value) / min) / Math.log(max / min)
@@ -1734,7 +1800,7 @@
     });
     setText($("eqFreqOut"), band.freq >= 1000 ? `${round1(band.freq / 1000)}k` : String(Math.round(band.freq)));
     setText($("eqGainOut"), bandAllowsGain(band) ? `${Number(band.gain) >= 0 ? "+" : MINUS}${Math.abs(Number(band.gain) || 0).toFixed(1)}` : "—");
-    setText($("eqQOut"), EQ_CUT_TYPES.has(band.type) ? "—" : Number(band.q).toFixed(2).replace(/0$/, ""));
+    setText($("eqQOut"), Number(band.q).toFixed(2).replace(/0$/, ""));
   }
 
   function updateEqDetail() {
@@ -1743,7 +1809,7 @@
     setText($("detailIndex"), String(state.eq.selected + 1));
     setText($("detailShape"), TYPE_LABEL[band.type] || band.type);
     setText($("detailFreq"), `${fmtFreq(band.freq)} Hz`);
-    setText($("detailQ"), EQ_CUT_TYPES.has(band.type) ? "—" : Number(band.q).toFixed(2));
+    setText($("detailQ"), Number(band.q).toFixed(2));
     setText($("detailSlope"), EQ_SLOPE_TYPES.has(band.type) ? `${Number(band.slope) || 24} dB` : "—");
     setText($("detailGain"), bandAllowsGain(band) ? `${Number(band.gain) >= 0 ? "+" : MINUS}${Math.abs(Number(band.gain) || 0).toFixed(1)} dB` : "—");
     setText($("detailLamp"), band.enabled === false ? "Bypassed" : band.solo ? "Audition" : "On");
@@ -2479,6 +2545,14 @@
       paintColors(root);
       updateSpec();
     }
+    const strip = $("transportBands");
+    if (strip) {
+      const stripHtml = bands.map((band, index) => `<i data-tband-index="${index}" data-c="${esc(band.color || PALETTE[index % PALETTE.length])}"></i>`).join("");
+      if (mountHTML(strip, stripHtml, key)) {
+        paintColors(strip);
+        updateSpec();
+      }
+    }
   }
 
   function updateSpec() {
@@ -2488,6 +2562,13 @@
       const level = Number(levels[index]);
       const height = Number.isFinite(level) ? clamp((level + 60) / 60, 0.02, 1) * 100 : 2;
       const next = `${height.toFixed(1)}%`;
+      if (bar.style.height !== next) bar.style.height = next;
+    });
+    document.querySelectorAll("[data-tband-index]").forEach((bar) => {
+      const index = Number(bar.dataset.tbandIndex);
+      const level = Number(levels[index]);
+      const height = Number.isFinite(level) ? clamp((level + 60) / 60, 0.05, 1) * 100 : 4;
+      const next = `${height.toFixed(0)}%`;
       if (bar.style.height !== next) bar.style.height = next;
     });
     const meter = state.meter;
@@ -2729,6 +2810,16 @@
       state.control.temp = temp;
       sendControl(controlTarget(), { temp }, `White ${temp} K`);
     });
+    on("manualColor", "input", () => setText($("manualHex"), $("manualColor").value));
+    on("manualColor", "change", () => {
+      const value = $("manualColor").value;
+      setText($("manualHex"), value);
+      sendControl(controlTarget(), { hex: value }, `Color ${value}`);
+    });
+    on("manualPower", "click", () => {
+      const on = !controlTargetLights().some((light) => light.state);
+      sendControl(controlTarget(), { power: on }, `${controlTargetName()} ${on ? "on" : "off"}`);
+    });
     on("wizScene", "change", renderControl);
     on("wizSpeed", "input", () => {
       state.control.speed = Number($("wizSpeed").value);
@@ -2864,6 +2955,11 @@
       const target = state.selectedIp || "all";
       await sendControl(target, { hex: chip.dataset.color, brightness: Number(chip.dataset.brightness) || 100 }, `Color ${chip.dataset.color}`);
     });
+    on("manualColors", "click", async (event) => {
+      const chip = event.target.closest("[data-manual-color]");
+      if (!chip) return;
+      await sendControl(controlTarget(), { hex: chip.dataset.manualColor }, `Color ${chip.dataset.manualColor}`);
+    });
     on("palette", "click", (event) => {
       const chip = event.target.closest("[data-palette]");
       if (!chip) return;
@@ -2936,11 +3032,6 @@
       if (!state.selectedIp) return;
       setBulbDim(state.selectedIp, Number($("bulbDim").value));
     });
-    on("bulbPower", "click", () => { if (state.selectedIp) toggleBulbPower(state.selectedIp); });
-    on("bulbColorInput", "change", () => {
-      if (!state.selectedIp) return;
-      sendControl(state.selectedIp, { hex: $("bulbColorInput").value }, "Color sent");
-    });
     on("bulbZone", "change", () => {
       if (!state.selectedIp) return;
       action("/api/light", { ip: state.selectedIp, zone: $("bulbZone").value === "auto" ? "" : $("bulbZone").value }, "Zone saved");
@@ -2955,9 +3046,15 @@
       if (!window.confirm(`Forget ${light.name || light.ip}? The bulb keeps its current color.`)) return;
       await action("/api/light/delete", { ip: light.ip }, `Forgot ${light.name || light.ip}`);
     });
-    on("bulbGroup", "click", () => {
-      const name = $("bulbGroup").dataset.group;
-      if (name) groupEdit(name);
+    on("bulbGroupSelect", "change", () => {
+      if (!state.selectedIp) return;
+      const value = $("bulbGroupSelect").value;
+      if (value === "__new__") {
+        $("bulbGroupSelect").value = groupOfIp(state.selectedIp)?.name || "";
+        groupEdit(null, [state.selectedIp]);
+        return;
+      }
+      assignGroup(state.selectedIp, value);
     });
     on("groupJump", "click", () => openBrowserTab("groups"));
   }
@@ -3025,7 +3122,7 @@
       const swatch = event.target.closest("[data-bulb-color]");
       if (swatch) {
         selectIp(swatch.dataset.bulbColor);
-        $("bulbColorInput").click();
+        $("manualColor").click();
         return;
       }
       const channel = event.target.closest(".channel.child");
@@ -3175,7 +3272,6 @@
         const band = currentBand();
         if (!band) return;
         const key = knob.dataset.eqknob;
-        if ((key === "gain" && !bandAllowsGain(band)) || (key === "q" && EQ_CUT_TYPES.has(band.type))) return;
         state.eq.knobDrag = { key, startY: event.clientY, value: Number(band[key]) || 0 };
         event.preventDefault();
       });
@@ -3197,7 +3293,6 @@
         const band = currentBand();
         if (!band) return;
         const key = knob.dataset.eqknob;
-        if ((key === "gain" && !bandAllowsGain(band)) || (key === "q" && EQ_CUT_TYPES.has(band.type))) return;
         event.preventDefault();
         const dir = event.deltaY < 0 ? 1 : -1;
         if (key === "freq") band.freq = clamp(band.freq * Math.pow(2, dir * 0.08), F_MIN, F_MAX);
@@ -3282,7 +3377,6 @@
   function eqNumericEntry(key, anchor) {
     const band = currentBand();
     if (!band) return;
-    if ((key === "gain" && !bandAllowsGain(band)) || (key === "q" && EQ_CUT_TYPES.has(band.type))) return;
     const input = document.createElement("input");
     input.className = "eq-num-input";
     input.value = key === "freq" ? String(Math.round(band.freq)) : String(Number(band[key]).toFixed(2));

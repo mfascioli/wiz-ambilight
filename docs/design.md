@@ -3,8 +3,9 @@
 The local panel is an Ableton-inspired control surface: one dense rack on a
 dark neutral field, amber for values, teal for the live signal path, and
 square corners throughout. It borrows the grammar of a DAW — transport bar,
-browser, session board, device rack, inspector and mixer — so the whole sync
-reads as one instrument. This file records that language and the layout rules;
+browser, session board, device rack, manual strip, inspector and mixer — so the
+whole sync reads as one instrument. This file records that language and the
+layout rules;
 the product documentation lives in the [README](../README.md). The distilled
 Ableton reference, with sources and confidence labels, lives in
 [design/ableton-reference.md](design/ableton-reference.md).
@@ -50,7 +51,7 @@ and what is actually lit (inspector and mixer).
 
 ## Layout
 
-The app is a four-row grid, then a three-column workspace:
+The app is a five-row grid, then a three-column workspace:
 
 - **Row 1 — transport** (`52px`): brand and status square, **Browse**, sync
   state, stop/start, the media name, live CPU/RAM/UDP figures, the version and
@@ -59,7 +60,8 @@ The app is a four-row grid, then a three-column workspace:
   inspector.
 - **Row 3 — device chain** (`220px`): the fixed **EQ → COMP → MAPPER** chain in
   one horizontal band across the full width, like Ableton's Device View.
-- **Row 4 — mixer** (`198px`): group and bulb channel strips and the master
+- **Row 4 — manual** (`74px`): direct control of the target bulbs.
+- **Row 5 — mixer** (`198px`): group and bulb channel strips and the master
   fader, pinned to the right like a DAW master.
 
 The workspace is `248px | 1fr | 300px`. The centre column is the **Session**
@@ -81,17 +83,21 @@ panel and stops the sync it started.
 
 ### Browser
 
-Five tabs — **Lights**, **Groups**, **Scenes**, **Colors** and **Control** —
-share one search field (`Search lights, groups, scenes`), the scan action and
-an online count. **Control** picks the direct-control target — all bulbs, a
-group or one bulb — and sends white temperature, WiZ scenes and their speed,
-plus **Include all** / **Include none** for sync membership. Selecting a bulb
-in the browser or the session board retargets direct control to that bulb.
+Four tabs — **Lights**, **Groups**, **Scenes** and **Colors** — share one
+search field (`Search lights, groups, scenes`), the scan action and an online
+count. Direct control lives in the **Manual** strip above the mixer, not in a
+browser tab: it targets all bulbs, a group or one bulb and sends colour, power,
+white temperature, WiZ scenes and their speed, plus **Include all** / **Include
+none** for sync membership. Selecting a bulb in the browser or the session board
+retargets the Manual strip and the Inspector to that bulb.
 **Groups** is where the user creates, names, colours and fills groups; there is
 no Room concept. A group is a named set of IPs, stored separately from
 `group_colors` and `group_dims`. The editor is a modal sheet with a name, a
-palette swatch row, a bulb checklist and Save/Delete; a bulb belongs to at most
-one group.
+palette swatch row, a bulb checklist and Save/Delete; checking a bulb that lives
+in another group moves it here, and a group left empty is dropped. The
+Inspector's **Group** select moves the selected bulb in one step, including
+**+ New group…** with the bulb already checked; a bulb belongs to at most one
+group.
 
 The group, scene, **Setup** and **Log** sheets are modal: the rest of the app is
 `inert` while one is open, Tab cycles inside the sheet, Escape closes it, and
@@ -131,8 +137,11 @@ amber and its shape, slope, frequency, Q, gain and lamp sit in a compact
 EQ gestures:
 
 - **Drag a node** to move frequency on the horizontal axis and gain on the
-  vertical. The node, the composite curve and its fader move together.
-- **Wheel or Alt-drag** changes Q. **Shift** is fine adjust.
+  vertical. The node, the composite curve and its fader move together. Every
+  shape has a gain, including the cuts: on a cut or notch it trims how much of
+  the removed band still reaches the lights.
+- **Wheel or Alt-drag** changes Q. On a cut, Q is the resonance at the corner;
+  the first filter section follows it. **Shift** is fine adjust.
 - **Double-click empty canvas** adds the next free band at that frequency.
 - **Double-click a node or its power lamp** toggles that band between its shape
   and `anull` (disabled), keeping its slot, colour and assignment.
@@ -186,13 +195,15 @@ lamps and colours elsewhere.
 
 ### Inspector
 
-The right column stacks three panels:
+The right column holds three panels:
 
-- **Inspector** — the selected bulb: swatch and name, power, dimming, colour
-  (chip, hex and picker), zone, its group (with a jump to the browser), sync
-  inclusion, **Forget**, and RSSI / firmware / model. Power and metered watts
-  live here, never on a browser row; a bulb that does not report metering shows
-  `On` with no number, and no draw is invented.
+- **Inspector** — the selected bulb: swatch and name, its on/off state, dimming,
+  colour (chip and hex, read-only), zone, a group select that moves the bulb,
+  sync inclusion, **Forget**, and RSSI / firmware / model. Colour and power are
+  changed in the Manual strip, not here, so the two panels do not repeat the
+  same controls. Power and metered watts
+  live here as readouts, never on a browser row; a bulb that does not report
+  metering shows `On` with no number, and no draw is invented.
 - **Look** — source mode (`Attach` / `Launch`), the video path and picker, the
   reaction select with a one-line hint, strength, **Auto Lux**, **Color mode**
   (mode select plus the swatches that mode uses), **White LEDs**,
@@ -205,11 +216,30 @@ The right column stacks three panels:
 - **Activity** — one canvas (see below) with a four-item legend, and a **Log**
   action that opens the last lines of the session log in a dialog.
 
+From 1181px wide and 740px tall the column becomes a two-column bank: Look takes
+the full height on the left, Inspector and Activity stack on the right. Look
+then fits every control without an internal scrollbar at 1280×900, 1440×900,
+1536×864 and 1920×1080. On shorter or narrower desktops the three panels stack
+and the column scrolls as one surface.
+
+### Manual
+
+A single strip between the device chain and the mixer, in the same workflow
+order as the rest of the panel: group or designate the bulbs, shape the Look,
+set EQ and Dynamics, then override by hand. It carries the target select, a
+power button, a colour picker with the saved-colour swatches, the white
+temperature slider, the WiZ scene and speed, **Apply scene**, and **Include
+all** / **Include none**. The power lamp follows the whole target; the colour
+and hex readout follow its first lit bulb. It is the only place direct control
+lives, so it is visible without opening a tab.
+
 ### Mixer
 
 The footer is the mixer: one channel per group, then one per bulb child, then
 the master pinned to the right. A channel has a colour dot, name, power, its
-zone/IP line, a fader beside a level meter, the value and its buttons.
+zone/IP line, a fader beside a level meter, the value and its buttons. Strips
+stay narrow so a few bulbs do not spread across the footer: `84px` per bulb,
+`96px` per group and for the master.
 Group dim multiplies the bulb dim for direct control
 (`bulb.dim × group.dim / 100`): the panel derives the untrimmed base dim from
 the live value and re-sends `base × trim / 100`, so a retrim never compounds.
@@ -239,14 +269,17 @@ a row or re-rendering the EQ therefore never drops focus to `body`.
 - The desktop layout is the screenshot and the test contract. It fills a
   **1920×1080** screen: content caps at `1920px`, the app uses `100dvh`, and
   the page itself never scrolls (`body` overflow hidden). Zones with long
-  content — browser, session board and, below the wide breakpoint, the
-  inspector and Look body — keep their own scroll.
-- At **≥1600px** the inspector becomes a **two-column bank**: Look takes the
-  full height on the left, Inspector and Activity stack on the right. The Look
-  body then shows every control at once, with no internal scroll.
+  content — browser, session board and, below the desktop breakpoints, the
+  inspector — keep their own scroll.
+- From **1181px** wide and **740px** tall the inspector is a **two-column
+  bank**: Look takes the full height on the left, Inspector and Activity stack
+  on the right, and Look shows every control without an internal scrollbar.
+  From `940px` tall Look returns to full-width key/value rows; below that the
+  rows pair up two per line and tighten so the same controls still fit.
 - Below `1000px` of viewport height the fixed bands, inspector rows and Look
   rows compact so every zone stays on screen, including on a 1080p monitor
-  after browser chrome.
+  after browser chrome. Below `820px` the bands, Manual strip and Look controls
+  compact again for a 1366×768 laptop.
 - At **≤1320px** the Dynamics and Mapper header subtitles hide so their device
   tools fit; the chain keeps its three columns. A bypassed device also hides
   its subtitle, because the `BYPASSED` tag takes its place.
@@ -259,7 +292,7 @@ a row or re-rendering the EQ therefore never drops focus to `body`.
   and the device chain keeps its horizontal row.
 - At **≤720px** the device chain stays horizontal and scrolls sideways (EQ
   `520px`, Dynamics `400px`, Mapper `340px`), the inspector stacks its panels,
-  and channels narrow to `96px`.
+  and channels narrow to `88px` (`96px` for groups).
 - `prefers-reduced-motion: reduce` collapses animation and transition
   durations; the panel has no decorative motion of its own.
 

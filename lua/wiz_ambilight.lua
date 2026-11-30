@@ -278,11 +278,18 @@ local function eq_equal(first, second)
     return true
 end
 
-local function cut_chain(kind, freq, slope)
+local function cut_chain(kind, freq, slope, q)
     local stages = slope >= 48 and 4 or (slope >= 24 and 2 or 1)
     local parts = {}
-    for _ = 1, stages do
-        parts[#parts + 1] = kind .. "=f=" .. freq .. ":poles=2"
+    for index = 1, stages do
+        local part = kind .. "=f=" .. freq .. ":poles=2"
+        -- Q is the resonance of the first section; the remaining sections keep
+        -- the neutral Butterworth shape, so raising Q adds a peak instead of
+        -- compounding it at every stage.
+        if index == 1 and q then
+            part = part .. ":width_type=q:w=" .. string.format("%.2f", q)
+        end
+        parts[#parts + 1] = part
     end
     return table.concat(parts, ",")
 end
@@ -294,9 +301,9 @@ local function band_chain(band)
     local freq = string.format("%.2f", band.freq)
     local q = string.format("%.2f", band.q)
     if band.type == "lowpass" then
-        return cut_chain("lowpass", freq, band.slope)
+        return cut_chain("lowpass", freq, band.slope, band.q)
     elseif band.type == "highpass" then
-        return cut_chain("highpass", freq, band.slope)
+        return cut_chain("highpass", freq, band.slope, band.q)
     elseif band.type == "notch" then
         return "bandreject=f=" .. freq .. ":width_type=q:w=" .. q
     elseif band.type == "flat" then

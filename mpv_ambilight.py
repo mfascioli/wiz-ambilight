@@ -707,9 +707,10 @@ DEFAULT_EQ_BANDS = 8
 EQ_DEFAULT_Q = 1.4
 EQ_Q_MIN = 0.1
 EQ_Q_MAX = 18.0
-# Only these shapes carry a detection gain; a cut or a notch only moves in
-# frequency, matching the panel's EQ Eight behaviour.
-EQ_GAIN_TYPES = ("bell", "bandpass", "flat")
+# Every shape carries a detection gain. On a bell or band pass it moves the
+# curve; on a cut, notch or flat band it trims how much of the shaped level
+# still reaches the lights. It never touches mpv's output.
+EQ_GAIN_TYPES = ("bell", "bandpass", "highpass", "lowpass", "notch", "flat")
 # Detection shapes. `bell` is the gentle two-pole band the original analyser
 # emulated; the cuts and the band pass reuse the same centre and Q but let the
 # band isolate everything below or above it, or a steeper slice around it.

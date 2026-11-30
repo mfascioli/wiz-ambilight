@@ -24,6 +24,7 @@
       <button class="tbtn play" id="playBtn" title="Start sync" aria-label="Start sync">▶</button>
       <div class="media">
         <span class="name" id="mediaName">No media · attach mode</span>
+        <div class="transport-bands" id="transportBands" aria-hidden="true"></div>
       </div>
     </div>
     <div class="perf">
@@ -56,7 +57,6 @@
         <button id="tab-groups" data-tab="groups" role="tab" aria-selected="false" aria-controls="panel-groups" tabindex="-1">Groups</button>
         <button id="tab-scenes" data-tab="scenes" role="tab" aria-selected="false" aria-controls="panel-scenes" tabindex="-1">Scenes</button>
         <button id="tab-colors" data-tab="colors" role="tab" aria-selected="false" aria-controls="panel-colors" tabindex="-1">Colors</button>
-        <button id="tab-control" data-tab="control" role="tab" aria-selected="false" aria-controls="panel-control" tabindex="-1">Control</button>
       </div>
       <div class="browser-body">
         <div class="tab-panel active" id="panel-lights" data-panel="lights" role="tabpanel" aria-labelledby="tab-lights" tabindex="0">
@@ -78,36 +78,6 @@
           <div class="tree-group"><span>PALETTE</span><span><span id="colorCount">0</span> · <button class="ghost" id="addColorBtn">+ Add</button></span></div>
           <div id="colorList" class="palette color-grid"></div>
           <div class="rows-note">Saved colors send to the selected bulb, or to every bulb when nothing is selected.</div>
-        </div>
-        <div class="tab-panel" id="panel-control" data-panel="control" role="tabpanel" aria-labelledby="tab-control" tabindex="0">
-          <div class="tree-group"><span>DIRECT CONTROL</span><span id="controlTarget">all bulbs</span></div>
-          <div class="direct-body">
-            <div class="direct-row">
-              <div class="top"><span class="label">TARGET</span></div>
-              <select id="controlTargetSelect" aria-label="Direct control target"></select>
-            </div>
-            <div class="direct-row">
-              <div class="top"><span class="label">WHITE</span><span class="value" id="whiteTempOut">3000 K</span></div>
-              <input class="slider" type="range" id="whiteTemp" min="2200" max="6500" step="100" value="3000" aria-label="White temperature">
-            </div>
-            <div class="direct-row">
-              <div class="top"><span class="label">WI Z SCENE</span><span class="value" id="wizSceneTag"></span></div>
-              <select id="wizScene" aria-label="WiZ scene"></select>
-            </div>
-            <div class="direct-row">
-              <div class="top"><span class="label">SPEED</span><span class="value" id="wizSpeedOut">100</span></div>
-              <input class="slider" type="range" id="wizSpeed" min="20" max="200" step="5" value="100" aria-label="WiZ scene speed">
-            </div>
-            <div class="direct-actions">
-              <button class="ghost" id="applyWizBtn" title="Apply the selected WiZ scene">Apply scene</button>
-            </div>
-            <div class="tree-group"><span>INCLUSION</span><span id="includedCount">0</span></div>
-            <div class="direct-actions">
-              <button class="ghost" id="enableAllBtn" title="Include every known bulb in the sync">Include all</button>
-              <button class="ghost" id="enableNoneBtn" title="Keep every bulb out of the sync">Include none</button>
-            </div>
-            <div class="rows-note">Direct control goes to the target above. WiZ scenes are built into the bulb; speed applies only to a scene.</div>
-          </div>
         </div>
       </div>
       <div class="browser-foot"><span>PANEL NET</span><span id="networkText">127.0.0.1</span></div>
@@ -141,7 +111,7 @@
             <b id="bulbName">No bulb</b>
             <small id="bulbMeta">scan the network to begin</small>
           </div>
-          <button class="power" id="bulbPower" aria-pressed="false" title="Bulb power" aria-label="Bulb power"><i></i></button>
+          <span class="bulb-state" id="bulbPowerState">Off</span>
         </div>
         <div class="insp-row">
           <span class="label">DIMMING</span>
@@ -152,7 +122,6 @@
           <span class="label">COLOR</span>
           <span class="color-chip" id="bulbChip" data-c="#ff9227"></span>
           <span class="hex" id="bulbHex">#ff9227</span>
-          <input type="color" id="bulbColorInput" value="#ff9227" aria-label="Bulb color" class="color-input">
           <button class="ghost" id="identify">Identify</button>
         </div>
         <div class="insp-row">
@@ -161,7 +130,7 @@
         </div>
         <div class="insp-row">
           <span class="label">GROUP</span>
-          <span class="group-chip" id="bulbGroup"><i data-c="#555"></i>none</span>
+          <select class="group-select" id="bulbGroupSelect" aria-label="Group for the selected bulb"></select>
           <button class="ghost" id="groupJump" title="Open the group in the browser">Groups</button>
         </div>
         <div class="insp-row">
@@ -184,7 +153,7 @@
           <div class="right"><span class="sub" id="reactTag">VIDEO</span><button class="ghost" id="setupBtn" title="Layout, sampling, profile and sensor settings">Setup</button></div>
         </div>
         <div class="look-body">
-          <div class="look-row">
+          <div class="look-row source span-2">
             <div class="top"><span class="label">SOURCE</span><span class="value" id="sourceModeTag">ATTACH</span></div>
             <select class="mode-select" id="modeSelect" aria-label="Sync source mode">
               <option value="attach">Attach — follow mpv</option>
@@ -195,34 +164,34 @@
               <button class="ghost" id="pickMediaBtn" title="Choose a video file" aria-label="Choose a video file">…</button>
             </div>
           </div>
-          <div class="look-row">
+          <div class="look-row pair">
             <div class="top"><span class="label">REACTION</span><span class="value" id="reactHintShort"></span></div>
             <select class="reaction-select" id="reactionSelect" aria-label="Reaction"></select>
           </div>
-          <div class="look-row">
+          <div class="look-row pair">
             <div class="top"><span class="label">STRENGTH</span><span class="value" id="strengthOut">80</span></div>
             <input class="slider" type="range" id="strength" min="0" max="100" value="80" aria-label="Reaction strength">
           </div>
-          <div class="look-row">
-            <div class="top"><span class="label">AUTO LUX</span><span class="value" id="luxReadout">—</span><button type="button" class="switch" id="autoLux" role="switch" aria-checked="false" aria-label="Auto Lux"></button></div>
-          </div>
-          <div class="look-row">
+          <div class="look-row colormode span-2">
             <div class="top"><span class="label">COLOR MODE</span><span class="value" id="colorModeTag">BANDS</span></div>
             <select id="colorMode" aria-label="Color mode"></select>
             <div class="palette look-palette" id="palette"></div>
           </div>
-          <div class="look-row">
+          <div class="look-row pair">
+            <div class="top"><span class="label">AUTO LUX</span><span class="value" id="luxReadout">—</span><button type="button" class="switch" id="autoLux" role="switch" aria-checked="false" aria-label="Auto Lux"></button></div>
+          </div>
+          <div class="look-row pair">
             <div class="top"><span class="label">WHITE LEDS</span><button type="button" class="switch" id="whiteLeds" role="switch" aria-checked="false" aria-label="White LEDs"></button></div>
           </div>
-          <div class="look-row">
+          <div class="look-row pair">
             <div class="top"><span class="label">CAPTURE &amp; FADE</span><span class="value" id="samplingTag">AUTO</span></div>
             <select id="sampling" aria-label="Capture and fade preset"></select>
           </div>
-          <div class="look-row">
+          <div class="look-row pair">
             <div class="top"><span class="label">STYLE</span><span class="value" id="styleTag"></span></div>
             <select id="styleSelect" aria-label="Style"></select>
           </div>
-          <div class="look-cols">
+          <div class="look-cols span-2">
             <div class="look-row">
               <div class="top"><span class="label">BRIGHTNESS</span><span class="value" id="brightnessVal">100</span></div>
               <input class="slider" type="range" id="brightness" min="0" max="100" value="100" aria-label="Brightness">
@@ -232,10 +201,10 @@
               <input class="slider" type="range" id="vibrance" min="10" max="40" value="10" aria-label="Vibrance">
             </div>
           </div>
-          <div class="look-row">
+          <div class="look-row pair">
             <div class="top"><span class="label">DRY RUN</span><button type="button" class="switch" id="dryRun" role="switch" aria-checked="false" aria-label="Dry run"></button></div>
           </div>
-          <div class="look-row">
+          <div class="look-row pair">
             <div class="top"><span class="label">ATTACH</span><span class="value" id="luaTag">—</span></div>
             <button class="ghost wide" id="installBtn">Install Lua script</button>
           </div>
@@ -393,6 +362,48 @@
         </div>
       </article>
     </div>
+
+  <section class="manual panel" id="manualPanel" aria-labelledby="manualTitle">
+    <div class="panel-head">
+      <span class="label" id="manualTitle">MANUAL</span>
+      <span class="sub">direct color · power · white · WiZ scene</span>
+      <span class="sub target" id="controlTarget">all bulbs</span>
+      <div class="right"><span class="sub" id="includedCount">0 / 0 included</span></div>
+    </div>
+    <div class="manual-body">
+      <label class="manual-field">
+        <span class="label">TARGET</span>
+        <select id="controlTargetSelect" aria-label="Direct control target"></select>
+      </label>
+      <button class="power" id="manualPower" aria-pressed="false" title="Power the selected target" aria-label="Selected target power"><i></i></button>
+      <label class="manual-field">
+        <span class="label">COLOR</span>
+        <input type="color" id="manualColor" value="#ff9227" aria-label="Target color" class="color-input">
+        <span class="hex" id="manualHex">#ff9227</span>
+      </label>
+      <div class="manual-swatches palette" id="manualColors" aria-label="Saved colors"></div>
+      <label class="manual-field grow">
+        <span class="label">WHITE</span>
+        <input class="slider" type="range" id="whiteTemp" min="2200" max="6500" step="100" value="3000" aria-label="White temperature">
+        <span class="value" id="whiteTempOut">3000 K</span>
+      </label>
+      <label class="manual-field">
+        <span class="label">WIZ SCENE</span>
+        <select id="wizScene" aria-label="WiZ scene"></select>
+        <span class="sub" id="wizSceneTag"></span>
+      </label>
+      <label class="manual-field">
+        <span class="label">SPEED</span>
+        <input class="slider" type="range" id="wizSpeed" min="20" max="200" step="5" value="100" aria-label="WiZ scene speed">
+        <span class="value" id="wizSpeedOut">100</span>
+      </label>
+      <button class="ghost" id="applyWizBtn" title="Apply the selected WiZ scene">Apply scene</button>
+      <div class="manual-include">
+        <button class="ghost" id="enableAllBtn" title="Include every known bulb in the sync">Include all</button>
+        <button class="ghost" id="enableNoneBtn" title="Keep every bulb out of the sync">Include none</button>
+      </div>
+    </div>
+  </section>
 
   <footer class="mixer panel">
     <div class="panel-head">

@@ -130,28 +130,28 @@ control and scripting — are in [`docs/cli.md`](docs/cli.md).
 
 The panel is the normal interface. It scans the LAN, lists every bulb it finds,
 and fits the whole session on one screen — transport, browser, session board,
-device rack, inspector and mixer — filling a 1920×1080 display without page
-scrolling:
+device rack, manual strip, inspector and mixer — filling a 1920×1080 display
+without page scrolling:
 
 | Area | What it does |
 | --- | --- |
 | **Transport** | Status square, **Browse**, sync state, stop/start, media name, live CPU/RAM/UDP, the demo and version badges, and **Quit** (stops the sync and closes the panel). |
-| **Browser** | **Lights**, **Groups**, **Scenes**, **Colors** and **Control** tabs behind one search field. Name and include bulbs, assign zones, **Identify**, two-step **Forget**; create, colour and fill **groups** with their members; launch or delete saved scenes and colors; **Scan**. |
-| **Control** | Target all bulbs, a group or one bulb, then send white temperature, a WiZ scene and its speed, or set sync inclusion with **Include all** / **Include none**. |
+| **Browser** | **Lights**, **Groups**, **Scenes** and **Colors** tabs behind one search field. Name and include bulbs, assign zones, **Identify**, two-step **Forget**; create, colour and fill **groups** with their members; launch or delete saved scenes and colors; **Scan**. |
 | **Session** | The **scenes × groups × bulbs** clip board: capture the current look, launch a scene into one group or all bulbs, and clear the playing state. |
 | **EQ** | The parametric device: 2–16 bands, draggable numbered nodes, wheel/Alt-drag Q, Shift fine, double-click to add or mute, **Detect active bands**, **Adapt Q**, **Solo**, **Scale** and local **A/B** memory. Bypass keeps the plan and runs every filter through `anull`. |
 | **Dynamics** | The light-drive gate: a scrolling transfer timeline, a red drive curtain, a draggable gate line, and Gate/Punch/Rise/Fall knobs. It shapes the bulbs only and never touches mpv's audio. |
 | **Mapper** | A read-only **bands → bulbs** grid showing the spread, explicit lamp assignments and solo overrides. |
-| **Inspector** | The selected bulb: power, dimming, colour, zone, group, sync inclusion, **Forget**, RSSI/firmware/model, plus metered draw. |
+| **Inspector** | The selected bulb: state, dimming, colour, zone, a group select that moves it, sync inclusion, **Forget**, RSSI/firmware/model, plus metered draw. |
 | **Look** | Source mode and video path, **Reaction** (Video / Audio groups), strength, **Auto Lux**, **Color mode**, **White LEDs**, capture/fade preset, style, **Brightness**, **Vibrance**, **Dry Run** and the attach **Install Lua script** action. **Setup** holds layout, reaction profile/target, manual sampling and the Auto Lux target. |
+| **Manual** | The direct-control strip above the mixer: target all bulbs, a group or one bulb, then power, colour, saved-colour swatches, white temperature, a WiZ scene and its speed, or sync inclusion with **Include all** / **Include none**. |
 | **Mixer** | One channel per group and per bulb, plus the master fader pinned right. Group level multiplies the bulb level (`bulb.dim × group.dim / 100`); mute/solo gate the sends. A read-only input analyser mirrors the same band meter as the Mapper and adds RMS/peak/crest. |
 | **Activity** | Live CPU, RAM and WiZ UDP chart for mpv and the panel, plus the video and capture resolution, read fps and process count; **Log** opens the session log. |
 
 The header shows the status square, the demo and version badges, and **Quit**,
 which stops the sync and closes the panel.
 
-![The panel in demo mode: a transport bar, a browser with Lights/Groups/Scenes/Colors/Control tabs, the session board, the horizontal EQ → Dynamics → Mapper device chain, the Inspector, Look and Activity on the right, and the mixer along the bottom](docs/gui.png)
-<sub>Demo mode: three named bulbs in user groups, the EQ → Dynamics → Mapper rack, the session board, the inspector, and the mixer with group trim channels.</sub>
+![The panel in demo mode: a transport bar, a browser with Lights/Groups/Scenes/Colors tabs, the session board, the horizontal EQ → Dynamics → Mapper device chain, the Inspector, Look and Activity on the right, the manual strip, and the mixer along the bottom](docs/gui.png)
+<sub>Demo mode: three named bulbs in user groups, the EQ → Dynamics → Mapper rack, the session board, the inspector, the manual strip and the mixer with group trim channels.</sub>
 
 The visual language and the layout rules are documented in
 [`docs/design.md`](docs/design.md).
@@ -460,16 +460,17 @@ together, and a sideways drag keeps the band gain.
   the centre, **Low cut** (`highpass`) removes the low end, **High cut**
   (`lowpass`) removes the top end, **Notch** removes the centre, and **Flat**
   passes the full mix.
-- **Q** (0.1–18) sets the width of a bell, band pass or notch. **Adapt Q**
-  widens it as gain rises. A high Q is narrow and surgical; a low Q is broad
-  and picks up more of its neighbours, which is useful when there are fewer
-  bulbs than bands.
+- **Q** (0.1–18) sets the width of a bell, band pass or notch, and the
+  resonance at a cut's corner. **Adapt Q** widens it as gain rises. A high Q is
+  narrow and surgical; a low Q is broad and picks up more of its neighbours,
+  which is useful when there are fewer bulbs than bands.
 - **Slope** (12, 24 or 48 dB/oct) sets how hard a low cut, high cut or band pass
   falls away outside its edges. Bell and notch ignore it.
 - **Gain** moves the band ±18 dB in the detector only. It never changes the
-  audio mpv plays; it decides how hard that band drives its lamp. **Scale**
-  (0–200 %) multiplies every band's gain, and **Solo** isolates the selected
-  band.
+  audio mpv plays; it decides how hard that band drives its lamp. On a cut or
+  notch it trims how much of the removed band still reaches the lights.
+  **Scale** (0–200 %) multiplies every band's gain, and **Solo** isolates the
+  selected band.
 - **Lamp** assigns the band to one enabled bulb, in the panel's light order.
   **Auto** keeps the even spread.
 - **Solo** (the **S** on each fader) makes every bulb follow only the soloed

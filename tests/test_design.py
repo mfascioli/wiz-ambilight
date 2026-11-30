@@ -118,14 +118,15 @@ class TypographyTests(unittest.TestCase):
 
 class ShellTests(unittest.TestCase):
     def test_app_is_a_transport_workspace_device_chain_and_mixer(self):
-        self.assertIn("grid-template-rows: 52px minmax(0, 1fr) 220px 198px", CSS)
+        self.assertIn("grid-template-rows: 52px minmax(0, 1fr) 220px 74px 198px", CSS)
         self.assertIn("grid-template-columns: 248px minmax(0, 1fr) 300px", CSS)
-        for node in ('class="transport"', 'class="workspace"', 'class="devices"', 'class="mixer panel"'):
+        for node in ('class="transport"', 'class="workspace"', 'class="devices"', 'class="manual panel"', 'class="mixer panel"'):
             with self.subTest(node=node):
                 self.assertIn(node, HTML)
         self.assertLess(HTML.index('class="transport"'), HTML.index('class="workspace"'))
         self.assertLess(HTML.index('</main>'), HTML.index('class="devices"'))
-        self.assertLess(HTML.index('class="devices"'), HTML.index('class="mixer panel"'))
+        self.assertLess(HTML.index('class="devices"'), HTML.index('class="manual panel"'))
+        self.assertLess(HTML.index('class="manual panel"'), HTML.index('class="mixer panel"'))
 
     def test_device_chain_is_horizontal_at_the_base(self):
         devices = CSS[CSS.index(".devices {"):CSS.index(".device {")]
@@ -212,11 +213,10 @@ class ShellTests(unittest.TestCase):
             "bulbName",
             "bulbMeta",
             "bulbSwatch",
-            "bulbPower",
+            "bulbPowerState",
             "bulbDim",
-            "bulbColorInput",
             "bulbZone",
-            "bulbGroup",
+            "bulbGroupSelect",
             "bulbEnabled",
             "bulbForget",
             "identify",
@@ -274,6 +274,10 @@ class RestoredControlTests(unittest.TestCase):
         for control in (
             "controlTargetSelect",
             "controlTarget",
+            "manualPower",
+            "manualColor",
+            "manualHex",
+            "manualColors",
             "whiteTemp",
             "whiteTempOut",
             "wizScene",
@@ -297,6 +301,16 @@ class RestoredControlTests(unittest.TestCase):
         self.assertIn("sendControl(controlTarget()", JS)
         self.assertIn("function setAllEnabled", JS)
         self.assertIn("All bulbs included", JS)
+
+    def test_manual_strip_owns_direct_color_and_power(self):
+        # The Inspector shows the selected bulb's state; the Manual strip is
+        # the only place that sends colour and power, so the two panels do not
+        # repeat the same controls.
+        self.assertNotIn('id="bulbColorInput"', HTML)
+        self.assertNotIn('id="bulbPower"', HTML)
+        self.assertIn('id="bulbPowerState"', HTML)
+        self.assertIn('id="manualColor"', HTML)
+        self.assertIn('id="manualPower"', HTML)
 
     def test_setup_dialog_owns_advanced_look_fields(self):
         for control in (
@@ -612,9 +626,9 @@ class KeyboardFocusTests(unittest.TestCase):
     def test_browser_tabs_follow_the_tablist_pattern(self):
         self.assertIn('role="tablist"', HTML)
         self.assertIn('aria-label="Browser sections"', HTML)
-        self.assertEqual(HTML.count('role="tab"'), 5)
-        self.assertEqual(HTML.count('role="tabpanel"'), 5)
-        for tab in ("lights", "groups", "scenes", "colors", "control"):
+        self.assertEqual(HTML.count('role="tab"'), 4)
+        self.assertEqual(HTML.count('role="tabpanel"'), 4)
+        for tab in ("lights", "groups", "scenes", "colors"):
             with self.subTest(tab=tab):
                 self.assertIn(f'id="tab-{tab}"', HTML)
                 self.assertIn(f'aria-controls="panel-{tab}"', HTML)
@@ -731,7 +745,7 @@ class ResponsiveTests(unittest.TestCase):
         self.assertIn(".device { flex: 0 0 320px; height: 220px;", block)
         self.assertIn(".eq-device { flex-basis: 520px; }", block)
         self.assertIn(".inspector { display: block; }", block)
-        self.assertIn(".channel { width: 96px;", block)
+        self.assertIn(".channel { width: 88px;", block)
 
 
 class ActivityTests(unittest.TestCase):

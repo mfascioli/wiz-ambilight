@@ -5,9 +5,10 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
 ## Unreleased
 
 - **Restored controls:** the panel brings back capabilities that still existed
-  in the backend but had disappeared from the redesign. A fifth **Control** tab
-  targets all bulbs, a group or one bulb for white temperature, WiZ scenes and
-  speed, and includes **Include all** / **Include none**. **Look** gains a
+  in the backend but had disappeared from the redesign. A **Manual** strip above
+  the mixer targets all bulbs, a group or one bulb for colour, power, white
+  temperature, WiZ scenes and speed, and includes **Include all** / **Include
+  none**, so direct control is visible without opening a tab. **Look** gains a
   **Setup** dialog for layout, reaction profile and target luma, manual sampling
   and the Auto Lux target, and its reaction hint and sampling tag read the
   active profile and layout. The EQ regains **A/B** memory for the band plan,
@@ -15,7 +16,11 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
   **Input analyser** (RMS, peak, crest and one bar per band) fed by the same
   meter as the Mapper. **Activity** gains a **Log** dialog for the session log,
   the Inspector shows metered watts, and Auto Lux shows its live reading next
-  to the target. Quick scenes, quick group mix, signal-path repeats and the
+  to the target. The Inspector keeps the selected bulb's colour and power as
+  readouts, while the Manual strip owns the controls, so the two panels no
+  longer repeat the same picker and power button. Mixer strips are narrower,
+  with the fader and meter closer together, so the light channels take less
+  width. Quick scenes, quick group mix, signal-path repeats and the
   fake GR/Ratio/Knee readouts stay removed.
 - **Keyboard and focus:** switches are real buttons, the browser tabs follow the
   tablist pattern with arrow keys, and every control has an accessible name.
@@ -39,11 +44,18 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
   configs and `--react-eq` arrays compatible. The analyser graph is now
   installed **before** audio-norm's compressor and restored after a profile
   switch, so the EQ runs first and the compressor second.
-- **Graphic EQ:** band handles now ride the composite curve instead of sitting
+- **Graphic EQ:** bell handles now ride the composite curve instead of sitting
   at each band's raw gain, so a vertical drag moves the dot, the line and its
-  fader together even when bands overlap or use a Low/High cut, while a sideways
-  drag keeps the band gain. A drag follows the pointer's travel and no longer
-  makes the handle jump or drift.
+  fader together even when bands overlap. Every shape keeps a working **Gain**
+  and **Q**: on a cut or notch the gain trims how much of the removed band still
+  reaches the lights, and Q is the resonance of the cut's first filter section,
+  so the handle moves vertically and the curve shows the peak instead of looking
+  stuck at the filter's −12 dB corner. A drag follows the pointer's travel and
+  no longer makes the handle jump or drift.
+- **Grouping:** the Inspector's **Group** select moves the selected bulb in one
+  step, with **+ New group…** preselecting it, and the group editor now moves a
+  bulb out of any other group instead of refusing it. A group left without
+  members is dropped with its colour and dim.
 - **Dynamics:** **Auto release** moved out of the EQ header and into the
   Dynamics strip, next to **Preset**, because it shapes the light envelope and
   never the EQ. The strip reads **Dynamics** instead of **Signal**, and its
@@ -66,15 +78,17 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
   and a bypassed device now dims its body and shows a neutral tag.
 - **Panel fit:** the shell now fills a **1920×1080** display edge to edge
   (`max-width: 1920px`, `100dvh`) and the page itself never scrolls; only the
-  browser, session, inspector and Look lists scroll internally. A height query
+  browser, session and inspector (below the desktop breakpoints) scroll
+  internally, and Look shows every control without a scrollbar from 1181×740 up.
+  A height query
   compacts the fixed bands and inspector rows below `1000px` of viewport
   height, so a 1080p monitor keeps every zone on screen even after browser
   chrome takes its share.
-- **Look fit:** at **≥1600px** the inspector is now a two-column bank — Look
+- **Look fit:** the inspector is a two-column bank from **1181×740** up — Look
   takes the full height on the left while Inspector and Activity stack on the
-  right — so every Look control is visible at once on a 1920×1080 screen with
-  no internal scroll. Short viewports compact the Look rows to keep the same
-  fit at 1920×950.
+  right — so every Look control is visible at once with no internal scroll.
+  From `940px` tall the rows stay full width; below that they pair up two per
+  line, so a 1280×900 or 1366×768 screen keeps the same fit.
 - **Panel:** lists and strips now keep their DOM across polls and only re-mount
   when their structure changes; faders, knobs and meters update in place, and
   the canvases redraw on demand instead of every animation frame. This removes
