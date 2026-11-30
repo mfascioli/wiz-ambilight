@@ -672,7 +672,7 @@
     ];
     fillSelect($("controlTargetSelect"), targetOptions, target);
     const light = controlTargetLights()[0] || null;
-    const reported = light && Number.isFinite(Number(light.temp)) ? Number(light.temp) : null;
+    const reported = light && light.temp != null && Number.isFinite(Number(light.temp)) ? Number(light.temp) : null;
     if (document.activeElement !== $("whiteTemp")) {
       const temp = clamp(reported ?? state.control.temp, 2200, 6500);
       state.control.temp = temp;

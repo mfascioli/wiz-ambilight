@@ -117,6 +117,16 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
   reads as a dash instead of a measured zero, and a running dry run is labelled
   `dry run` in the legend and the meta line. The cores note now only appears on
   the CPU tooltips, where it belongs.
+- **Demo:** `--demo` now opens on a complete example instead of an empty rack.
+  Eight named bulbs in four groups, six saved colours and three scenes (**Warm
+  evening**, **Focus**, **Movie night**) replace the saved setup while the panel
+  runs, so every list, the session board and the inspector show real content on
+  the first load, and nothing is written back. Where the platform cannot read
+  process stats, the Activity chart gets a small synthetic waveform so demo mode
+  still shows the panel working.
+- **Docs:** the panel screenshot is retaken in demo mode with a scene playing,
+  and the caption walks through the workflow left to right instead of listing
+  the areas.
 
 ## 1.12.0 - 2026-11-24
 

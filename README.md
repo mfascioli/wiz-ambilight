@@ -149,8 +149,8 @@ scrolling:
 The header shows the status square, the demo and version badges, and **Quit**,
 which stops the sync and closes the panel.
 
-![The panel in demo mode: a transport bar, a browser with Lights/Groups/Scenes/Colors tabs, the session board, the horizontal EQ → Dynamics → Mapper device chain, the Inspector, Look and Activity on the right, and the mixer along the bottom](docs/gui.png)
-<sub>Demo mode: three named bulbs in user groups, the EQ → Dynamics → Mapper rack, the session board, the inspector with its direct controls, and the mixer with group trim channels.</sub>
+![The panel in use: a transport bar reading SYNC LIVE, a browser with the Lights, Groups, Scenes and Colors tabs, the session board with Warm evening playing across four groups, the horizontal EQ → Dynamics → Mapper device chain, Look and the Inspector with its direct controls on the right, and the mixer with group and bulb channels along the bottom](docs/gui.png)
+<sub>Demo mode, following the workflow left to right: pick and group the bulbs in the browser, launch a saved scene from the session board, shape it through EQ → Dynamics → Mapper, override the target in the Inspector, and trim groups and bulbs in the mixer.</sub>
 
 The visual language and the layout rules are documented in
 [`docs/design.md`](docs/design.md).
@@ -161,7 +161,7 @@ Useful flags:
 |---|---|
 | `--gui-port 9000` | listen somewhere else (default `8765`) |
 | `--no-browser` | do not open a browser automatically |
-| `--demo` | fake lights, never send UDP — three named fixtures stand in for the saved bulbs in the panel, good for trying the UI |
+| `--demo` | fake lights, never send UDP — eight named fixtures, four groups, saved colours and three scenes stand in for your setup, so the panel opens on a working home and is good for trying the UI |
 
 The panel is a standard-library `ThreadingHTTPServer` bound to `127.0.0.1`, and
 the sync runs as its child, so **Quit** (or `Ctrl+C`) stops both and leaves no

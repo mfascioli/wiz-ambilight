@@ -327,5 +327,8 @@ card dashboard or a Rooms workflow fails CI; change the test only when the
 design decision changes.
 
 `docs/gui.png` is a real screenshot of the panel in `--demo` mode at
-**1920×1080**. Retake it at that size when the layout changes instead of
-mocking one up; the whole shell must fit without page scrolling.
+**1920×1080**, with the sync started and a scene playing, so it shows the
+workflow instead of an empty rack. Demo mode installs eight bulbs, four groups,
+six colours and three scenes; retake the still at that size when the layout
+changes instead of mocking one up, and keep the whole shell inside the frame
+without page scrolling.

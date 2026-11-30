@@ -950,20 +950,21 @@ class DemoPanelTests(unittest.TestCase):
 
     def test_delete_light_removes_row_and_group_membership(self):
         panel = webui.Panel(m, demo=True)
-        first, second, _third = sorted(panel.config["lights"])[:3]
-        panel.set_group({"name": "Desk", "ips": [first, second]})
+        # The two demo walls share the Walls group, so forgetting one leaves
+        # the other behind and forgetting both drops the now-empty group.
+        first, second = "192.0.2.11", "192.0.2.12"
         snapshot = panel.delete_light(first)
         ips = [row["ip"] for row in snapshot["lights"]]
         self.assertNotIn(first, ips)
         self.assertNotIn(first, panel.live)
-        self.assertEqual(panel.config["groups"], {"Desk": [second]})
-        self.assertEqual(set(panel.config["group_colors"]), {"Desk"})
-        self.assertEqual(set(panel.config["group_dims"]), {"Desk"})
+        self.assertEqual(panel.config["groups"]["Walls"], [second])
+        self.assertIn("Walls", panel.config["group_colors"])
+        self.assertIn("Walls", panel.config["group_dims"])
         self.assertEqual(len(ips), len(webui.DEMO_LIGHTS) - 1)
         panel.delete_light(second)
-        self.assertEqual(panel.config["groups"], {})
-        self.assertEqual(panel.config["group_colors"], {})
-        self.assertEqual(panel.config["group_dims"], {})
+        self.assertNotIn("Walls", panel.config["groups"])
+        self.assertNotIn("Walls", panel.config["group_colors"])
+        self.assertNotIn("Walls", panel.config["group_dims"])
         with self.assertRaises(ValueError):
             panel.delete_light(first)
 
@@ -977,7 +978,11 @@ class DemoPanelTests(unittest.TestCase):
         snapshot = panel.snapshot()
         self.assertTrue(snapshot["lights"][0]["hex"].startswith("#"))
         self.assertIn(3, [scene["id"] for scene in snapshot["wiz_scenes"]])
-        self.assertEqual(snapshot["scenes"], [])
+        # Demo mode ships its own library instead of the user's scenes file.
+        self.assertEqual(
+            [scene["name"] for scene in snapshot["scenes"]],
+            sorted(webui.DEMO_SCENES),
+        )
 
     def test_control_sets_color_and_brightness(self):
         panel = webui.Panel(m, demo=True)
@@ -1011,31 +1016,32 @@ class DemoPanelTests(unittest.TestCase):
 
     def test_groups_target_their_lights(self):
         panel = webui.Panel(m, demo=True)
-        first, second, third = sorted(panel.config["lights"])[:3]
-        panel.set_group({"name": "Desk", "ips": [first, second, "8.8.8.8"]})
-        self.assertEqual(panel.config["groups"], {"Desk": [first, second]})
-        self.assertEqual(panel.config["group_dims"]["Desk"], 100)
-        self.assertIn("Desk", panel.config["group_colors"])
+        first, second, third = "192.0.2.11", "192.0.2.12", "192.0.2.14"
+        panel.set_group({"name": "Test", "ips": [first, second, "8.8.8.8"]})
+        self.assertEqual(panel.config["groups"]["Test"], [first, second])
+        self.assertEqual(panel.config["group_dims"]["Test"], 100)
+        self.assertIn("Test", panel.config["group_colors"])
 
         panel.control("all", {"power": True})
-        snapshot = panel.control("group:Desk", {"power": False})
+        snapshot = panel.control("group:Test", {"power": False})
         rows = {row["ip"]: row for row in snapshot["lights"]}
         self.assertFalse(rows[first]["state"])
         self.assertFalse(rows[second]["state"])
         self.assertTrue(rows[third]["state"])
 
-        panel.set_group({"name": "Desk", "dim": 40, "color": "#ABCDEF"})
-        self.assertEqual(panel.config["group_dims"]["Desk"], 40)
-        self.assertEqual(panel.config["group_colors"]["Desk"], "#abcdef")
+        panel.set_group({"name": "Test", "dim": 40, "color": "#ABCDEF"})
+        self.assertEqual(panel.config["group_dims"]["Test"], 40)
+        self.assertEqual(panel.config["group_colors"]["Test"], "#abcdef")
 
-        panel.set_group({"name": "Office", "previous": "Desk", "ips": [first]})
-        self.assertEqual(panel.config["groups"], {"Office": [first]})
+        panel.set_group({"name": "Office", "previous": "Test", "ips": [first]})
+        self.assertEqual(panel.config["groups"]["Office"], [first])
+        self.assertNotIn("Test", panel.config["groups"])
         self.assertEqual(panel.config["group_dims"]["Office"], 40)
         self.assertEqual(panel.config["group_colors"]["Office"], "#abcdef")
 
         panel.set_group({"name": "Office", "delete": True})
-        self.assertEqual(panel.config["groups"], {})
-        self.assertEqual(panel.config["group_dims"], {})
+        self.assertNotIn("Office", panel.config["groups"])
+        self.assertNotIn("Office", panel.config["group_dims"])
         with self.assertRaises(ValueError):
             panel.control("group:Office", {"power": True})
         with self.assertRaises(ValueError):
@@ -1045,17 +1051,17 @@ class DemoPanelTests(unittest.TestCase):
 
     def test_group_assignment_moves_one_bulb_and_drops_empty_groups(self):
         panel = webui.Panel(m, demo=True)
-        first, second, third = sorted(panel.config["lights"])[:3]
-        panel.set_group({"name": "Desk", "ips": [first, second]})
+        first, second, third = "192.0.2.11", "192.0.2.12", "192.0.2.13"
+        panel.set_group({"name": "Test", "ips": [first, second]})
         panel.set_group({"name": "Wall", "ips": [third]})
         panel.assign_light_group({"ip": first, "group": "Wall"})
-        self.assertEqual(
-            panel.config["groups"], {"Desk": [second], "Wall": [third, first]}
-        )
+        self.assertEqual(panel.config["groups"]["Test"], [second])
+        self.assertEqual(panel.config["groups"]["Wall"], [third, first])
         panel.assign_light_group({"ip": second, "group": ""})
-        self.assertEqual(panel.config["groups"], {"Wall": [third, first]})
+        self.assertNotIn("Test", panel.config["groups"])
+        self.assertEqual(panel.config["groups"]["Wall"], [third, first])
         panel.assign_light_group({"ip": third, "group": "Wall"})
-        self.assertEqual(panel.config["groups"], {"Wall": [third, first]})
+        self.assertEqual(panel.config["groups"]["Wall"], [third, first])
         with self.assertRaises(ValueError):
             panel.assign_light_group({"ip": "8.8.8.8", "group": "Wall"})
         with self.assertRaises(ValueError):
@@ -1063,29 +1069,29 @@ class DemoPanelTests(unittest.TestCase):
 
     def test_saving_a_group_moves_bulbs_out_of_other_groups(self):
         panel = webui.Panel(m, demo=True)
-        first, second = sorted(panel.config["lights"])[:2]
-        panel.set_group({"name": "Desk", "ips": [first]})
+        first, second = "192.0.2.11", "192.0.2.12"
+        panel.set_group({"name": "Test", "ips": [first]})
         panel.set_group({"name": "Wall", "ips": [second]})
         panel.set_group({"name": "Wall", "ips": [first, second]})
-        self.assertEqual(panel.config["groups"], {"Wall": [first, second]})
-        self.assertEqual(set(panel.config["group_colors"]), {"Wall"})
-        self.assertEqual(set(panel.config["group_dims"]), {"Wall"})
+        self.assertEqual(panel.config["groups"]["Wall"], [first, second])
+        self.assertNotIn("Test", panel.config["groups"])
+        self.assertNotIn("Test", panel.config["group_colors"])
+        self.assertIn("Wall", panel.config["group_colors"])
+        self.assertIn("Wall", panel.config["group_dims"])
 
     def test_saved_colors_store_hex_and_brightness(self):
         panel = webui.Panel(m, demo=True)
         panel.save_color({"hex": "#ABCDEF"})
         panel.save_color({"hex": "#abcdef", "brightness": 35})
-        self.assertEqual(panel.config["colors"], [{"hex": "#abcdef", "brightness": 35}])
-        panel.save_color({"hex": "#123456", "brightness": 70})
         self.assertEqual(
-            panel.config["colors"],
-            [
-                {"hex": "#abcdef", "brightness": 35},
-                {"hex": "#123456", "brightness": 70},
-            ],
+            [color for color in panel.config["colors"] if color["hex"] == "#abcdef"],
+            [{"hex": "#abcdef", "brightness": 35}],
         )
+        panel.save_color({"hex": "#123456", "brightness": 70})
+        self.assertIn({"hex": "#123456", "brightness": 70}, panel.config["colors"])
         panel.save_color({"hex": "#abcdef", "remove": True})
-        self.assertEqual(panel.config["colors"], [{"hex": "#123456", "brightness": 70}])
+        self.assertNotIn("#abcdef", [color["hex"] for color in panel.config["colors"]])
+        self.assertIn({"hex": "#123456", "brightness": 70}, panel.config["colors"])
         with self.assertRaises(ValueError):
             panel.save_color({"hex": "red"})
         with self.assertRaises(ValueError):
@@ -1117,19 +1123,20 @@ class DemoPanelTests(unittest.TestCase):
     def test_scene_lifecycle(self):
         panel = webui.Panel(m, demo=True)
         panel.control("all", {"hex": "#00ff00", "brightness": 70})
-        snapshot = panel.save_scene("Movie night")
-        self.assertEqual(snapshot["scenes"], [{"name": "Movie night", "count": 3}])
+        snapshot = panel.save_scene("Test scene")
+        saved = next(scene for scene in snapshot["scenes"] if scene["name"] == "Test scene")
+        self.assertEqual(saved["count"], len(webui.DEMO_LIGHTS))
 
         panel.control("all", {"hex": "#0000ff"})
-        snapshot = panel.apply_scene("Movie night")
+        snapshot = panel.apply_scene("Test scene")
         row = snapshot["lights"][0]
         self.assertEqual(row["hex"], "#00ff00")
         self.assertEqual(row["dimming"], 70)
 
-        panel.delete_scene("Movie night")
-        self.assertEqual(panel.snapshot()["scenes"], [])
+        panel.delete_scene("Test scene")
+        self.assertNotIn("Test scene", [scene["name"] for scene in panel.snapshot()["scenes"]])
         with self.assertRaises(ValueError):
-            panel.delete_scene("Movie night")
+            panel.delete_scene("Test scene")
 
     def test_scene_can_target_one_group(self):
         panel = webui.Panel(m, demo=True)
@@ -1576,14 +1583,14 @@ class HttpTests(unittest.TestCase):
             self.auth_headers(),
         ) as response:
             snapshot = json.loads(response.read())
-        self.assertEqual(snapshot["config"]["groups"], {"Desk": ips})
+        self.assertEqual(snapshot["config"]["groups"]["Desk"], ips)
 
         with self.request(
             "/api/color", {"hex": "#ABCDEF", "brightness": 45}, self.auth_headers()
         ) as response:
             snapshot = json.loads(response.read())
-        self.assertEqual(
-            snapshot["config"]["colors"], [{"hex": "#abcdef", "brightness": 45}]
+        self.assertIn(
+            {"hex": "#abcdef", "brightness": 45}, snapshot["config"]["colors"]
         )
 
         with self.assertRaises(urllib.error.HTTPError) as caught:
@@ -1600,7 +1607,7 @@ class HttpTests(unittest.TestCase):
             "/api/scene/save", {"name": "Test"}, self.auth_headers()
         ) as response:
             snapshot = json.loads(response.read())
-        self.assertEqual(snapshot["scenes"][0]["name"], "Test")
+        self.assertIn("Test", [scene["name"] for scene in snapshot["scenes"]])
 
         with self.request(
             "/api/scene/apply", {"name": "Test"}, self.auth_headers()
@@ -1612,7 +1619,7 @@ class HttpTests(unittest.TestCase):
             "/api/scene/delete", {"name": "Test"}, self.auth_headers()
         ) as response:
             snapshot = json.loads(response.read())
-        self.assertEqual(snapshot["scenes"], [])
+        self.assertNotIn("Test", [scene["name"] for scene in snapshot["scenes"]])
 
     def test_scene_endpoints_need_token(self):
         headers = {"Content-Type": "application/json", "Origin": self.base}

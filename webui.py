@@ -130,14 +130,17 @@ POWER_STALE = 90.0
 POWER_ATTEMPTS = 3
 
 # RFC 5737 TEST-NET-1: documentation addresses, never routed on a LAN.
+# The demo fixture is a complete little home — eight bulbs in four groups,
+# three saved scenes and six saved colours — so `--demo` opens on a working
+# setup instead of an empty rack, and never touches the user's own config.
 DEMO_LIGHTS = {
     "192.0.2.11": {
         "model": "ESP24_SHRGBC_01",
         "mac": "d8a01154f818",
         "name": "Left wall",
+        "zone": "left",
         "state": True,
         "dimming": 62,
-        "temp": 3012,
         "r": 255,
         "g": 190,
         "b": 120,
@@ -146,25 +149,136 @@ DEMO_LIGHTS = {
     "192.0.2.12": {
         "model": "ESP24_SHRGBC_01",
         "mac": "d8a01154fba8",
-        "name": "Middle wall",
+        "name": "Right wall",
+        "zone": "right",
         "state": True,
         "dimming": 48,
-        "temp": 3012,
-        "r": 120,
-        "g": 200,
-        "b": 255,
+        "r": 255,
+        "g": 217,
+        "b": 168,
         "pc": 3800,
     },
     "192.0.2.13": {
         "model": "ESP15_SHTW_01",
         "mac": "d8a01154a1c2",
-        "name": "Right shelf",
+        "name": "Shelf lamp",
+        "zone": "top",
         "state": False,
         "dimming": 100,
         "temp": 2700,
-        "r": 255,
-        "g": 255,
+    },
+    "192.0.2.14": {
+        "model": "ESP24_SHRGBC_01",
+        "mac": "d8a01154c7d1",
+        "name": "Bookshelf",
+        "zone": "right",
+        "state": True,
+        "dimming": 44,
+        "r": 45,
+        "g": 212,
+        "b": 191,
+        "pc": 2600,
+    },
+    "192.0.2.15": {
+        "model": "ESP15_SHTW_01",
+        "mac": "d8a01154d3e9",
+        "name": "Desk lamp",
+        "zone": "right",
+        "state": True,
+        "dimming": 70,
+        "temp": 4000,
+    },
+    "192.0.2.16": {
+        "model": "ESP24_SHRGBC_01",
+        "mac": "d8a01154e5b2",
+        "name": "Monitor",
+        "zone": "t2",
+        "state": True,
+        "dimming": 35,
+        "r": 124,
+        "g": 92,
         "b": 255,
+        "pc": 3400,
+    },
+    "192.0.2.17": {
+        "model": "ESP24_SHRGBC_01",
+        "mac": "d8a01154f1a4",
+        "name": "Floor lamp",
+        "zone": "left",
+        "state": True,
+        "dimming": 58,
+        "r": 255,
+        "g": 146,
+        "b": 39,
+        "pc": 5100,
+    },
+    "192.0.2.18": {
+        "model": "ESP15_SHTW_01",
+        "mac": "d8a01154f9c6",
+        "name": "TV backlight",
+        "zone": "t2",
+        "state": True,
+        "dimming": 50,
+        "r": 109,
+        "g": 92,
+        "b": 255,
+        "pc": 3100,
+    },
+}
+
+DEMO_GROUPS = {
+    "Walls": ["192.0.2.11", "192.0.2.12"],
+    "Shelf": ["192.0.2.13", "192.0.2.14"],
+    "Desk": ["192.0.2.15", "192.0.2.16"],
+    "Ambience": ["192.0.2.17", "192.0.2.18"],
+}
+DEMO_GROUP_COLORS = {
+    "Walls": "#fcbe11",
+    "Shelf": "#2dd4bf",
+    "Desk": "#38bdf8",
+    "Ambience": "#a78bfa",
+}
+DEMO_GROUP_DIMS = {"Walls": 100, "Shelf": 85, "Desk": 90, "Ambience": 80}
+
+DEMO_COLORS = [
+    {"hex": "#ffbe78", "brightness": 100},
+    {"hex": "#ffd9a8", "brightness": 100},
+    {"hex": "#ff9227", "brightness": 90},
+    {"hex": "#2dd4bf", "brightness": 100},
+    {"hex": "#38bdf8", "brightness": 100},
+    {"hex": "#7c5cff", "brightness": 80},
+]
+
+DEMO_SCENES = {
+    "Warm evening": {
+        "192.0.2.11": {"r": 255, "g": 190, "b": 120, "dimming": 58},
+        "192.0.2.12": {"r": 255, "g": 217, "b": 168, "dimming": 52},
+        "192.0.2.13": {"temp": 2700, "dimming": 40},
+        "192.0.2.14": {"r": 255, "g": 180, "b": 94, "dimming": 42},
+        "192.0.2.15": {"temp": 2700, "dimming": 48},
+        "192.0.2.16": {"r": 255, "g": 122, "b": 89, "dimming": 26},
+        "192.0.2.17": {"r": 255, "g": 190, "b": 120, "dimming": 62},
+        "192.0.2.18": {"r": 255, "g": 146, "b": 39, "dimming": 44},
+    },
+    "Focus": {
+        "192.0.2.11": {"r": 207, "g": 232, "b": 255, "dimming": 38},
+        "192.0.2.12": {"r": 207, "g": 232, "b": 255, "dimming": 38},
+        "192.0.2.13": {"temp": 5000, "dimming": 55},
+        "192.0.2.14": {"r": 154, "g": 215, "b": 255, "dimming": 30},
+        "192.0.2.15": {"temp": 5000, "dimming": 90},
+        "192.0.2.16": {"r": 154, "g": 215, "b": 255, "dimming": 30},
+        "192.0.2.17": {"r": 207, "g": 232, "b": 255, "dimming": 34},
+        "192.0.2.18": {"r": 207, "g": 232, "b": 255, "dimming": 34},
+    },
+    "Movie night": {
+        "192.0.2.11": {"r": 59, "g": 42, "b": 102, "dimming": 20},
+        "192.0.2.12": {"r": 59, "g": 42, "b": 102, "dimming": 20},
+        "192.0.2.13": {"state": False},
+        "192.0.2.14": {"r": 42, "g": 31, "b": 77, "dimming": 15},
+        "192.0.2.15": {"state": False},
+        "192.0.2.16": {"r": 109, "g": 92, "b": 255, "dimming": 70},
+        "192.0.2.17": {"r": 59, "g": 42, "b": 102, "dimming": 18},
+        "192.0.2.18": {"state": False},
     },
 }
 
@@ -1101,14 +1215,15 @@ class Panel:
             self.reachable = set(self.live)
             # Demo fixtures replace the saved bulbs instead of being merged
             # into them. Mixing both lists made the same hardware appear twice
-            # (a real IP and a 192.0.2.x fixture) with blank names.
+            # (a real IP and a 192.0.2.x fixture) with blank names. The demo
+            # also ships its own groups, colours and scenes, so the panel opens
+            # on a complete example and never shows the user's private setup.
             self.config["lights"] = {}
-            groups = {}
-            for name, members in self.config["groups"].items():
-                keep = [ip for ip in members if ip in self.live]
-                if keep:
-                    groups[name] = keep
-            self.config["groups"] = groups
+            self.config["groups"] = json.loads(json.dumps(DEMO_GROUPS))
+            self.config["group_colors"] = dict(DEMO_GROUP_COLORS)
+            self.config["group_dims"] = dict(DEMO_GROUP_DIMS)
+            self.config["colors"] = json.loads(json.dumps(DEMO_COLORS))
+            self.scenes = normalize_scenes(DEMO_SCENES)
             self._prune_group_meta()
             for ip, info in self.live.items():
                 self.config["lights"][ip] = {
@@ -1443,6 +1558,19 @@ class Panel:
         def number(key):
             value = stats_file.get(key) if stats_file else None
             return value if isinstance(value, (int, float)) else None
+
+        # The demo exists to show the whole panel working, but a Windows box
+        # has no /proc and the Activity chart would stay flat. Feed it a small
+        # deterministic waveform when the real process table is missing; any
+        # platform that can measure still wins over this.
+        if stats is None and self.demo:
+            phase = time.monotonic()
+            cpu_wiz = round(
+                2.6 + 1.2 * math.sin(phase / 3.4) + 0.7 * math.sin(phase / 1.2), 2
+            )
+            ram_wiz = round(124 + 5 * math.sin(phase / 6.8), 1)
+            processes = 1
+            available = True
 
         return {
             "at": time.time(),

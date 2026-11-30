@@ -98,8 +98,11 @@ third-party assets.
   identify, inclusion and a two-step **Forget** action; forgetting removes the
   row and its group membership from `lights.json`, never the bulb itself, and a
   later scan may add it back.
-  `--demo` uses only the three named fixtures and never merges them into the
-  saved bulb list. The status square is the hidden five-second crazy trigger
+  `--demo` uses only the eight named fixtures and never merges them into the
+  saved setup: it also replaces the groups, saved colours and scenes with the
+  demo library, and fills the Activity chart with a synthetic waveform where
+  the platform cannot read process stats. The status square is the hidden
+  five-second crazy trigger
   (three taps in three seconds); do not turn it back into a visible button or
   document the gesture.
 - **Panel layout.** The workspace puts the **Session** board in the centre; the
