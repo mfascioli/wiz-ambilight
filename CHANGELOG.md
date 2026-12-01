@@ -4,6 +4,8 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
 
 ## Unreleased
 
+## 1.13.0 - 2026-12-01
+
 - **Restored controls:** the panel brings back capabilities that still existed
   in the backend but had disappeared from the redesign. The **Inspector**'s bulb
   panel owns direct control: a **Target** select starts on the selected bulb and
