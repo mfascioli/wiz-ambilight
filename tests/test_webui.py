@@ -1168,6 +1168,294 @@ class DemoPanelTests(unittest.TestCase):
         self.assertIsNone(rows["192.0.2.13"]["power"])
 
 
+class MixPanelTests(unittest.TestCase):
+    """Stage 0: the panel writes the bus and exposes one track per lamp."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old = os.environ.get("WIZ_AMBILIGHT_GUI_CONFIG")
+        self.old_scenes = os.environ.get("WIZ_AMBILIGHT_SCENES_CONFIG")
+        self.old_runtime = os.environ.get("XDG_RUNTIME_DIR")
+        os.environ["WIZ_AMBILIGHT_GUI_CONFIG"] = str(
+            Path(self.tmp.name) / "lights.json"
+        )
+        os.environ["WIZ_AMBILIGHT_SCENES_CONFIG"] = str(
+            Path(self.tmp.name) / "scenes.json"
+        )
+        os.environ["XDG_RUNTIME_DIR"] = self.tmp.name
+
+    def tearDown(self):
+        if self.old is None:
+            os.environ.pop("WIZ_AMBILIGHT_GUI_CONFIG", None)
+        else:
+            os.environ["WIZ_AMBILIGHT_GUI_CONFIG"] = self.old
+        if self.old_scenes is None:
+            os.environ.pop("WIZ_AMBILIGHT_SCENES_CONFIG", None)
+        else:
+            os.environ["WIZ_AMBILIGHT_SCENES_CONFIG"] = self.old_scenes
+        if self.old_runtime is None:
+            os.environ.pop("XDG_RUNTIME_DIR", None)
+        else:
+            os.environ["XDG_RUNTIME_DIR"] = self.old_runtime
+        self.tmp.cleanup()
+
+    def make_panel(self):
+        panel = webui.Panel(m)
+        panel.config["lights"] = {
+            "10.0.0.2": {"name": "Desk", "enabled": True, "zone": "left"},
+            "10.0.0.3": {"name": "Sofa", "enabled": False, "zone": "right"},
+        }
+        panel.config["groups"] = {"Desk": ["10.0.0.2"]}
+        return panel
+
+    def mix_file(self) -> Path:
+        return Path(self.tmp.name) / "wiz-ambilight" / "mix.json"
+
+    def test_snapshot_has_one_track_per_light(self):
+        panel = self.make_panel()
+        snapshot = panel.snapshot()
+        self.assertEqual(
+            [track["ip"] for track in snapshot["tracks"]],
+            ["10.0.0.2", "10.0.0.3"],
+        )
+        track = snapshot["tracks"][0]
+        self.assertEqual(track["name"], "Desk")
+        self.assertEqual(track["group"], "Desk")
+        self.assertEqual(track["zone"], "left")
+        self.assertTrue(track["enabled"])
+        self.assertEqual(track["level"], 100)
+        self.assertIsNone(track["hold"])
+        self.assertFalse(track["mute"])
+        self.assertFalse(track["solo"])
+        self.assertIsNone(snapshot["mix_error"])
+
+    def test_update_mix_writes_a_valid_file(self):
+        panel = self.make_panel()
+        result = panel.update_mix({"tracks": {"10.0.0.2": {"gain": 0.5}}})
+        self.assertIsNone(result["error"])
+        mix = m.read_mix(self.mix_file())
+        entry = mix["tracks"]["10.0.0.2"]
+        self.assertEqual(entry["gain"], 0.5)
+        self.assertEqual(entry["group"], "Desk")
+        # Every configured lamp is present, so a group fader reaches lamps
+        # whose track was never touched.
+        self.assertIn("10.0.0.3", mix["tracks"])
+
+    def test_the_engine_bus_sees_the_panel_write(self):
+        panel = self.make_panel()
+        panel.update_mix({"tracks": {"10.0.0.2": {"gain": 0.5}}})
+        bus = m.MixBus(self.mix_file())
+        bus.refresh(0.0)
+        self.assertEqual(bus.mix["tracks"]["10.0.0.2"]["gain"], 0.5)
+
+    def test_a_rejected_patch_leaves_the_file_untouched(self):
+        panel = self.make_panel()
+        panel.update_mix({"tracks": {"10.0.0.2": {"gain": 0.5}}})
+        before = self.mix_file().read_text(encoding="utf-8")
+        with self.assertRaises(ValueError):
+            panel.update_mix({"tracks": {"10.0.0.2": {"gain": 9}}})
+        self.assertEqual(self.mix_file().read_text(encoding="utf-8"), before)
+
+    def test_update_mix_keeps_a_hold_when_the_fader_moves(self):
+        panel = self.make_panel()
+        panel.update_mix(
+            {"tracks": {"10.0.0.2": {"hold": {"rgb": [232, 163, 92], "dim": 62}}}}
+        )
+        panel.update_mix({"tracks": {"10.0.0.2": {"gain": 0.5}}})
+        entry = panel.get_mix()["mix"]["tracks"]["10.0.0.2"]
+        self.assertEqual(entry["hold"], {"rgb": [232, 163, 92], "dim": 62})
+        self.assertEqual(entry["gain"], 0.5)
+
+    def test_update_mix_rejects_invalid_input(self):
+        panel = self.make_panel()
+        cases = [
+            {"tracks": {"8.8.8.8": {"gain": 0.5}}},
+            {"tracks": {"10.0.0.2": {"gain": 9}}},
+            {"tracks": {"10.0.0.2": {"hold": {"rgb": [1, 2, 3], "dim": 1}}}},
+            {"groups": {"Nope": {"gain": 0.5}}},
+            {"groups": {"Desk": {"gain": "loud"}}},
+            {"tracks": []},
+            "not an object",
+        ]
+        for patch in cases:
+            with self.subTest(patch=patch):
+                with self.assertRaises(ValueError):
+                    panel.update_mix(patch)
+
+    def test_group_fader_reaches_every_member(self):
+        panel = self.make_panel()
+        panel.config["groups"] = {"Desk": ["10.0.0.2", "10.0.0.3"]}
+        panel.update_mix({"groups": {"Desk": {"gain": 0.5}}})
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["groups"]["Desk"]["gain"], 0.5)
+        for ip in ("10.0.0.2", "10.0.0.3"):
+            self.assertEqual(mix["tracks"][ip]["group"], "Desk")
+
+    def test_group_rename_carries_the_bus_values(self):
+        panel = self.make_panel()
+        panel.update_mix({"groups": {"Desk": {"gain": 0.5}}})
+        panel.set_group({"name": "Studio", "previous": "Desk"})
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["groups"]["Studio"]["gain"], 0.5)
+        self.assertNotIn("Desk", mix["groups"])
+        self.assertEqual(mix["tracks"]["10.0.0.2"]["group"], "Studio")
+
+    def test_reassigning_a_light_updates_its_bus_group(self):
+        panel = self.make_panel()
+        panel.config["groups"] = {"Desk": ["10.0.0.2"], "Shelf": ["10.0.0.3"]}
+        panel.update_mix({})
+        panel.assign_light_group({"ip": "10.0.0.3", "group": "Desk"})
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["tracks"]["10.0.0.3"]["group"], "Desk")
+        self.assertNotIn("Shelf", mix["groups"])
+
+    def test_invalid_mix_file_is_reported_not_applied(self):
+        panel = self.make_panel()
+        self.mix_file().parent.mkdir(parents=True, exist_ok=True)
+        self.mix_file().write_text(
+            '{"tracks": {"10.0.0.2": {"gain": "loud"}}}', encoding="utf-8"
+        )
+        snapshot = panel.snapshot()
+        self.assertIsNotNone(snapshot["mix_error"])
+        self.assertEqual(snapshot["tracks"][0]["level"], 100)
+
+    def test_apply_scene_targets_one_light(self):
+        panel = webui.Panel(m, demo=True)
+        first, second = sorted(panel.config["lights"])[:2]
+        panel.control(first, {"hex": "#00ff00", "brightness": 70})
+        panel.control(second, {"hex": "#0000ff", "brightness": 40})
+        panel.save_scene("Split")
+        panel.control("all", {"hex": "#ffffff"})
+        snapshot = panel.apply_scene("Split", first)
+        rows = {row["ip"]: row for row in snapshot["lights"]}
+        self.assertEqual(rows[first]["hex"], "#00ff00")
+        self.assertEqual(rows[second]["hex"], "#ffffff")
+        with self.assertRaises(ValueError):
+            panel.apply_scene("Split", "8.8.8.8")
+
+    def test_apply_scene_writes_a_hold_while_the_sync_runs(self):
+        panel = webui.Panel(m, demo=True)
+        ip = sorted(panel.config["lights"])[0]
+        panel.control(ip, {"hex": "#00ff00", "brightness": 70})
+        panel.save_scene("Clip")
+        panel.control(ip, {"hex": "#0000ff", "brightness": 100})
+        panel.session.running = lambda: True
+        snapshot = panel.apply_scene("Clip", ip)
+        track = next(row for row in snapshot["tracks"] if row["ip"] == ip)
+        self.assertEqual(track["hold"], {"rgb": [0, 255, 0], "dim": 70})
+        clip = panel.get_mix()["mix"]["clip"]
+        self.assertEqual(clip, {"name": "Clip", "native": False})
+        # No direct send: the panel's live cache keeps the blue it last saw.
+        self.assertEqual(panel.live[ip]["b"], 255)
+        self.assertEqual(panel.live[ip]["g"], 0)
+
+    def test_native_scene_is_refused_while_the_sync_runs(self):
+        panel = webui.Panel(m, demo=True)
+        ip = sorted(panel.config["lights"])[0]
+        panel.control(ip, {"scene": 4, "speed": 80})
+        panel.save_scene("Native")
+        panel.session.running = lambda: True
+        with self.assertRaises(ValueError):
+            panel.apply_scene("Native", ip)
+        self.assertIsNone(panel.get_mix()["mix"]["clip"])
+
+    def test_white_scene_is_refused_while_the_sync_runs(self):
+        panel = webui.Panel(m, demo=True)
+        ip = sorted(panel.config["lights"])[0]
+        panel.control(ip, {"temp": 3000, "brightness": 40})
+        panel.save_scene("White")
+        panel.session.running = lambda: True
+        with self.assertRaises(ValueError):
+            panel.apply_scene("White", ip)
+
+    def test_a_mixed_scene_is_refused_whole_while_the_sync_runs(self):
+        panel = webui.Panel(m, demo=True)
+        ip = sorted(panel.config["lights"])[0]
+        panel.control(ip, {"hex": "#00ff00", "brightness": 70})
+        # The demo set includes white-only lamps, so this scene mixes both.
+        panel.save_scene("Mixed")
+        panel.session.running = lambda: True
+        with self.assertRaises(ValueError):
+            panel.apply_scene("Mixed", "all")
+        mix = panel.get_mix()["mix"]
+        self.assertIsNone(mix["clip"])
+        self.assertEqual(mix["tracks"], {})
+
+    def test_releasing_one_clip_leaves_the_other_lamps_held(self):
+        panel = webui.Panel(m, demo=True)
+        first, second = sorted(panel.config["lights"])[:2]
+        panel.update_mix(
+            {
+                "tracks": {
+                    first: {"hold": {"rgb": [0, 255, 0], "dim": 70}},
+                    second: {"hold": {"rgb": [0, 0, 255], "dim": 40}},
+                },
+                "clip": {"name": "Both", "native": False},
+            }
+        )
+        panel.update_mix({"tracks": {first: {"hold": None}}})
+        mix = panel.get_mix()["mix"]
+        self.assertIsNone(mix["tracks"][first]["hold"])
+        self.assertEqual(
+            mix["tracks"][second]["hold"], {"rgb": [0, 0, 255], "dim": 40}
+        )
+        self.assertIsNotNone(mix["clip"])
+        panel.update_mix({"tracks": {second: {"hold": None}}})
+        self.assertIsNone(panel.get_mix()["mix"]["clip"])
+
+    def test_saving_a_scene_does_not_touch_the_holds(self):
+        panel = webui.Panel(m, demo=True)
+        ip = sorted(panel.config["lights"])[0]
+        panel.control(ip, {"hex": "#00ff00", "brightness": 70})
+        panel.save_scene("Clip")
+        panel.session.running = lambda: True
+        panel.apply_scene("Clip", ip)
+        before = panel.get_mix()["mix"]
+        panel.save_scene("Later")
+        self.assertEqual(panel.get_mix()["mix"], before)
+
+    def test_direct_scene_releases_the_clip_hold(self):
+        panel = webui.Panel(m, demo=True)
+        ip = sorted(panel.config["lights"])[0]
+        panel.control(ip, {"hex": "#00ff00", "brightness": 70})
+        panel.save_scene("Clip")
+        panel.session.running = lambda: True
+        panel.apply_scene("Clip", ip)
+        self.assertIsNotNone(panel.get_mix()["mix"]["clip"])
+        panel.session.running = lambda: False
+        panel.apply_scene("Clip", ip)
+        mix = panel.get_mix()["mix"]
+        self.assertIsNone(mix["tracks"][ip]["hold"])
+        self.assertIsNone(mix["clip"])
+
+    def test_direct_scene_keeps_a_hold_on_another_lamp(self):
+        panel = webui.Panel(m, demo=True)
+        first, second = sorted(panel.config["lights"])[:2]
+        panel.control(first, {"hex": "#00ff00", "brightness": 70})
+        panel.control(second, {"hex": "#0000ff", "brightness": 40})
+        panel.save_scene("Both")
+        panel.session.running = lambda: True
+        panel.apply_scene("Both", first)
+        panel.apply_scene("Both", second)
+        panel.session.running = lambda: False
+        panel.apply_scene("Both", first)
+        mix = panel.get_mix()["mix"]
+        self.assertIsNone(mix["tracks"][first]["hold"])
+        self.assertIsNotNone(mix["tracks"][second]["hold"])
+        self.assertIsNotNone(mix["clip"])
+
+    def test_apply_scene_rejects_a_light_missing_from_the_scene(self):
+        panel = webui.Panel(m, demo=True)
+        first, second = sorted(panel.config["lights"])[:2]
+        saved = panel.live.pop(second)
+        panel.save_scene("Partial")
+        panel.live[second] = saved
+        with self.assertRaises(ValueError):
+            panel.apply_scene("Partial", second)
+        snapshot = panel.apply_scene("Partial", first)
+        self.assertTrue(snapshot["lights"])
+
+
 class PowerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1440,8 +1728,10 @@ class HttpTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.old = os.environ.get("WIZ_AMBILIGHT_GUI_CONFIG")
         self.old_scenes = os.environ.get("WIZ_AMBILIGHT_SCENES_CONFIG")
+        self.old_runtime = os.environ.get("XDG_RUNTIME_DIR")
         os.environ["WIZ_AMBILIGHT_GUI_CONFIG"] = str(Path(self.tmp.name) / "lights.json")
         os.environ["WIZ_AMBILIGHT_SCENES_CONFIG"] = str(Path(self.tmp.name) / "scenes.json")
+        os.environ["XDG_RUNTIME_DIR"] = self.tmp.name
         self.panel = webui.Panel(m, demo=True)
         self.server = webui.make_server(self.panel, 0)
         self.port = self.server.server_address[1]
@@ -1461,6 +1751,10 @@ class HttpTests(unittest.TestCase):
             os.environ.pop("WIZ_AMBILIGHT_SCENES_CONFIG", None)
         else:
             os.environ["WIZ_AMBILIGHT_SCENES_CONFIG"] = self.old_scenes
+        if self.old_runtime is None:
+            os.environ.pop("XDG_RUNTIME_DIR", None)
+        else:
+            os.environ["XDG_RUNTIME_DIR"] = self.old_runtime
         self.tmp.cleanup()
 
     def request(self, path, payload=None, headers=None):
@@ -1572,6 +1866,39 @@ class HttpTests(unittest.TestCase):
     def test_control_endpoint_rejects_bad_hex(self):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self.request("/api/control", {"hex": "nope"}, self.auth_headers())
+        caught.exception.close()
+        self.assertEqual(caught.exception.code, 400)
+
+    def test_mix_endpoint(self):
+        ip = sorted(self.panel.config["lights"])[0]
+        with self.request("/api/mix") as response:
+            payload = json.loads(response.read())
+        self.assertEqual(payload["mix"]["version"], m.MIX_VERSION)
+        self.assertIsNone(payload["error"])
+        with self.request(
+            "/api/mix",
+            {"tracks": {ip: {"gain": 0.5}}},
+            self.auth_headers(),
+        ) as response:
+            payload = json.loads(response.read())
+        self.assertEqual(payload["mix"]["tracks"][ip]["gain"], 0.5)
+        self.assertEqual(payload["mix"]["tracks"][ip]["group"], "Walls")
+
+    def test_mix_endpoint_needs_a_token(self):
+        headers = {"Content-Type": "application/json", "Origin": self.base}
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.request("/api/mix", {"tracks": {}}, headers)
+        caught.exception.close()
+        self.assertEqual(caught.exception.code, 403)
+
+    def test_mix_endpoint_rejects_invalid_values(self):
+        ip = sorted(self.panel.config["lights"])[0]
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.request(
+                "/api/mix",
+                {"tracks": {ip: {"gain": 9}}},
+                self.auth_headers(),
+            )
         caught.exception.close()
         self.assertEqual(caught.exception.code, 400)
 

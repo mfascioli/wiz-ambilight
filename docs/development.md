@@ -43,13 +43,51 @@ without loading the server for normal playback.
 | `$XDG_RUNTIME_DIR/wiz-ambilight/stats-<pid>.json` | sync | UDP throughput, rewritten once a second |
 | `$XDG_RUNTIME_DIR/wiz-ambilight/control.json` | sync | makes the Lua script wake up in attach mode |
 | `$XDG_RUNTIME_DIR/wiz-ambilight/lux.json` | lux bridge (optional) | the latest measured illuminance, `0600` |
+| `$XDG_RUNTIME_DIR/wiz-ambilight/mix.json` | panel | live gain, hue, saturation, mute/solo, group membership and clip holds |
 | `$XDG_RUNTIME_DIR/wiz-ambilight/gui-daemon.json` | panel | the sync PID it started, for adoption |
 | `~/.config/wiz-ambilight/lights.json` | panel | bulbs, names, zones, groups, saved colors |
 | `~/.config/wiz-ambilight/scenes.json` | panel | saved looks |
 | mpv's `scripts/wiz_ambilight.lua` | panel **Install script** / `--install-script` | a copy of the Lua script for attach mode; launch mode passes the checkout copy directly |
 
-The runtime directory is `0700`; the two config files are written `0600`. When
-`XDG_RUNTIME_DIR` is unset the runtime files go to `/tmp/wiz-ambilight`.
+The runtime directory is `0700`; the config files and `mix.json` are written
+`0600`. When `XDG_RUNTIME_DIR` is unset the runtime files go to
+`/tmp/wiz-ambilight`.
+
+## Mix bus
+
+The panel and the running sync share one live document, `mix.json`. The panel
+writes it atomically through `POST /api/mix`; the sync re-reads it by
+`mtime`/size every 250 ms, so a fader or a clip applies without restarting
+playback. `GET /api/mix` returns `{mix, path, error}`.
+
+```json
+{
+  "version": 1,
+  "clip": {"name": "Cinema", "native": false},
+  "tracks": {
+    "192.0.2.11": {
+      "gain": 0.5, "hue": 0, "sat": 1, "mute": false, "solo": false,
+      "group": "Walls",
+      "hold": {"rgb": [232, 163, 92], "dim": 62}
+    }
+  },
+  "groups": {
+    "Walls": {"gain": 1, "hue": 0, "sat": 1, "mute": false, "solo": false}
+  }
+}
+```
+
+- A missing file is identity: every lamp keeps the source colour at gain 1.
+- An invalid or partial file is rejected as a whole; the sync keeps the last
+  valid mix and the panel reports `mix_error` in `/api/state`.
+- `hold` replaces the source colour and dimming; `{"off": true}` keeps the lamp
+  off. Hue and saturation apply first, then `gain` multiplies dimming (clamped
+  to 10–100).
+- Mute is one `setState false`, not gain 0. When it is released the sync
+  forgets the dedupe cache and resends the full colour.
+- A scene applied while the sync runs becomes per-lamp holds. A native WiZ
+  scene, or a scene with a white-temperature lamp, is refused as a whole
+  instead of applying a partial look.
 
 ## Config format
 
@@ -469,6 +507,22 @@ The workflow runs the unit tests on Python 3.9, 3.11 and 3.13 and checks that
 the Lua script compiles. Tests never touch a real bulb: discovery, the fade
 loop and the panel are exercised in-process, and `--demo` keeps the panel and
 the sender off the network.
+
+### Known environment failures
+
+Three tests fail on Windows for reasons outside the code under test; run the
+suite on Linux or macOS for a clean result:
+
+- `test_webui.ConfigPermissionTests.test_config_file_is_private` and
+  `test_webui.SceneNormalizeTests.test_round_trip_is_private` assert POSIX
+  `0600` modes, which Windows does not enforce.
+- `test_mpv_ambilight.SendCommandTests.test_reports_nothing_when_the_bulb_is_silent`
+  sends a UDP datagram to a closed local port; Windows surfaces the ICMP
+  unreachable as `ConnectionResetError` instead of letting the read time out.
+
+The loopback HTTP tests can also fail intermittently on Windows with
+`WinError 10053` when the server closes the connection early; rerun them
+before treating a failure as a regression.
 
 ## Documentation assets
 

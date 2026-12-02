@@ -1207,6 +1207,10 @@ class Panel:
         self._crazy_restore = {}
         self._crazy_resume = False
         self._closing = False
+        self._mix_cache = None
+        self._mix_stamp = None
+        self._mix_error = None
+        self._mix_memory = None
         self.session = Session(self)
         self.session.adopt()
         if demo:
@@ -1634,11 +1638,18 @@ class Panel:
                 config.get("react_bands"), len(eq_bands)
             )
         ]
+        lights = self.light_rows()
+        mix, mix_error = self._read_mix()
         return {
             "version": self.core.VERSION,
             "demo": self.demo,
             "config": config,
-            "lights": self.light_rows(),
+            "lights": lights,
+            "tracks": self._tracks(lights, mix),
+            # The Session and the Device View read the clip name and the group
+            # buses from here; ``tracks`` already carries the per-lamp state.
+            "mix": {"clip": mix.get("clip"), "groups": mix["groups"]},
+            "mix_error": mix_error,
             "zones": sorted(self.core.ZONE_NAMES),
             "layouts": ["auto", *self.core.LAYOUTS],
             "styles": list(self.core.STYLES),
@@ -1747,6 +1758,168 @@ class Panel:
             "config_display": display_path(config_path()),
         }
 
+    # -- mix bus ---------------------------------------------------------- #
+
+    def _read_mix(self):
+        """Return (mix, error). A missing file is identity; a bad one is flagged.
+
+        The panel never keeps half a mix: an invalid document falls back to
+        identity here (and is reported) while the sync keeps its last valid
+        copy, so the two never apply a partial bus.
+        """
+        if self.demo:
+            return self._mix_memory or self.core.empty_mix(), None
+        path = self.core.mix_path()
+        try:
+            stat = path.stat()
+        except OSError:
+            self._mix_cache = None
+            self._mix_stamp = None
+            self._mix_error = None
+            return self.core.empty_mix(), None
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        if stamp != self._mix_stamp:
+            self._mix_stamp = stamp
+            try:
+                self._mix_cache = self.core.read_mix(path)
+                self._mix_error = None
+            except (OSError, ValueError) as exc:
+                self._mix_cache = self.core.empty_mix()
+                self._mix_error = str(exc) or "invalid mix.json"
+        return self._mix_cache or self.core.empty_mix(), self._mix_error
+
+    def get_mix(self) -> dict:
+        with self.lock:
+            mix, error = self._read_mix()
+        return {"mix": mix, "path": str(self.core.mix_path()), "error": error}
+
+    def _group_map(self) -> dict:
+        with self.lock:
+            mapping = {}
+            for name, ips in self.config["groups"].items():
+                for ip in ips:
+                    mapping[ip] = name
+            return mapping
+
+    def update_mix(self, patch: dict) -> dict:
+        """Merge a partial mix, validate the whole document and write it.
+
+        Only the fields the caller sends change, so a fader can post
+        ``{"tracks": {ip: {"gain": 0.5}}}`` without clobbering a clip hold.
+        """
+        if not isinstance(patch, dict):
+            raise ValueError("expected a JSON object")
+        with self.lock:
+            current, _error = self._read_mix()
+            merged = json.loads(json.dumps(current))
+            raw_tracks = patch.get("tracks")
+            if raw_tracks is not None:
+                if not isinstance(raw_tracks, dict):
+                    raise ValueError("tracks must be an object")
+                for ip, entry in raw_tracks.items():
+                    ip = self._known_ip(ip)
+                    if ip not in self.config["lights"]:
+                        raise ValueError("light is not configured")
+                    if entry is None:
+                        merged["tracks"].pop(ip, None)
+                        continue
+                    if not isinstance(entry, dict):
+                        raise ValueError("each track must be an object")
+                    target = merged["tracks"].setdefault(ip, {})
+                    for field in ("gain", "hue", "sat", "hold", "mute", "solo"):
+                        if field in entry:
+                            target[field] = entry[field]
+            raw_groups = patch.get("groups")
+            if raw_groups is not None:
+                if not isinstance(raw_groups, dict):
+                    raise ValueError("groups must be an object")
+                for name, entry in raw_groups.items():
+                    name = str(name)
+                    if name not in self.config["groups"]:
+                        raise ValueError("unknown group")
+                    if entry is None:
+                        merged["groups"].pop(name, None)
+                        continue
+                    if not isinstance(entry, dict):
+                        raise ValueError("each group must be an object")
+                    target = merged["groups"].setdefault(name, {})
+                    for field in ("gain", "hue", "sat", "mute", "solo"):
+                        if field in entry:
+                            target[field] = entry[field]
+            if "clip" in patch:
+                merged["clip"] = patch["clip"]
+            # The panel config owns membership, so every write stamps it and
+            # keeps one entry per configured lamp: a group fader must reach
+            # lamps whose track was never touched.
+            membership = self._group_map()
+            merged["tracks"] = {
+                ip: merged["tracks"].get(ip, {}) for ip in self.config["lights"]
+            }
+            for ip, entry in merged["tracks"].items():
+                entry["group"] = membership.get(ip)
+            merged["groups"] = {
+                name: merged["groups"].get(name, {}) for name in self.config["groups"]
+            }
+            if not any(
+                entry.get("hold") for entry in merged["tracks"].values()
+            ):
+                # A clip only means something while a lamp is held.
+                merged["clip"] = None
+            merged = self.core.normalize_mix(merged)
+            if self.demo:
+                self._mix_memory = merged
+            else:
+                write_json(self.core.mix_path(), merged)
+                self._mix_stamp = None
+        return self.get_mix()
+
+    def _tracks(self, lights, mix) -> list:
+        membership = self._group_map()
+        tracks = []
+        for row in lights:
+            ip = row["ip"]
+            entry = mix["tracks"].get(ip) or {}
+            tracks.append(
+                {
+                    "ip": ip,
+                    "name": row["name"] or ip,
+                    "group": membership.get(ip),
+                    "zone": row["zone"] or row["effective_zone"],
+                    "enabled": row["enabled"],
+                    "online": row["online"],
+                    "level": int(round(float(entry.get("gain", 1.0)) * 100)),
+                    "on": row["state"],
+                    "mute": bool(entry.get("mute")),
+                    "solo": bool(entry.get("solo")),
+                    "hold": entry.get("hold"),
+                    "color": row["hex"],
+                    "dimming": row["dimming"],
+                    "scene": (self.live.get(ip) or {}).get("sceneId"),
+                }
+            )
+        return tracks
+
+    def _stamp_mix_groups(self, rename=None) -> None:
+        """Keep the bus metadata in step when group membership changes.
+
+        The engine resolves a group bus through ``tracks[ip].group``, so a
+        reassignment or a rename has to reach the file even when no fader
+        moved. A missing file stays missing: identity is the same either way.
+        """
+        if self.demo:
+            if self._mix_memory is None:
+                return
+        elif not self.core.mix_path().exists():
+            return
+        patch = {}
+        if rename:
+            old, new = rename
+            if old and old != new:
+                mix, _error = self._read_mix()
+                if old in mix["groups"]:
+                    patch["groups"] = {new: mix["groups"][old]}
+        self.update_mix(patch)
+
     # -- mutations -------------------------------------------------------- #
 
     def _persist(self) -> None:
@@ -1771,6 +1944,8 @@ class Panel:
             if self.demo:
                 self.config["dry_run"] = True
             self._persist()
+        if "groups" in patch:
+            self._stamp_mix_groups()
         if self.session.running() and (
             "lights" in patch
             or any(k in patch for k in CONFIG_KEYS if k not in ("groups", "colors"))
@@ -1816,6 +1991,7 @@ class Panel:
             self._no_power.discard(ip)
             self._power_misses.pop(ip, None)
             self._persist()
+        self._stamp_mix_groups()
         label = entry.get("name") or ip
         self.session.write_log(f"forgot light {label} ({ip})")
         if self.session.running():
@@ -1923,6 +2099,7 @@ class Panel:
             self.config["group_colors"] = colors
             self.config["group_dims"] = dims
             self._persist()
+        self._stamp_mix_groups((previous, name))
         return self.snapshot()
 
     def assign_light_group(self, payload: dict) -> dict:
@@ -1963,6 +2140,7 @@ class Panel:
             self.config["group_colors"] = colors
             self.config["group_dims"] = dims
             self._persist()
+        self._stamp_mix_groups()
         return self.snapshot()
 
     def save_color(self, payload: dict) -> dict:
@@ -2332,13 +2510,35 @@ class Panel:
                 }
                 if not entries:
                     raise ValueError("no saved colours for that group")
+            elif target == "enabled":
+                enabled = {ip for ip, _ in enabled_lights(self.config)}
+                entries = {
+                    ip: params
+                    for ip, params in entries.items()
+                    if ip in enabled
+                }
+                if not entries:
+                    raise ValueError("no saved colours for the enabled lights")
+            elif target != "all":
+                ip = self._known_ip(target)
+                if ip not in entries:
+                    raise ValueError("that scene has no saved colour for this light")
+                entries = {ip: entries[ip]}
             known = set(self.config["lights"]) | set(self.live)
+            entries = {
+                ip: params for ip, params in entries.items() if ip in known
+            }
+            if not entries:
+                raise ValueError("no saved colours for those lights")
+            running = self.session.running()
             white_leds = bool(self.config.get("white_leds"))
+        if running:
+            # The sync owns the UDP stream while it runs: a clip writes a
+            # per-lamp hold in the bus instead of racing it with setPilot.
+            return self._hold_scene(str(name), entries)
         sender = self.core.WizSender(dry_run=self.demo, white_leds=white_leds)
         try:
             for ip, params in entries.items():
-                if ip not in known:
-                    continue
                 if params.get("state") is False:
                     sender.set_power(ip, False)
                     self._apply_live(ip, {}, power=False)
@@ -2347,6 +2547,74 @@ class Panel:
                     self._apply_live(ip, params)
         finally:
             sender.close()
+        self._release_holds(list(entries))
+        return self.snapshot()
+
+    def _release_holds(self, ips) -> None:
+        """A scene played directly replaces the clip held on those lamps.
+
+        Without this a hold left over from an earlier clip would come back the
+        next time the sync starts, silently overriding what the user just set.
+        """
+        mix, _error = self._read_mix()
+        with self.lock:
+            configured = set(self.config["lights"])
+        held = [
+            ip
+            for ip in ips
+            if ip in configured and (mix["tracks"].get(ip) or {}).get("hold")
+        ]
+        if not held:
+            return
+        # Clearing the last hold also clears the clip name in update_mix.
+        self.update_mix({"tracks": {ip: {"hold": None} for ip in held}})
+
+    def _hold_scene(self, name: str, entries: dict) -> dict:
+        """Turn a scene into per-lamp holds the running sync will respect.
+
+        All or nothing: if any targeted lamp cannot be expressed as an RGB
+        hold, the clip is refused instead of playing a partial look.
+        """
+        with self.lock:
+            configured = set(self.config["lights"])
+        # The sync only drives configured lamps, so a hold on anything else
+        # would sit in the bus without a consumer.
+        entries = {
+            ip: params for ip, params in entries.items() if ip in configured
+        }
+        if not entries:
+            raise ValueError("that scene has no colours the shaper can hold")
+        if any("sceneId" in params for params in entries.values()):
+            raise ValueError("native WiZ scene: stop the sync to play it")
+        for params in entries.values():
+            if params.get("state") is False:
+                continue
+            if all(channel in params for channel in ("r", "g", "b")):
+                continue
+            if "temp" in params:
+                raise ValueError(
+                    "white-temperature scene: the shaper holds RGB colours "
+                    "only; stop the sync to play it"
+                )
+            raise ValueError(
+                "that scene has no colour the shaper can hold; "
+                "stop the sync to play it"
+            )
+        tracks = {}
+        for ip, params in entries.items():
+            if params.get("state") is False:
+                tracks[ip] = {"hold": {"off": True}}
+                continue
+            dim = int(params.get("dimming") or 100)
+            tracks[ip] = {
+                "hold": {
+                    "rgb": [int(params["r"]), int(params["g"]), int(params["b"])],
+                    "dim": max(10, min(100, dim)),
+                }
+            }
+        self.update_mix(
+            {"tracks": tracks, "clip": {"name": name, "native": False}}
+        )
         return self.snapshot()
 
     def delete_scene(self, name: str) -> dict:
@@ -2497,6 +2765,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/meter":
             self._json(self.panel.meter())
             return
+        if path == "/api/mix":
+            self._json(self.panel.get_mix())
+            return
         target = STATIC_FILES.get(path)
         if target is None:
             self._error("not found", 404)
@@ -2541,6 +2812,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/config":
                 self._json(self.panel.update_config(payload))
+            elif path == "/api/mix":
+                self._json(self.panel.update_mix(payload))
             elif path == "/api/light":
                 self._json(
                     self.panel.set_light(str(payload.get("ip") or ""), payload)

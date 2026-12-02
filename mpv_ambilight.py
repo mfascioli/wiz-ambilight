@@ -205,6 +205,11 @@ class WizSender:
         self._last.pop(ip, None)
         self._send(ip, "setState", {"state": bool(on)})
 
+    def forget(self, ip: str) -> None:
+        """Drop the dedupe cache so the next color goes out even if unchanged."""
+        self._last.pop(ip, None)
+        self._last_time.pop(ip, None)
+
     def set_pilot(self, ip: str, params: dict) -> bool:
         """Send direct controls (color, white, scene, brightness) to a bulb."""
         self._last.pop(ip, None)
@@ -460,6 +465,307 @@ def send_commands(commands, timeout: float = 0.7, port: int = DEFAULT_PORT) -> d
     finally:
         sock.close()
     return replies
+
+
+# --------------------------------------------------------------------------- #
+# Mix bus
+# --------------------------------------------------------------------------- #
+
+MIX_NAME = "mix.json"
+MIX_VERSION = 1
+MIX_REFRESH = 0.25
+MIX_GAIN_MAX = 2.0
+MIX_SAT_MAX = 3.0
+
+
+def mix_path() -> Path:
+    """The live bus the panel writes and the sync re-reads by mtime."""
+    return runtime_dir() / MIX_NAME
+
+
+def empty_mix() -> dict:
+    return {"version": MIX_VERSION, "clip": None, "tracks": {}, "groups": {}}
+
+
+def _mix_bool(value, field: str) -> bool:
+    if not isinstance(value, bool):
+        raise ValueError(f"{field} must be true or false")
+    return value
+
+
+def _mix_number(value, field: str, low: float, high: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{field} must be a number")
+    value = float(value)
+    if not math.isfinite(value) or not low <= value <= high:
+        raise ValueError(f"{field} must be between {low:g} and {high:g}")
+    return value
+
+
+def _normalize_hold(raw, ip: str):
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(f"track {ip}: hold must be an object or null")
+    if raw.get("off") is True:
+        return {"off": True}
+    rgb = raw.get("rgb")
+    if not isinstance(rgb, (list, tuple)) or len(rgb) != 3:
+        raise ValueError(f"track {ip}: hold needs three rgb channels")
+    channels = []
+    for value in rgb:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"track {ip}: hold rgb channels must be integers")
+        if not 0 <= value <= 255:
+            raise ValueError(f"track {ip}: hold rgb channels must be 0..255")
+        channels.append(value)
+    if "dim" not in raw:
+        raise ValueError(f"track {ip}: hold needs a dim level")
+    dim = raw["dim"]
+    if isinstance(dim, bool) or not isinstance(dim, int) or not 10 <= dim <= 100:
+        raise ValueError(f"track {ip}: hold dim must be 10..100")
+    return {"rgb": channels, "dim": dim}
+
+
+def _normalize_track(raw, ip: str) -> dict:
+    if not isinstance(raw, dict):
+        raise ValueError(f"track {ip} must be an object")
+    track = {
+        "gain": 1.0,
+        "hue": 0.0,
+        "sat": 1.0,
+        "hold": None,
+        "mute": False,
+        "solo": False,
+        "group": None,
+    }
+    if "gain" in raw:
+        track["gain"] = _mix_number(raw["gain"], f"track {ip}: gain", 0.0, MIX_GAIN_MAX)
+    if "hue" in raw:
+        track["hue"] = (
+            _mix_number(raw["hue"], f"track {ip}: hue", -360.0, 360.0) % 360.0
+        )
+    if "sat" in raw:
+        track["sat"] = _mix_number(raw["sat"], f"track {ip}: sat", 0.0, MIX_SAT_MAX)
+    if "mute" in raw:
+        track["mute"] = _mix_bool(raw["mute"], f"track {ip}: mute")
+    if "solo" in raw:
+        track["solo"] = _mix_bool(raw["solo"], f"track {ip}: solo")
+    if "group" in raw:
+        group = raw["group"]
+        if group is not None and not isinstance(group, str):
+            raise ValueError(f"track {ip}: group must be a name or null")
+        track["group"] = (group or "").strip()[:40] or None
+    if "hold" in raw:
+        track["hold"] = _normalize_hold(raw["hold"], ip)
+    return track
+
+
+def _normalize_group(raw, name: str) -> dict:
+    if not isinstance(raw, dict):
+        raise ValueError(f"group {name} must be an object")
+    group = {"gain": 1.0, "hue": 0.0, "sat": 1.0, "mute": False, "solo": False}
+    if "gain" in raw:
+        group["gain"] = _mix_number(
+            raw["gain"], f"group {name}: gain", 0.0, MIX_GAIN_MAX
+        )
+    if "hue" in raw:
+        group["hue"] = (
+            _mix_number(raw["hue"], f"group {name}: hue", -360.0, 360.0) % 360.0
+        )
+    if "sat" in raw:
+        group["sat"] = _mix_number(raw["sat"], f"group {name}: sat", 0.0, MIX_SAT_MAX)
+    if "mute" in raw:
+        group["mute"] = _mix_bool(raw["mute"], f"group {name}: mute")
+    if "solo" in raw:
+        group["solo"] = _mix_bool(raw["solo"], f"group {name}: solo")
+    return group
+
+
+def _normalize_clip(raw):
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("clip must be an object or null")
+    name = "".join(ch for ch in str(raw.get("name") or "") if ch.isprintable())
+    name = name.strip()[:40]
+    if not name:
+        raise ValueError("clip needs a name")
+    return {"name": name, "native": _mix_bool(raw.get("native", False), "clip native")}
+
+
+def normalize_mix(raw) -> dict:
+    """Validate a whole mix document; raise ValueError on anything unexpected.
+
+    Validation is all-or-nothing on purpose: a partially understood file must
+    never be applied, because half a mix can leave the bulbs on the wrong
+    colour or brightness. Unknown keys are ignored so later stages can extend
+    the document without breaking older syncs.
+    """
+    if not isinstance(raw, dict):
+        raise ValueError("mix must be a JSON object")
+    version = raw.get("version", MIX_VERSION)
+    if version != MIX_VERSION:
+        raise ValueError(f"unsupported mix version {version!r}")
+
+    raw_tracks = raw.get("tracks", {})
+    if not isinstance(raw_tracks, dict):
+        raise ValueError("tracks must be an object")
+    tracks = {}
+    for ip, entry in raw_tracks.items():
+        ip = str(ip)
+        try:
+            ipaddress.IPv4Address(ip)
+        except ValueError:
+            raise ValueError(f"invalid track address {ip!r}") from None
+        tracks[ip] = _normalize_track(entry, ip)
+
+    raw_groups = raw.get("groups", {})
+    if not isinstance(raw_groups, dict):
+        raise ValueError("groups must be an object")
+    groups = {}
+    for name, entry in raw_groups.items():
+        name = str(name).strip()
+        if not name or len(name) > 40:
+            raise ValueError("group names must be 1..40 characters")
+        groups[name] = _normalize_group(entry, name)
+
+    return {
+        "version": MIX_VERSION,
+        "clip": _normalize_clip(raw.get("clip")),
+        "tracks": tracks,
+        "groups": groups,
+    }
+
+
+def read_mix(path: Path) -> dict:
+    with open(path, "r", encoding="utf-8") as handle:
+        return normalize_mix(json.load(handle))
+
+
+def apply_mix(rgb, dimming: float, track, group):
+    """Apply the group bus and the track shaper to one lamp.
+
+    Returns ``(rgb, dimming, silent)``. A hold replaces the source colour and
+    dimming before the bus runs, so a clip enters the track chain like any
+    other colour. Missing track or group means identity. A held-off lamp is
+    reported as silent so the caller sends one power-off and stops.
+    """
+    track = track or {}
+    group = group or {}
+    hold = track.get("hold")
+    if hold:
+        if hold.get("off"):
+            return rgb, dimming, True
+        rgb = tuple(hold["rgb"])
+        dimming = hold["dim"]
+    saturation = float(track.get("sat", 1.0)) * float(group.get("sat", 1.0))
+    hue = float(track.get("hue", 0.0)) + float(group.get("hue", 0.0))
+    gain = float(track.get("gain", 1.0)) * float(group.get("gain", 1.0))
+    if saturation != 1.0:
+        rgb = adjust_color(rgb, saturation, 1.0)
+    if hue:
+        rgb = hue_shift(rgb, hue)
+    dimming = max(10, min(100, int(round(dimming * gain))))
+    return rgb, dimming, False
+
+
+def mix_silenced(track, group, tracks, groups) -> bool:
+    """True when mute or solo keeps this lamp silent."""
+    track = track or {}
+    group = group or {}
+    if track.get("mute") or group.get("mute"):
+        return True
+    if any(entry.get("solo") for entry in tracks.values()) and not track.get("solo"):
+        return True
+    if any(entry.get("solo") for entry in groups.values()) and not group.get("solo"):
+        return True
+    return False
+
+
+class MixOutput:
+    """Apply the bus to one lamp, remembering which lamps are silenced.
+
+    Mute is not gain zero: the lamp gets one power-off and then no further
+    datagrams, and it is re-sent in full when it comes back, so a stale colour
+    never lingers after an unmute.
+    """
+
+    def __init__(self, sender):
+        self.sender = sender
+        self.silenced = set()
+
+    def send(self, ip, rgb, dimming, track, group, tracks, groups) -> bool:
+        rgb, dimming, silent = apply_mix(rgb, dimming, track, group)
+        silent = silent or mix_silenced(track, group, tracks, groups)
+        if silent:
+            if ip not in self.silenced:
+                self.silenced.add(ip)
+                self.sender.set_power(ip, False)
+            return False
+        if ip in self.silenced:
+            self.silenced.discard(ip)
+            self.sender.forget(ip)
+        self.sender.set_color(ip, rgb, dimming)
+        return True
+
+
+class MixBus:
+    """Follow ``runtime/mix.json`` by mtime, keeping the last valid mix.
+
+    Missing file means identity: the sync behaves exactly as it did before the
+    bus existed. A corrupt, partial or invalid file is rejected as a whole and
+    the previous valid mix stays in place, so a bad write can never leave the
+    bulbs half-processed. The panel writes atomically, so a reader never sees a
+    half-written document.
+    """
+
+    def __init__(self, path: Path | None = None):
+        self.path = Path(path) if path else mix_path()
+        self.mix = empty_mix()
+        self._stamp = None
+        self._next = 0.0
+        self._error = None
+        self._loaded = False
+
+    def refresh(self, now: float) -> None:
+        if now < self._next:
+            return
+        self._next = now + MIX_REFRESH
+        try:
+            stat = self.path.stat()
+        except OSError:
+            if self._loaded:
+                self.mix = empty_mix()
+                self._loaded = False
+                self._error = None
+                print(
+                    "mix: file removed, back to the source colours",
+                    file=sys.stderr,
+                )
+            self._stamp = None
+            return
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        if stamp == self._stamp:
+            return
+        try:
+            mix = read_mix(self.path)
+        except (OSError, ValueError) as exc:
+            self._stamp = stamp
+            message = str(exc) or exc.__class__.__name__
+            if message != self._error:
+                self._error = message
+                kept = (
+                    "keeping the last valid mix"
+                    if self._loaded
+                    else "using the source colours"
+                )
+                print(f"warning: mix ignored ({message}); {kept}", file=sys.stderr)
+            return
+        self.mix = mix
+        self._stamp = stamp
+        self._loaded = True
+        self._error = None
 
 
 # --------------------------------------------------------------------------- #
@@ -2333,7 +2639,10 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
         )
     print(f"sampling: {sampling}", file=sys.stderr)
     print(f"state: {state_path}", file=sys.stderr)
+    print(f"mix: {mix_path()}", file=sys.stderr)
 
+    bus = MixBus()
+    mix_out = MixOutput(sender)
     targets = {}
     current = {}
     last_key = None
@@ -2485,14 +2794,23 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
                 # release into almost a second.
                 send_dt = min(0.25, max(0.0, now - last_send))
                 last_send = now
+                bus.refresh(now)
+                tracks = bus.mix["tracks"]
+                groups = bus.mix["groups"]
                 for ip in lights:
                     cur = current.get(ip)
                     if cur is None:
                         continue
-                    sender.set_color(
+                    track = tracks.get(ip)
+                    group = groups.get(track.get("group") or "") if track else None
+                    mix_out.send(
                         ip,
                         (clamp8(cur[0]), clamp8(cur[1]), clamp8(cur[2])),
                         reaction.dimming(ip, base_dimming, now, send_dt),
+                        track,
+                        group,
+                        tracks,
+                        groups,
                     )
 
             if now - last_stats >= 1.0:
