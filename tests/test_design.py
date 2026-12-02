@@ -1,10 +1,11 @@
 """The panel must keep the Ableton-inspired control-surface language.
 
-The shell follows the reviewed mockup in
-``docs/mockups/ableton-restructure/``: a dark neutral rack with an amber value
-colour and a teal signal path. Groups replaced rooms; the EQ, Dynamics and
-Mapper are fixed rack devices in one horizontal chain at the base of the screen,
-and the browser, session board, inspector and mixer all stay on one screen.
+The shell follows the reviewed DAW restructure: a dark neutral rack with an
+amber value colour and a teal signal path. Groups replaced rooms; the permanent
+inspector is gone, so direct control lives in the track popover, the look
+controls live in the Source module, and EQ, Dynamics, Mapper, the group bus and
+the Color Shaper form one horizontal chain above the mixer. The browser,
+session board, chain, mixer and status bar all stay on one screen.
 
 These tests are the contract. They allow a restyle, but not a return to a
 generic card dashboard, a Rooms workflow, or an EQ that only pretends to be
@@ -118,22 +119,27 @@ class TypographyTests(unittest.TestCase):
 
 class ShellTests(unittest.TestCase):
     def test_app_is_a_transport_workspace_device_chain_and_mixer(self):
-        self.assertIn("grid-template-rows: 52px minmax(0, 1fr) 220px 198px", CSS)
-        self.assertIn("grid-template-columns: 248px minmax(0, 1fr) 300px", CSS)
-        for node in ('class="transport"', 'class="workspace"', 'class="devices"', 'class="mixer panel"'):
+        self.assertIn("grid-template-rows: 52px minmax(0, 1fr) 220px 192px 24px", CSS)
+        self.assertIn("grid-template-columns: 248px minmax(0, 1fr)", CSS)
+        for node in ('class="transport"', 'class="workspace"', 'class="devices"', 'class="mixer panel"', 'class="status"'):
             with self.subTest(node=node):
                 self.assertIn(node, HTML)
         self.assertLess(HTML.index('class="transport"'), HTML.index('class="workspace"'))
         self.assertLess(HTML.index('</main>'), HTML.index('class="devices"'))
         self.assertLess(HTML.index('class="devices"'), HTML.index('class="mixer panel"'))
+        self.assertLess(HTML.index('class="mixer panel"'), HTML.index('class="status"'))
 
     def test_device_chain_is_horizontal_at_the_base(self):
         devices = CSS[CSS.index(".devices {"):CSS.index(".device {")]
         self.assertIn("grid-auto-flow: column", devices)
         self.assertIn("overflow-x: auto", devices)
-        self.assertIn("minmax(480px", devices)
+        self.assertIn("minmax(360px", devices)
+        self.assertIn("minmax(420px", devices)
         self.assertNotIn("grid-template-rows: 238px", devices)
         self.assertIn("grid-template-rows: minmax(0, 1fr)", CSS)
+        for device in ("sourceDevice", "eqDevice", "compDevice", "mapperDevice", "groupDevice", "shaperDevice"):
+            with self.subTest(device=device):
+                self.assertIn(f'id="{device}"', HTML)
 
     def test_transport_has_stop_play_media_and_perf(self):
         for control in (
@@ -156,25 +162,25 @@ class ShellTests(unittest.TestCase):
         self.assertIn('title="Start sync"', HTML)
         self.assertLess(HTML.index('id="stopBtn"'), HTML.index('id="playBtn"'))
 
-    def test_browser_has_four_tabs_and_a_search_field(self):
-        for tab in ("lights", "groups", "scenes", "colors"):
+    def test_browser_has_three_tabs_and_a_search_field(self):
+        for tab in ("lights", "groups", "devices"):
             with self.subTest(tab=tab):
                 self.assertIn(f'data-tab="{tab}"', HTML)
                 self.assertIn(f'data-panel="{tab}"', HTML)
         for control in ("search", "scanBtn", "browseBtn", "browserClose", "browserCount"):
             with self.subTest(control=control):
                 self.assertIn(f'id="{control}"', HTML)
-        self.assertIn("Search lights, groups, scenes", HTML)
+        self.assertIn("Search lights, groups, devices", HTML)
 
-    def test_session_board_is_scenes_by_groups_by_bulbs(self):
+    def test_session_board_is_scenes_by_groups_by_tracks(self):
         for control in ("sceneBoard", "sceneStatus", "captureSceneBtn", "stopScenes"):
             with self.subTest(control=control):
                 self.assertIn(f'id="{control}"', HTML)
         board = JS[JS.index("function renderSessionBoard"):JS.index("function applyScene")]
-        for token in ("group-head", "group-clip", "scene-cell name", "GRP"):
+        for token in ("group-head", "group-clip", "scene-cell name", "GRP", "stop-clip"):
             with self.subTest(token=token):
                 self.assertIn(token, board)
-        self.assertIn("scenes × groups × bulbs", HTML)
+        self.assertIn("scenes × groups × tracks", HTML)
 
     def test_device_rack_is_eq_comp_mapper_in_order(self):
         order = [
@@ -204,21 +210,12 @@ class ShellTests(unittest.TestCase):
         mixer = HTML[HTML.index('class="mixer panel"'):]
         self.assertNotIn("EQ → COMP → MAPPER", mixer)
 
-    def test_inspector_keeps_bulb_look_and_activity(self):
-        self.assertIn('class="panel bulb-panel"', HTML)
-        self.assertIn('class="panel look-panel"', HTML)
-        self.assertIn('class="panel perf-panel"', HTML)
+    def test_track_popover_source_and_activity_own_the_controls(self):
         for control in (
-            "bulbName",
-            "bulbMeta",
-            "bulbSwatch",
-            "bulbPowerState",
-            "bulbDim",
-            "bulbZone",
-            "bulbGroupSelect",
-            "bulbEnabled",
-            "bulbForget",
-            "identify",
+            "trackPopover",
+            "trackPopoverTitle",
+            "sourceDevice",
+            "mediaInput",
             "reactionSelect",
             "strength",
             "autoLux",
@@ -237,8 +234,18 @@ class ShellTests(unittest.TestCase):
         ):
             with self.subTest(control=control):
                 self.assertIn(f'id="{control}"', HTML)
-        self.assertLess(HTML.index('class="panel bulb-panel"'), HTML.index('class="panel look-panel"'))
-        self.assertLess(HTML.index('class="panel look-panel"'), HTML.index('class="panel perf-panel"'))
+        # The permanent inspector is gone: the look controls live in Source
+        # and the direct controls live in the per-track popover.
+        self.assertNotIn('class="inspector"', HTML)
+        self.assertNotIn('class="panel bulb-panel"', HTML)
+        popover = HTML[HTML.index('id="trackPopover"'):HTML.index('class="offline-banner')]
+        for control in ("controlTargetSelect", "manualColor", "manualPower", "enableAllBtn"):
+            with self.subTest(control=control):
+                self.assertIn(f'id="{control}"', popover)
+        source = HTML[HTML.index('id="sourceDevice"'):HTML.index('id="eqDevice"')]
+        for control in ("strength", "autoLux", "colorMode", "palette", "whiteLeds", "brightness", "vibrance", "dryRun"):
+            with self.subTest(control=control):
+                self.assertIn(f'id="{control}"', source)
 
     def test_mixer_has_group_channels_and_a_master(self):
         for control in (
@@ -249,7 +256,7 @@ class ShellTests(unittest.TestCase):
         ):
             with self.subTest(control=control):
                 self.assertIn(f'id="{control}"', HTML)
-        self.assertIn("group level × bulb level", HTML)
+        self.assertIn("group trim × track level × master", HTML)
         # The quick mix widgets duplicated the mixer and the session board.
         self.assertNotIn("quickGroups", HTML)
         self.assertNotIn("quickScenes", HTML)
@@ -262,9 +269,9 @@ class ShellTests(unittest.TestCase):
         self.assertIn('id="inCrest"', HTML)
         spec = JS[JS.index("function updateSpec"):JS.index("function renderLog")]
         self.assertIn("state.meter.bands", spec)
-        self.assertIn("channel group", JS)
+        self.assertIn('"channel group"', JS)
         self.assertIn('"channel child"', JS)
-        master = CSS[CSS.index(".master {"):CSS.index("}", CSS.index(".master {"))]
+        master = CSS[CSS.index("\n.master {"):CSS.index("}", CSS.index("\n.master {"))]
         self.assertIn("margin-left: auto", master)
 
 
@@ -284,7 +291,6 @@ class RestoredControlTests(unittest.TestCase):
             "applyWizBtn",
             "enableAllBtn",
             "enableNoneBtn",
-            "includedCount",
         ):
             with self.subTest(control=control):
                 self.assertIn(f'id="{control}"', HTML)
@@ -299,16 +305,16 @@ class RestoredControlTests(unittest.TestCase):
         self.assertIn("function setAllEnabled", JS)
         self.assertIn("All bulbs included", JS)
 
-    def test_inspector_owns_direct_color_and_power(self):
-        # The separate Manual strip is gone: the bulb panel keeps the selected
-        # bulb's state and owns the direct controls, so nothing is repeated.
+    def test_track_popover_owns_direct_color_and_power(self):
+        # The permanent inspector is gone: the selected track keeps its direct
+        # controls in the popover, so nothing is repeated.
         self.assertNotIn('class="manual panel"', HTML)
         self.assertNotIn('id="bulbColorInput"', HTML)
         self.assertNotIn('id="bulbPower"', HTML)
-        self.assertIn('id="bulbPowerState"', HTML)
+        self.assertNotIn('id="bulbPowerState"', HTML)
         self.assertIn('id="manualColor"', HTML)
         self.assertIn('id="manualPower"', HTML)
-        panel = HTML[HTML.index('id="bulbPanel"'):HTML.index('class="panel look-panel"')]
+        panel = HTML[HTML.index('id="trackPopover"'):HTML.index('class="offline-banner')]
         for control in ("controlTargetSelect", "manualColor", "whiteTemp", "wizScene", "enableAllBtn"):
             with self.subTest(control=control):
                 self.assertIn(f'id="{control}"', panel)
@@ -367,7 +373,7 @@ class RestoredControlTests(unittest.TestCase):
         self.assertIn("function renderLog", JS)
         self.assertIn("session?.log", JS)
 
-    def test_inspector_reports_metered_watts(self):
+    def test_track_popover_reports_metered_watts(self):
         self.assertIn('id="bulbWatts"', HTML)
         self.assertIn("Number.isFinite(watts)", JS)
         self.assertIn("${round1(watts)} W", JS)
@@ -411,9 +417,9 @@ class GroupTests(unittest.TestCase):
             with self.subTest(function=function):
                 self.assertIn(f"function {function}", JS)
 
-    def test_group_dim_multiplies_the_bulb_dim(self):
-        self.assertIn("/ 100", JS)
-        self.assertIn("group dim multiplies the bulb dim", HTML)
+    def test_group_bus_multiplies_the_track_level(self):
+        self.assertIn("function groupBus", JS)
+        self.assertIn("function groupAudible", JS)
         self.assertIn("function baseDim", JS)
         self.assertIn("function effectiveDim", JS)
         self.assertIn("group_dims", JS)
@@ -421,6 +427,10 @@ class GroupTests(unittest.TestCase):
         self.assertIn('data-group-dim', JS)
         self.assertIn('data-group-val', JS)
         self.assertIn("setGroupDim", JS)
+        # The group fader writes the bus and the legacy config together.
+        self.assertIn("/api/mix", JS)
+        self.assertIn("gain: dim / 100", JS)
+        self.assertIn("group bus multiplies the bulb level", HTML)
 
     def test_group_config_is_backward_compatible(self):
         self.assertIn("def set_group", WEBUI)
@@ -434,7 +444,8 @@ class GroupTests(unittest.TestCase):
         self.assertIn('target.startswith("group:")', WEBUI)
         self.assertIn("members = set(self.config[\"groups\"].get(group_name, []))", WEBUI)
         self.assertIn('group:${group.name}', JS)
-        self.assertIn("data-scene-target", JS)
+        self.assertIn("launch.dataset.sceneTarget", JS)
+        self.assertIn("clip.dataset.sceneTarget", JS)
 
 
 class EqTests(unittest.TestCase):
@@ -627,9 +638,9 @@ class KeyboardFocusTests(unittest.TestCase):
     def test_browser_tabs_follow_the_tablist_pattern(self):
         self.assertIn('role="tablist"', HTML)
         self.assertIn('aria-label="Browser sections"', HTML)
-        self.assertEqual(HTML.count('role="tab"'), 4)
-        self.assertEqual(HTML.count('role="tabpanel"'), 4)
-        for tab in ("lights", "groups", "scenes", "colors"):
+        self.assertEqual(HTML.count('role="tab"'), 3)
+        self.assertEqual(HTML.count('role="tabpanel"'), 3)
+        for tab in ("lights", "groups", "devices"):
             with self.subTest(tab=tab):
                 self.assertIn(f'id="tab-{tab}"', HTML)
                 self.assertIn(f'aria-controls="panel-{tab}"', HTML)
@@ -646,7 +657,7 @@ class KeyboardFocusTests(unittest.TestCase):
 
     def test_every_form_control_has_a_name(self):
         for control, label in (
-            ("search", "Search lights, groups and scenes"),
+            ("search", "Search lights, groups and devices"),
             ("bulbDim", "Bulb dimming"),
             ("strength", "Reaction strength"),
             ("reactionSelect", "Reaction"),
@@ -713,18 +724,14 @@ class ResponsiveTests(unittest.TestCase):
         self.assertIn("overflow: hidden", body)
         self.assertIn("@media (min-width: 1181px) and (max-height: 1000px)", CSS)
 
-    def test_wide_inspector_gives_look_its_full_height(self):
-        start = CSS.index("@media (min-width: 1600px)")
-        block = CSS[start:CSS.index("@media (min-width: 1181px)", start)]
-        self.assertIn("grid-template-columns: 248px minmax(0, 1fr) 620px", block)
-        self.assertIn('"look bulb"', block)
-        self.assertIn('"look perf"', block)
-        self.assertIn(".inspector > .look-panel { grid-area: look; }", block)
-        self.assertIn(".look-panel { min-height: 0; }", block)
-        # A short viewport compacts the Look rows so its body still fits.
-        self.assertIn("@media (min-width: 1600px) and (max-height: 1000px)", CSS)
-        self.assertIn("grid-template-rows: auto minmax(0, 1fr)", CSS)
-        self.assertIn(".look-row { padding: 4px 0; }", CSS)
+    def test_short_desktop_compacts_the_mixer_before_the_session(self):
+        self.assertIn("@media (min-width: 1181px) and (max-height: 1000px)", CSS)
+        self.assertIn("grid-template-rows: 52px minmax(0, 1fr) 208px 172px 24px", CSS)
+        self.assertIn("@media (min-width: 1181px) and (max-height: 820px)", CSS)
+        self.assertIn("grid-template-rows: 48px minmax(0, 1fr) 190px 150px 22px", CSS)
+        # The Session keeps the flexible row in every desktop band; only the
+        # chain, the mixer and the status bar give up pixels.
+        self.assertIn("grid-template-rows: 52px minmax(0, 1fr) 220px 192px 24px", CSS)
 
     def test_mid_width_turns_the_browser_into_a_drawer(self):
         block = CSS[CSS.index("@media (max-width: 1180px)"):CSS.index("@media (max-width: 720px)")]
@@ -733,7 +740,7 @@ class ResponsiveTests(unittest.TestCase):
         self.assertIn("transform: translateX(-105%)", block)
         self.assertIn(".browser.open { transform: none; }", block)
         self.assertIn("#browseBtn { display: grid; }", block)
-        self.assertIn("body { overflow: auto; }", block)
+        self.assertIn("body { overflow: hidden; }", block)
 
     def test_reduced_motion_is_respected(self):
         block = CSS[CSS.index("@media (prefers-reduced-motion: reduce)"):]
@@ -743,10 +750,11 @@ class ResponsiveTests(unittest.TestCase):
     def test_mobile_reflows_the_rack_and_mixer(self):
         block = CSS[CSS.index("@media (max-width: 720px)"):]
         self.assertIn(".devices { display: flex;", block)
-        self.assertIn(".device { flex: 0 0 320px; height: 220px;", block)
+        self.assertIn(".device { flex: 0 0 320px;", block)
         self.assertIn(".eq-device { flex-basis: 520px; }", block)
-        self.assertIn(".inspector { display: block; }", block)
+        self.assertIn(".group-device, .shaper-device { flex-basis: 300px; }", block)
         self.assertIn(".channel { width: 88px;", block)
+        self.assertNotIn(".inspector { display: block; }", block)
 
 
 class ActivityTests(unittest.TestCase):

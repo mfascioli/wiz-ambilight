@@ -104,10 +104,14 @@
   const state = {
     snapshot: null,
     selectedIp: null,
+    selectedGroup: null,
+    lightFilter: "all",
+    popoverIp: null,
+    shaperMode: "follow",
     online: true,
     busy: false,
     groupUi: loadJson(GROUP_UI_KEY, {}),
-    scene: { playing: null, groups: {} },
+    scene: { playing: null, groups: {}, tracks: {} },
     eq: {
       bands: [],
       selected: 0,
@@ -123,8 +127,6 @@
     comp: { ...COMP_DEFAULTS },
     control: { temp: 3000, speed: 100, target: "" },
     meter: { at: 0, active: false, db: null, rms: null, peak: null, bands: [] },
-    bulbSolo: new Set(),
-    bulbMute: new Set(),
     perf: [],
     perfAt: 0,
     dialogs: { group: null, scene: null },
@@ -192,6 +194,12 @@
     if (!state.selectedIp || !data.lights.some((light) => light.ip === state.selectedIp)) {
       state.selectedIp = data.lights[0]?.ip || null;
     }
+    if (state.popoverIp && !data.lights.some((light) => light.ip === state.popoverIp)) {
+      state.popoverIp = null;
+    }
+    if (state.selectedGroup && !data.config.groups?.[state.selectedGroup]) {
+      state.selectedGroup = null;
+    }
     syncEqFromSnapshot();
     syncCompFromSnapshot();
     renderAll();
@@ -215,16 +223,55 @@
     return lightByIp(state.selectedIp) || lights()[0] || null;
   }
 
+  function mix() {
+    return state.snapshot?.mix || { clip: null, groups: {} };
+  }
+
+  function tracks() {
+    return state.snapshot?.tracks || [];
+  }
+
+  function trackByIp(ip) {
+    return tracks().find((track) => track.ip === ip) || null;
+  }
+
+  function groupBus(name) {
+    return (mix().groups || {})[name] || {};
+  }
+
+  function held(ip) {
+    return Boolean(trackByIp(ip)?.hold);
+  }
+
+  function hexToRgb(value) {
+    const text = String(value || "").replace("#", "");
+    if (!/^[0-9a-fA-F]{6}$/.test(text)) return [255, 255, 255];
+    return [0, 2, 4].map((offset) => parseInt(text.slice(offset, offset + 2), 16));
+  }
+
   function groups() {
     const cfg = config();
     const colors = cfg.group_colors || {};
     const dims = cfg.group_dims || {};
-    return Object.entries(cfg.groups || {}).map(([name, ips], index) => ({
-      name,
-      ips: Array.isArray(ips) ? ips : [],
-      color: hex(colors[name], GROUP_COLORS[index % GROUP_COLORS.length]),
-      dim: clamp(Number(dims[name] ?? 100), 0, 100),
-    }));
+    return Object.entries(cfg.groups || {}).map(([name, ips], index) => {
+      const bus = groupBus(name);
+      // A missing bus entry keeps the previous config trim, so an install
+      // without mix.json behaves exactly as before Stage 0.
+      const trim = Number.isFinite(Number(bus.gain))
+        ? clamp(Number(bus.gain) * 100, 0, 200)
+        : clamp(Number(dims[name] ?? 100), 0, 100);
+      return {
+        name,
+        ips: Array.isArray(ips) ? ips : [],
+        color: hex(colors[name], GROUP_COLORS[index % GROUP_COLORS.length]),
+        dim: Math.round(clamp(trim, 0, 100)),
+        gain: Number.isFinite(Number(bus.gain)) ? clamp(Number(bus.gain), 0, 2) : clamp(Number(dims[name] ?? 100) / 100, 0, 2),
+        mute: Boolean(bus.mute),
+        solo: Boolean(bus.solo),
+        hue: Number(bus.hue) || 0,
+        sat: Number.isFinite(Number(bus.sat)) ? Number(bus.sat) : 1,
+      };
+    });
   }
 
   function groupByName(name) {
@@ -278,13 +325,14 @@
   }
 
   function anySolo() {
-    return groups().some((group) => groupUi(group.name).solo);
+    return groups().some((group) => group.solo);
   }
 
   function groupAudible(name) {
     const flags = groupUi(name);
-    if (!flags.on || flags.mute) return false;
-    if (anySolo()) return flags.solo;
+    if (!flags.on) return false;
+    if (groupBus(name).mute) return false;
+    if (anySolo()) return Boolean(groupBus(name).solo);
     return true;
   }
 
@@ -432,12 +480,13 @@
     renderTransport();
     renderBrowserLights();
     renderGroupList();
-    renderSceneList();
-    renderColorList();
+    renderDevicesTab();
     renderControl();
     renderSessionBoard();
-    renderInspector();
-    renderLook();
+    renderSource();
+    renderTrackPopover();
+    renderGroupBus();
+    renderShaper();
     renderChannels();
     renderEqBands();
     renderEqControls();
@@ -456,8 +505,14 @@
     const snapshot = state.snapshot;
     const running = Boolean(snapshot.session?.running);
     const cfg = config();
+    const reaction = (snapshot.reactions || []).find((item) => item.id === cfg.react);
+    const group = reaction?.group || (reaction?.audio ? "audio" : "video");
+    const isVideo = group === "video";
+    const app = document.querySelector(".app");
+    if (app) app.classList.toggle("video-mode", isVideo);
     setText($("subtitle"), `local control panel · v${snapshot.version || "—"}`);
     setText($("versionBadge"), `v${snapshot.version || "—"}`);
+    setText($("statusVersion"), `v${snapshot.version || "—"}`);
     $("demoBadge").classList.toggle("hidden", !snapshot.demo);
     $("syncState").classList.toggle("live", running);
     setText($("syncLabel"), running ? "SYNC LIVE" : "STOPPED");
@@ -466,25 +521,44 @@
     $("playBtn").classList.toggle("active", running);
     $("stopBtn").classList.toggle("active", !running);
     $("statusDot").classList.toggle("crazy", Boolean(snapshot.crazy?.active));
+    setText($("modeChip"), isVideo ? "VIDEO" : "AUDIO");
+    const online = lights().filter((light) => light.online).length;
+    setText($("onlineChip"), `${online} / ${lights().length} online`);
+    fillSelect(
+      $("reactionSelect"),
+      (snapshot.reactions || []).map((item) => [item.id, `${item.group.toUpperCase()} · ${item.label}`]),
+      cfg.react,
+    );
+    if (document.activeElement !== $("modeSelect")) $("modeSelect").value = cfg.mode === "launch" ? "launch" : "attach";
     const mode = String(cfg.mode || "attach").toUpperCase();
     const media = String(cfg.media || "").split("/").filter(Boolean).pop() || "";
-    const scene = state.scene.playing !== null ? snapshot.scenes?.[state.scene.playing]?.name : null;
+    const clip = mix().clip;
     let name;
     if (mode === "LAUNCH") {
       name = media || "Choose a video file";
     } else {
       name = media ? `attach · ${media}` : "attach · mpv is the source";
     }
-    if (scene) name += ` · scene: ${scene}`;
+    if (clip?.name) name += ` · clip: ${clip.name}`;
     setText($("mediaName"), name);
     setText($("networkText"), (snapshot.network || []).join(" · ") || "no network");
   }
 
   function updateTransportPerf() {
     const res = state.snapshot?.resources || {};
+    const cfg = config();
+    const running = Boolean(state.snapshot?.session?.running);
     setText($("cpuVal"), Number.isFinite(res.cpu) ? `${round1(res.cpu)}%` : "—");
     setText($("ramVal"), Number.isFinite(res.ram_mb) ? `${Math.round(res.ram_mb)} MB` : "—");
     setText($("udpVal"), Number.isFinite(res.udp_kbps) ? `${round1(res.udp_kbps)} KB/s` : "—");
+    setText($("statusRun"), running ? "RUNNING" : "STOPPED");
+    const run = $("statusBar")?.querySelector(".st-run");
+    if (run) run.classList.toggle("live", running);
+    const out = clamp(Math.round(Number(cfg.sampling_fps) || 15), 1, 30);
+    const fps = Number.isFinite(res.capture_fps) ? `${round1(res.capture_fps)} fps in` : "— fps in";
+    setText($("statusRate"), `${out} Hz out · ${fps}`);
+    const reachable = lights().filter((light) => light.online).length;
+    setText($("statusReach"), `${reachable} / ${lights().length} reachable`);
   }
 
   // --------------------------------------------------------------- browser
@@ -496,7 +570,7 @@
     for (const group of uiGroups()) {
       const ui = group.ui;
       rows.push(
-        `<button class="group-row" data-group="${esc(group.name)}" data-toggle-group="1" data-c="${group.color}" aria-expanded="${!ui.collapsed}" title="${esc(group.name)} group — click to ${ui.collapsed ? "expand" : "collapse"}">
+        `<button class="group-row${state.selectedGroup === group.name ? " selected" : ""}" data-group="${esc(group.name)}" data-toggle-group="1" data-c="${group.color}" aria-expanded="${!ui.collapsed}" title="${esc(group.name)} group — click to select, use the fold to ${ui.collapsed ? "expand" : "collapse"}">
           <span class="fold">${ui.collapsed ? "▸" : "▾"}</span>
           <span class="dot"></span>
           <span class="gname">${esc(group.name)}</span>
@@ -516,6 +590,7 @@
       groups: uiGroups().map((group) => [group.name, group.color, group.ui.collapsed, group.ips, group.dim]),
       rest: ungrouped().map((light) => [light.ip, light.name || light.ip, light.zone || "auto", light.enabled, light.state, light.online]),
       selected: state.selectedIp,
+      selectedGroup: state.selectedGroup,
     });
     const mounted = mountHTML(root, rows.join("") || '<div class="empty">No bulbs yet. <b>Scan network</b> to find them.</div>', key);
     if (!mounted) {
@@ -527,6 +602,9 @@
     const online = lights().filter((light) => light.online).length;
     setText($("browserCount"), `${online} / ${lights().length} online`);
     setText($("enabledCount"), String(lights().filter((light) => light.enabled).length));
+    setText($("filterAll"), String(lights().length));
+    setText($("filterOnline"), String(online));
+    setText($("filterUngrouped"), String(ungrouped().length));
     filterLights();
     paintColors(root);
   }
@@ -542,28 +620,38 @@
         <span class="text"><span class="name">${esc(light.name || light.ip)}</span><span class="meta">${esc(light.ip)} · ${esc(light.zone || "auto")}${esc(suffix)} · ${stateText}</span></span>
       </button>
       <span class="mini-meter"><i data-meter-ip="${esc(light.ip)}"></i></span>
+      <button class="track-menu" data-track-menu="${esc(light.ip)}" title="Track details, zone and hardware" aria-label="Track details for ${esc(light.name || light.ip)}">⋯</button>
       <button class="power ${light.state ? "on" : ""}" data-power-ip="${esc(light.ip)}" aria-label="Power ${esc(light.name || light.ip)}" aria-pressed="${Boolean(light.state)}"><i></i></button>
     </div>`;
   }
 
   function filterLights() {
     const query = ($("search").value || "").trim().toLowerCase();
+    const filter = state.lightFilter || "all";
+    const matches = (light, group) => {
+      if (!light) return false;
+      const hay = `${light.name} ${light.ip} ${light.zone} ${group ? group.name : ""}`.toLowerCase();
+      if (query && !hay.includes(query)) return false;
+      if (filter === "online" && !light.online) return false;
+      if (filter === "ungrouped" && group) return false;
+      return true;
+    };
     document.querySelectorAll(".light-row").forEach((row) => {
       const light = lightByIp(row.dataset.ip);
-      if (!light) return;
-      const group = groupOfIp(light.ip);
-      const hay = `${light.name} ${light.ip} ${light.zone} ${group ? group.name : ""}`.toLowerCase();
-      row.classList.toggle("hidden", Boolean(query) && !hay.includes(query));
+      row.classList.toggle("hidden", !matches(light, groupOfIp(light?.ip)));
     });
     document.querySelectorAll(".group-row").forEach((row) => {
       const group = groupByName(row.dataset.group);
       if (!group) return;
-      const match = !query || group.ips.some((ip) => {
-        const light = lightByIp(ip);
-        return light && `${light.name} ${light.ip} ${light.zone} ${group.name}`.toLowerCase().includes(query);
-      });
-      row.classList.toggle("hidden", !match);
+      const show = filter !== "ungrouped" && group.ips.some((ip) => matches(lightByIp(ip), group));
+      row.classList.toggle("hidden", !show);
     });
+    const filters = $("lightFilters");
+    if (filters) {
+      filters.querySelectorAll("[data-light-filter]").forEach((button) => {
+        button.classList.toggle("on", button.dataset.lightFilter === filter);
+      });
+    }
   }
 
   function renderGroupList() {
@@ -577,7 +665,7 @@
       const html = list.map((group) => {
         const ui = group.ui;
         const members = group.ips.map((ip) => lightByIp(ip)).filter(Boolean);
-        return `<div class="group-card${ui.collapsed ? " collapsed" : ""}" data-group="${esc(group.name)}" data-c="${group.color}">
+        return `<div class="group-card${ui.collapsed ? " collapsed" : ""}${state.selectedGroup === group.name ? " selected" : ""}" data-group="${esc(group.name)}" data-group-select="${esc(group.name)}" data-c="${group.color}">
           <div class="gc-head">
             <button class="gc-fold" data-group-fold="${esc(group.name)}" aria-expanded="${!ui.collapsed}" title="Collapse group" aria-label="${ui.collapsed ? "Expand" : "Collapse"} ${esc(group.name)}">${ui.collapsed ? "▸" : "▾"}</button>
             <span class="dot"></span>
@@ -591,14 +679,15 @@
             ${members.map((light) => `<button data-select-ip="${esc(light.ip)}"><i data-c="${colorOf(light)}"></i>${esc(light.name || light.ip)}</button>`).join("") || '<span class="sub">empty group</span>'}
           </div>
           <div class="gc-btns">
-            <button data-group-solo="${esc(group.name)}" class="${ui.solo ? "on" : ""}" aria-pressed="${ui.solo}">Solo</button>
-            <button data-group-mute="${esc(group.name)}" class="${ui.mute ? "on" : ""}" aria-pressed="${ui.mute}">Mute</button>
+            <button data-group-solo="${esc(group.name)}" class="${group.solo ? "on" : ""}" aria-pressed="${group.solo}">Solo</button>
+            <button data-group-mute="${esc(group.name)}" class="${group.mute ? "on" : ""}" aria-pressed="${group.mute}">Mute</button>
             <button data-group-edit="${esc(group.name)}">Edit</button>
           </div>
         </div>`;
       }).join("");
       const key = JSON.stringify({
-        groups: list.map((group) => [group.name, group.color, group.ui.collapsed, group.ips, group.dim, group.ui.on, group.ui.solo, group.ui.mute]),
+        selected: state.selectedGroup,
+        groups: list.map((group) => [group.name, group.color, group.ui.collapsed, group.ips, group.dim, group.ui.on, group.solo, group.mute]),
         members: list.map((group) => group.ips.map((ip) => {
           const light = lightByIp(ip);
           return light ? [light.ip, light.name || light.ip] : null;
@@ -614,44 +703,61 @@
     paintColors();
   }
 
-  function sceneEntries() {
-    return state.snapshot?.scenes || [];
+  function reactionInfo() {
+    const cfg = config();
+    return (state.snapshot?.reactions || []).find((item) => item.id === cfg.react) || null;
   }
 
-  function renderSceneList() {
-    const root = $("sceneList");
-    const scenes = sceneEntries();
-    setText($("sceneCount"), String(scenes.length));
-    if (!scenes.length) {
-      mountHTML(root, '<div class="empty">No scenes stored. <b>Capture</b> what the bulbs show right now.</div>', "empty");
-      paintColors(root);
+  function isVideoMode() {
+    const reaction = reactionInfo();
+    return (reaction?.group || (reaction?.audio ? "audio" : "video")) === "video";
+  }
+
+  function renderDevicesTab() {
+    const isVideo = isVideoMode();
+    const rows = [
+      ["sourceDevice", "00", "SOURCE", "GLOBAL"],
+      ["eqDevice", "01", "EQ", isVideo ? "AUDIO ONLY" : "SHARED"],
+      ["compDevice", "02", "DYNAMICS", isVideo ? "AUDIO ONLY" : "SHARED"],
+      ["mapperDevice", "03", "MAPPER", "SHARED"],
+    ];
+    const root = $("deviceList");
+    if (root) {
+      const html = rows.map(([id, index, name, scope]) =>
+        `<button class="device-row" data-device-jump="${id}" title="Show ${esc(name)} in the chain">
+          <span class="idx">${index}</span><span>${esc(name)}</span>
+          <span class="scope-tag">${esc(scope)}</span>
+        </button>`).join("");
+      mountHTML(root, html, JSON.stringify(rows));
+    }
+    const hardware = $("hardwareList");
+    setText($("hardwareCount"), String(lights().length));
+    if (!hardware) return;
+    const list = lights();
+    if (!list.length) {
+      mountHTML(hardware, '<div class="empty">No bulbs yet. <b>Scan network</b> to find them.</div>', "empty");
       return;
     }
-    const html = scenes.map((scene) => `<div class="scene-chip" data-scene-row="${esc(scene.name)}">
-      <button class="ghost" data-scene-apply="${esc(scene.name)}" data-scene-target="all" class="scene-launch">▶ ${esc(scene.name)}</button>
-      <span class="sub">${scene.count} ${scene.count === 1 ? "bulb" : "bulbs"}</span>
-      <button class="ghost" data-scene-delete="${esc(scene.name)}" title="Delete scene">×</button>
-    </div>`).join("");
-    mountHTML(root, html, JSON.stringify(scenes.map((scene) => [scene.name, scene.count])));
-    paintColors(root);
+    const html = list.map((light) => {
+      const watts = Number(light.power);
+      const meta = [
+        light.online ? "online" : "offline",
+        light.model ? light.model.split("_")[0] : "",
+        light.firmware ? `fw ${light.firmware}` : "",
+        Number.isFinite(watts) ? `${round1(watts)} W` : "",
+      ].filter(Boolean).join(" · ");
+      return `<button class="hw-row${light.online ? "" : " off"}" data-track-menu="${esc(light.ip)}" title="Open ${esc(light.name || light.ip)}">
+        <span class="dot" data-c="${colorOf(light)}"></span>
+        <span class="hw-name">${esc(light.name || light.ip)}</span>
+        <span class="hw-meta">${esc(meta)}</span>
+      </button>`;
+    }).join("");
+    mountHTML(hardware, html, JSON.stringify(list.map((light) => [light.ip, light.name, light.online, light.model, light.firmware, light.power])));
+    paintColors(hardware);
   }
 
-  function renderColorList() {
-    const root = $("colorList");
-    const colors = (config().colors || []).map((item) => (typeof item === "string" ? { hex: item, brightness: 100 } : item));
-    setText($("colorCount"), String(colors.length));
-    const html = colors.map((item) => `<i data-color="${esc(item.hex)}" data-brightness="${Number(item.brightness) || 100}" class="color-chip-lg" data-c="${hex(item.hex, "#888")}" title="${esc(item.hex)} · ${Number(item.brightness) || 100}% — click to send, Alt-click to remove"></i>`).join("") ||
-      '<span class="sub">No saved colors yet.</span>';
-    mountHTML(root, html, JSON.stringify(colors.map((item) => [item.hex, item.brightness])));
-    const manual = $("manualColors");
-    if (manual) {
-      const quick = colors.slice(0, 8).map((item) => `<button type="button" class="manual-swatch" data-manual-color="${esc(item.hex)}" data-c="${hex(item.hex, "#888")}" aria-label="Send ${esc(item.hex)} to the selected target" title="${esc(item.hex)}"></button>`).join("");
-      if (mountHTML(manual, quick, JSON.stringify(colors.map((item) => item.hex)))) paintColors(manual);
-      const swatchRow = $("manualSwatchRow");
-      if (swatchRow) swatchRow.classList.toggle("hidden", colors.length === 0);
-    }
-    renderPalette();
-    paintColors(root);
+  function sceneEntries() {
+    return state.snapshot?.scenes || [];
   }
 
   function renderPalette() {
@@ -662,9 +768,25 @@
     if (mountHTML($("palette"), html, key)) paintColors($("palette"));
   }
 
+  function savedColors() {
+    return (config().colors || []).map((item) => (typeof item === "string" ? { hex: item, brightness: 100 } : item));
+  }
+
+  function renderTrackColors() {
+    const colors = savedColors();
+    const root = $("manualColors");
+    if (root) {
+      const quick = colors.slice(0, 8).map((item) => `<button type="button" class="manual-swatch" data-manual-color="${esc(item.hex)}" data-c="${hex(item.hex, "#888")}" aria-label="Send ${esc(item.hex)} to the selected target" title="${esc(item.hex)}"></button>`).join("");
+      if (mountHTML(root, quick, JSON.stringify(colors.map((item) => item.hex)))) paintColors(root);
+    }
+    const row = $("manualSwatchRow");
+    if (row) row.classList.toggle("hidden", colors.length === 0);
+  }
+
   function renderControl() {
     const target = controlTarget();
     state.control.target = target;
+    const popoverLight = lightByIp(state.popoverIp) || selectedLight();
     const targetOptions = [
       ["all", "All bulbs"],
       ...groups().map((group) => [`group:${group.name}`, `${group.name} · ${group.ips.length}`]),
@@ -685,10 +807,9 @@
     if (document.activeElement !== $("wizSpeed")) $("wizSpeed").value = String(state.control.speed);
     setText($("wizSpeedOut"), $("wizSpeed").value);
     $("applyWizBtn").disabled = !chosen;
-    setText($("includedCount"), `${lights().filter((item) => item.enabled).length} / ${lights().length} included`);
-    // The Inspector's direct controls mirror the chosen target: its first lit
-    // bulb supplies the swatch and the picker, while the power lamp follows the
-    // whole target.
+    renderTrackColors();
+    // The popover mirrors the chosen target: its first lit bulb supplies the
+    // swatch and the picker, while the power lamp follows the whole target.
     const targetLights = controlTargetLights();
     const anyOn = targetLights.some((item) => item.state);
     const lead = targetLights.find((item) => item.state) || targetLights[0] || null;
@@ -701,6 +822,61 @@
       $("manualPower").classList.toggle("on", anyOn);
       setAttr($("manualPower"), "aria-pressed", String(anyOn));
     }
+    const selected = popoverLight;
+    setText($("trackPopoverTitle"), selected ? (selected.name || selected.ip) : "No bulb");
+    renderTrackDetails(selected);
+  }
+
+  function renderTrackDetails(light) {
+    const root = $("trackPopover");
+    if (!root) return;
+    if (!light) {
+      setText($("bulbRssi"), "RSSI —");
+      setText($("bulbFw"), "FW —");
+      setText($("bulbWatts"), "—");
+      setText($("bulbModel"), "—");
+      if ($("bulbGroupSelect")) {
+        $("bulbGroupSelect").innerHTML = '<option value="">No group</option>';
+        $("bulbGroupSelect").dataset.sig = "";
+        $("bulbGroupSelect").disabled = true;
+      }
+      if ($("bulbEnabled")) $("bulbEnabled").checked = false;
+      if ($("bulbZone")) $("bulbZone").innerHTML = '<option>auto</option>';
+      if ($("bulbForget")) $("bulbForget").disabled = true;
+      return;
+    }
+    if ($("bulbForget")) $("bulbForget").disabled = false;
+    const group = groupOfIp(light.ip);
+    const groupSelect = $("bulbGroupSelect");
+    if (groupSelect) {
+      const groupSig = `${group ? group.name : ""}|${groups().map((item) => item.name).join("|")}`;
+      if (groupSelect.dataset.sig !== groupSig) {
+        groupSelect.innerHTML = [
+          '<option value="">No group</option>',
+          ...groups().map((item) => `<option value="${esc(item.name)}">${esc(item.name)}</option>`),
+          '<option value="__new__">+ New group…</option>',
+        ].join("");
+        groupSelect.dataset.sig = groupSig;
+      }
+      groupSelect.disabled = false;
+      if (document.activeElement !== groupSelect) groupSelect.value = group ? group.name : "";
+    }
+    if ($("bulbEnabled")) $("bulbEnabled").checked = Boolean(light.enabled);
+    if (document.activeElement !== $("bulbDim")) {
+      $("bulbDim").value = String(baseDim(light));
+      $("bulbDimOut").value = String(baseDim(light));
+    }
+    const zones = ["auto", ...(state.snapshot?.zones || [])];
+    const zone = light.zone || "auto";
+    if ($("bulbZone") && ($("bulbZone").dataset.zone !== zone || $("bulbZone").options.length !== zones.length)) {
+      $("bulbZone").innerHTML = zones.map((item) => `<option value="${esc(item)}"${item === zone ? " selected" : ""}>${esc(item === "auto" ? "Auto — from the layout" : item)}</option>`).join("");
+      $("bulbZone").dataset.zone = zone;
+    }
+    setText($("bulbRssi"), light.online ? "RSSI online" : "RSSI —");
+    setText($("bulbFw"), `FW ${light.firmware || "—"}`);
+    const watts = Number(light.power);
+    setText($("bulbWatts"), Number.isFinite(watts) ? `${round1(watts)} W` : "—");
+    setText($("bulbModel"), light.model || "—");
   }
 
   // --------------------------------------------------------------- session
@@ -721,6 +897,20 @@
     return list;
   }
 
+  function clipName() {
+    return mix().clip?.name || null;
+  }
+
+  function trackPlaying(ip, scene) {
+    if (!held(ip)) return false;
+    const label = state.scene.tracks[ip] || (clipName() === scene.name ? scene.name : null);
+    return label === scene.name;
+  }
+
+  function groupPlaying(group, scene) {
+    return group.ips.some((ip) => trackPlaying(ip, scene));
+  }
+
   function renderSessionBoard() {
     const board = $("sceneBoard");
     const list = boardGroups();
@@ -739,7 +929,7 @@
     const cells = [];
     const corner = document.createElement("div");
     corner.className = "scene-cell corner";
-    corner.style.gridRow = "span 2";
+    corner.style.gridRow = "span 3";
     corner.textContent = "SCENE";
     cells.push(corner);
     for (const group of list) {
@@ -771,36 +961,71 @@
         cells.push(head);
       }
     }
+    // STOP row: the first column is covered by the corner, so the row starts
+    // in the first group column and mirrors the group/track structure.
+    for (const group of list) {
+      const stop = document.createElement("button");
+      stop.className = "clip stop-clip";
+      stop.dataset.stopTarget = group.pseudo ? (group.ips[0] || "") : `group:${group.name}`;
+      stop.style.setProperty("--c", group.color);
+      stop.textContent = "■";
+      stop.title = `Stop clips in ${group.name}`;
+      stop.disabled = group.ips.length === 0;
+      cells.push(stop);
+      for (const ip of group.ips) {
+        const light = lightByIp(ip);
+        if (!light) continue;
+        const bulbStop = document.createElement("button");
+        bulbStop.className = "clip stop-clip";
+        bulbStop.dataset.stopTarget = ip;
+        bulbStop.style.setProperty("--c", colorOf(light));
+        bulbStop.textContent = "■";
+        bulbStop.title = `Stop the clip on ${light.name || ip}`;
+        cells.push(bulbStop);
+      }
+    }
     scenes.forEach((scene) => {
-      const label = document.createElement("button");
-      label.className = "scene-cell name" + (state.scene.playing === scene.name ? " playing" : "");
-      label.dataset.sceneApply = scene.name;
-      label.dataset.sceneTarget = "all";
-      label.textContent = `${state.scene.playing === scene.name ? "▶ " : ""}${scene.name}`;
-      label.title = `Launch ${scene.name} on every group`;
+      const label = document.createElement("div");
+      label.className = "scene-cell name" + (trackPlayingFor(scene) ? " playing" : "");
+      const wrap = document.createElement("div");
+      wrap.className = "scene-name-cell";
+      const launch = document.createElement("button");
+      launch.className = "scene-launch";
+      launch.dataset.sceneApply = scene.name;
+      launch.dataset.sceneTarget = "all";
+      launch.textContent = `${trackPlayingFor(scene) ? "▶ " : ""}${scene.name}`;
+      launch.title = `Launch ${scene.name} on every group`;
+      const remove = document.createElement("button");
+      remove.className = "scene-del";
+      remove.dataset.sceneDelete = scene.name;
+      remove.textContent = "×";
+      remove.title = `Delete ${scene.name}`;
+      wrap.append(launch, remove);
+      label.append(wrap);
       cells.push(label);
       for (const group of list) {
-        const playing = state.scene.groups[group.name] === scene.name;
+        const playing = groupPlaying(group, scene);
         const clip = document.createElement("button");
         clip.className = "clip group-clip" + (playing ? " playing" : "");
         clip.dataset.sceneApply = scene.name;
-        clip.dataset.sceneTarget = group.pseudo ? `ip:${group.ips[0] || ""}` : `group:${group.name}`;
+        clip.dataset.sceneTarget = group.pseudo ? (group.ips[0] || "") : `group:${group.name}`;
         clip.dataset.clipGroup = group.name;
         clip.style.setProperty("--c", group.color);
-        clip.textContent = playing ? `▶ ${group.name}` : group.name;
+        clip.textContent = playing ? `▶ ${group.name}` : "GRP";
         clip.title = `${scene.name} → ${group.name}`;
         if (group.pseudo) clip.disabled = group.ips.length === 0;
         cells.push(clip);
         for (const ip of group.ips) {
           const light = lightByIp(ip);
           if (!light) continue;
+          const playingTrack = trackPlaying(ip, scene);
           const bulbClip = document.createElement("button");
-          bulbClip.className = "clip" + (playing ? " playing" : "") + (!light.state ? " muted" : "");
+          bulbClip.className = "clip" + (playingTrack ? " playing" : "") + (!light.state ? " muted" : "");
           bulbClip.dataset.sceneApply = scene.name;
           bulbClip.dataset.sceneTarget = ip;
           bulbClip.dataset.clipIp = light.ip;
           bulbClip.style.setProperty("--c", colorOf(light));
-          bulbClip.textContent = playing ? `▶ ${scene.name}` : scene.name;
+          bulbClip.textContent = playingTrack ? `▶ ${scene.name}` : scene.name;
           bulbClip.title = `${scene.name} → ${light.name || ip}`;
           cells.push(bulbClip);
         }
@@ -845,22 +1070,25 @@
       })),
       scenes: scenes.map((scene) => scene.name),
       rows,
-      playing: list.map((group) => state.scene.groups[group.name] || null),
-      all: state.scene.playing,
+      holds: tracks().map((track) => [track.ip, Boolean(track.hold)]),
+      labels: [state.scene.tracks, state.scene.groups, clipName()],
     });
     if (mountNodes(board, cells, key)) {
       board.style.gridTemplateColumns = `86px repeat(${Math.max(1, columns)}, minmax(0, 1fr))`;
     }
     syncBoardColors(board);
-    const active = list.map((group) => state.scene.groups[group.name]).filter(Boolean);
-    const same = active.length > 0 && active.every((name) => name === active[0]);
-    const status = !active.length
-      ? "no scene playing"
-      : same
-        ? `${active[0]} · armed`
-        : `${list.map((group) => `${group.name} ${state.scene.groups[group.name] || "—"}`).join(" · ")}`;
+    const heldCount = tracks().filter((track) => track.hold).length;
+    const status = clipName()
+      ? `${clipName()} · ${heldCount} held`
+      : heldCount
+        ? `${heldCount} held`
+        : "no scene playing";
     if ($("sceneStatus").textContent !== status) $("sceneStatus").textContent = status;
     updateTransportMedia();
+  }
+
+  function trackPlayingFor(scene) {
+    return tracks().some((track) => trackPlaying(track.ip, scene));
   }
 
   function syncBoardColors(board) {
@@ -891,92 +1119,50 @@
     const data = await action("/api/scene/apply", { name, target }, `Scene “${name}” applied`);
     if (!data) return;
     if (target === "all") {
-      state.scene.playing = name;
       for (const group of uiGroups()) state.scene.groups[group.name] = name;
+      for (const light of lights()) state.scene.tracks[light.ip] = name;
+      state.scene.playing = name;
     } else if (target.startsWith("group:")) {
-      state.scene.groups[target.slice(6)] = name;
-      const names = uiGroups().map((group) => state.scene.groups[group.name]);
-      state.scene.playing = names.length && names.every((value) => value === names[0]) ? names[0] : null;
+      const group = groupByName(target.slice(6));
+      if (group) {
+        state.scene.groups[group.name] = name;
+        for (const ip of group.ips) state.scene.tracks[ip] = name;
+      }
     } else {
+      state.scene.tracks[target] = name;
       const group = groupOfIp(target);
       if (group) state.scene.groups[group.name] = name;
-      state.scene.playing = null;
     }
     renderSessionBoard();
-    renderSceneList();
+  }
+
+  async function stopClips(target) {
+    let ips;
+    if (target === "all") {
+      ips = tracks().map((track) => track.ip);
+    } else if (target.startsWith("group:")) {
+      const group = groupByName(target.slice(6));
+      ips = group ? group.ips : [];
+    } else {
+      ips = [target];
+    }
+    if (!ips.length) return;
+    const patch = {};
+    for (const ip of ips) patch[ip] = { hold: null };
+    await updateMix({ tracks: patch }, "Clip released");
+    for (const ip of ips) delete state.scene.tracks[ip];
+    for (const group of uiGroups()) {
+      if (group.ips.every((ip) => !state.scene.tracks[ip])) delete state.scene.groups[group.name];
+    }
+    state.scene.playing = null;
+    renderSessionBoard();
   }
 
   function updateTransportMedia() {
     renderTransport();
   }
 
-  // ------------------------------------------------------------- inspector
-
-  function renderInspector() {
-    const light = selectedLight();
-    const root = $("bulbPanel");
-    if (!light) {
-      $("bulbName").textContent = "No bulb";
-      $("bulbMeta").textContent = "scan the network to begin";
-      $("bulbOnline").textContent = "offline";
-      setColor($("bulbSwatch"), "#4a4a4d");
-      $("bulbDim").value = "62";
-      $("bulbDimOut").value = "62";
-      $("bulbPowerState").textContent = "Off";
-      $("bulbPowerState").classList.remove("on");
-      $("bulbGroupSelect").innerHTML = '<option value="">No group</option>';
-      $("bulbGroupSelect").dataset.sig = "";
-      $("bulbGroupSelect").disabled = true;
-      $("bulbEnabled").checked = false;
-      $("bulbRssi").textContent = "RSSI —";
-      $("bulbFw").textContent = "FW —";
-      $("bulbWatts").textContent = "—";
-      $("bulbModel").textContent = "—";
-      $("bulbZone").innerHTML = '<option>auto</option>';
-      $("bulbForget").disabled = true;
-      paintColors();
-      return;
-    }
-    $("bulbForget").disabled = false;
-    const color = colorOf(light);
-    const group = groupOfIp(light.ip);
-    setText($("bulbName"), light.name || light.ip);
-    setText($("bulbMeta"), `${light.ip} · ${light.zone || "auto"} · ${(light.model || "bulb").split("_")[0]}`);
-    setColor($("bulbSwatch"), color);
-    if (document.activeElement !== $("bulbDim")) {
-      $("bulbDim").value = String(baseDim(light));
-      $("bulbDimOut").value = String(baseDim(light));
-    }
-    $("bulbPowerState").textContent = light.state ? "On" : "Off";
-    $("bulbPowerState").classList.toggle("on", Boolean(light.state));
-    setText($("bulbOnline"), !light.online ? "offline" : light.state ? "online" : "standby");
-    const groupName = group ? group.name : "";
-    const groupSelect = $("bulbGroupSelect");
-    const groupSig = `${groupName}|${groups().map((item) => item.name).join("|")}`;
-    if (groupSelect.dataset.sig !== groupSig) {
-      groupSelect.innerHTML = [
-        '<option value="">No group</option>',
-        ...groups().map((item) => `<option value="${esc(item.name)}">${esc(item.name)}</option>`),
-        '<option value="__new__">+ New group…</option>',
-      ].join("");
-      groupSelect.dataset.sig = groupSig;
-    }
-    groupSelect.disabled = false;
-    if (document.activeElement !== groupSelect) groupSelect.value = groupName;
-    $("bulbEnabled").checked = Boolean(light.enabled);
-    setText($("bulbRssi"), "RSSI —");
-    setText($("bulbFw"), `FW ${light.firmware || "—"}`);
-    const watts = Number(light.power);
-    setText($("bulbWatts"), Number.isFinite(watts) ? `${round1(watts)} W` : "—");
-    setText($("bulbModel"), light.model || "—");
-    const zones = ["auto", ...(state.snapshot?.zones || [])];
-    const zone = light.zone || "auto";
-    if ($("bulbZone").dataset.zone !== zone || $("bulbZone").options.length !== zones.length) {
-      $("bulbZone").innerHTML = zones.map((item) => `<option value="${esc(item)}"${item === zone ? " selected" : ""}>${esc(item === "auto" ? "Auto — from the layout" : item)}</option>`).join("");
-      $("bulbZone").dataset.zone = zone;
-    }
-    paintColors();
-  }
+  // ------------------------------------------------------------- track popover
 
   // ------------------------------------------------------------------ look
 
@@ -989,19 +1175,14 @@
     if (document.activeElement !== select) select.value = value;
   }
 
-  function renderLook() {
+  function renderSource() {
     const snapshot = state.snapshot;
     if (!snapshot) return;
     const cfg = config();
     setText($("sourceModeTag"), String(cfg.mode || "attach").toUpperCase());
-    if (document.activeElement !== $("modeSelect")) $("modeSelect").value = cfg.mode === "launch" ? "launch" : "attach";
     if (document.activeElement !== $("mediaInput")) $("mediaInput").value = cfg.media || "";
-    fillSelect(
-      $("reactionSelect"),
-      (snapshot.reactions || []).map((reaction) => [reaction.id, `${reaction.group.toUpperCase()} · ${reaction.label}`]),
-      cfg.react,
-    );
-    const reaction = (snapshot.reactions || []).find((item) => item.id === cfg.react);
+    const reaction = reactionInfo();
+    setText($("sourceReactionName"), reaction ? reaction.label : "—");
     setText($("reactTag"), reaction ? reaction.group.toUpperCase() : "—");
     const profile = (reaction?.profiles || []).find((item) => item.id === cfg.react_profile);
     setText($("reactHintShort"), `${profile ? `${profile.label} · ` : ""}${reaction?.audio ? "audio" : "video"}`);
@@ -1037,6 +1218,115 @@
     const lua = snapshot.lua || {};
     setText($("luaTag"), lua.installed ? (lua.stale ? "stale" : "installed") : "missing");
     renderPalette();
+  }
+
+  function renderTrackPopover() {
+    const root = $("trackPopover");
+    if (!root) return;
+    root.classList.toggle("hidden", !state.popoverIp);
+    if (state.popoverIp) renderControl();
+  }
+
+  function renderGroupBus() {
+    const list = groups();
+    const group = groupByName(state.selectedGroup) || list[0] || null;
+    if (group) state.selectedGroup = group.name;
+    setText($("groupBusName"), group ? group.name : "no group");
+    const bus = group ? groupBus(group.name) : {};
+    const gain = group ? Math.round(clamp(group.gain * 100, 0, 200)) : 100;
+    if ($("groupBusGain") && document.activeElement !== $("groupBusGain")) $("groupBusGain").value = String(gain);
+    setText($("groupBusGainOut"), String(gain));
+    const hue = Math.round(Number(bus.hue) || 0);
+    if ($("groupBusTint") && document.activeElement !== $("groupBusTint")) $("groupBusTint").value = String(hue);
+    setText($("groupBusTintOut"), `${hue > 0 ? "+" : ""}${hue}°`);
+    const mute = Boolean(bus.mute);
+    const solo = Boolean(bus.solo);
+    if ($("groupBusMute")) {
+      $("groupBusMute").classList.toggle("on", mute);
+      setAttr($("groupBusMute"), "aria-pressed", String(mute));
+    }
+    if ($("groupBusSolo")) {
+      $("groupBusSolo").classList.toggle("on", solo);
+      setAttr($("groupBusSolo"), "aria-pressed", String(solo));
+    }
+    const power = $("groupBusPower");
+    if (power) power.classList.toggle("on", group ? groupAudible(group.name) : false);
+    $("groupBusEdit").disabled = !group;
+    const members = $("groupBusMembers");
+    if (members) {
+      const sig = JSON.stringify({ name: group?.name || "", ips: (group?.ips || []).map((ip) => {
+        const light = lightByIp(ip);
+        return light ? [light.ip, light.name || light.ip, colorOf(light), light.ip === state.selectedIp] : null;
+      }) });
+      const html = (group?.ips || []).map((ip) => {
+        const light = lightByIp(ip);
+        if (!light) return "";
+        return `<button type="button" data-select-ip="${esc(light.ip)}" class="${light.ip === state.selectedIp ? "selected" : ""}">
+          <i data-c="${colorOf(light)}"></i>${esc(light.name || light.ip)}<b>${trackByIp(light.ip)?.level ?? 100}</b>
+        </button>`;
+      }).join("") || '<span class="sub">Select a group in the browser.</span>';
+      if (mountHTML(members, html, sig)) paintColors(members);
+    }
+    const meter = $("groupBusMeter");
+    if (meter && group) {
+      const levels = group.ips.map((ip) => trackByIp(ip)?.dimming ?? lightByIp(ip)?.dimming ?? 0).filter((value) => Number.isFinite(Number(value)));
+      const live = levels.length ? Math.round(levels.reduce((sum, value) => sum + Number(value), 0) / levels.length) : 0;
+      meter.style.width = `${clamp(live, 0, 100)}%`;
+    }
+  }
+
+  function renderShaper() {
+    const light = selectedLight();
+    const track = light ? trackByIp(light.ip) : null;
+    setText($("shaperTrack"), light ? (light.name || light.ip) : "—");
+    const held = Boolean(track?.hold);
+    const mode = held ? "hold" : state.shaperMode;
+    document.querySelectorAll("#shaperMode [data-shaper-mode]").forEach((button) => {
+      button.classList.toggle("on", button.dataset.shaperMode === mode);
+    });
+    const hue = Math.round(Number(track?.hue) || 0);
+    const sat = Number.isFinite(Number(track?.sat)) ? Number(track.sat) * 100 : 100;
+    const level = Number.isFinite(Number(track?.level)) ? Number(track.level) : 100;
+    if ($("shaperHue") && document.activeElement !== $("shaperHue")) $("shaperHue").value = String(hue);
+    setText($("shaperHueOut"), `${hue > 0 ? "+" : ""}${hue}°`);
+    if ($("shaperSat") && document.activeElement !== $("shaperSat")) $("shaperSat").value = String(Math.round(clamp(sat, 0, 300)));
+    setText($("shaperSatOut"), `${(clamp(sat, 0, 300) / 100).toFixed(2)}×`);
+    if ($("shaperLevel") && document.activeElement !== $("shaperLevel")) $("shaperLevel").value = String(clamp(Math.round(level), 0, 200));
+    setText($("shaperLevelOut"), `${clamp(Math.round(level), 0, 200)}%`);
+    const hold = track?.hold || null;
+    const swatch = $("shaperHoldSwatch");
+    const label = $("shaperHoldLabel");
+    if (hold?.off) {
+      if (swatch) {
+        swatch.classList.add("empty");
+        setColor(swatch, "#1b1b1c");
+      }
+      setText(label, "held off");
+    } else if (hold?.rgb) {
+      if (swatch) {
+        swatch.classList.remove("empty");
+        setColor(swatch, `rgb(${hold.rgb.join(",")})`);
+      }
+      setText(label, `held · ${hold.rgb.map((value) => Number(value).toString(16).padStart(2, "0")).join("")} · ${hold.dim ?? 100}%`);
+    } else {
+      if (swatch) {
+        swatch.classList.add("empty");
+        setColor(swatch, "#4a4a4d");
+      }
+      setText(label, light ? "live — follows the source" : "no track selected");
+    }
+    $("shaperCapture").disabled = !light;
+    $("shaperRelease").disabled = !held;
+    const palette = $("shaperPalette");
+    if (palette) {
+      const colors = savedColors();
+      const html = colors.map((item) => {
+        const active = hold?.rgb && JSON.stringify(hexToRgb(item.hex)) === JSON.stringify(hold.rgb);
+        return `<button type="button" data-shaper-color="${esc(item.hex)}" data-c="${hex(item.hex, "#888")}" class="${active ? "on" : ""}" title="${esc(item.hex)} — click to hold${item.brightness && item.brightness !== 100 ? ` at ${item.brightness}%` : ""}, Alt-click to remove"></button>`;
+      }).join("") || '<span class="sub">No saved colours.</span>';
+      if (mountHTML(palette, html, JSON.stringify(colors.map((item) => item.hex)))) paintColors(palette);
+    }
+    $("addColorBtn").disabled = false;
   }
 
   function setSwitch(node, on) {
@@ -1108,6 +1398,7 @@
   function channelStrip(light) {
     const group = groupOfIp(light.ip);
     const base = baseDim(light);
+    const track = trackByIp(light.ip) || {};
     const channel = document.createElement("div");
     channel.className = "channel child" + (light.ip === state.selectedIp ? " selected" : "") + (light.enabled ? "" : " off");
     channel.dataset.ip = light.ip;
@@ -1125,8 +1416,8 @@
       </div>
       <div class="ch-val" data-dim-val="${esc(light.ip)}">${base}</div>
       <div class="ch-btns">
-        <button class="${state.bulbSolo.has(light.ip) ? "on" : ""}" data-bulb-solo="${esc(light.ip)}" aria-pressed="${state.bulbSolo.has(light.ip)}" title="Solo ${esc(light.name || light.ip)}" aria-label="Solo ${esc(light.name || light.ip)}">S</button>
-        <button class="${state.bulbMute.has(light.ip) ? "on" : ""}" data-bulb-mute="${esc(light.ip)}" aria-pressed="${state.bulbMute.has(light.ip)}" title="Mute ${esc(light.name || light.ip)}" aria-label="Mute ${esc(light.name || light.ip)}">M</button>
+        <button class="${track.solo ? "on" : ""}" data-bulb-solo="${esc(light.ip)}" aria-pressed="${Boolean(track.solo)}" title="Solo ${esc(light.name || light.ip)}" aria-label="Solo ${esc(light.name || light.ip)}">S</button>
+        <button class="${track.mute ? "on" : ""}" data-bulb-mute="${esc(light.ip)}" aria-pressed="${Boolean(track.mute)}" title="Mute ${esc(light.name || light.ip)}" aria-label="Mute ${esc(light.name || light.ip)}">M</button>
         <button class="swatch" data-bulb-color="${esc(light.ip)}" data-c="${colorOf(light)}" title="Colour ${esc(light.name || light.ip)}" aria-label="Colour ${esc(light.name || light.ip)}"></button>
       </div>`;
     return channel;
@@ -1152,8 +1443,8 @@
       </div>
       <div class="ch-val" data-group-val="${esc(group.name)}">${group.dim}</div>
       <div class="ch-btns">
-        <button class="${ui.solo ? "on" : ""}" data-group-solo="${esc(group.name)}" aria-pressed="${ui.solo}">S</button>
-        <button class="${ui.mute ? "on" : ""}" data-group-mute="${esc(group.name)}" aria-pressed="${ui.mute}">M</button>
+        <button class="${group.solo ? "on" : ""}" data-group-solo="${esc(group.name)}" aria-pressed="${Boolean(group.solo)}">S</button>
+        <button class="${group.mute ? "on" : ""}" data-group-mute="${esc(group.name)}" aria-pressed="${Boolean(group.mute)}">M</button>
         <button class="swatch" data-group-edit="${esc(group.name)}" data-c="${group.color}" title="Edit ${esc(group.name)}"></button>
       </div>`;
     return strip;
@@ -1184,13 +1475,15 @@
       if (val && val.textContent !== String(base)) val.textContent = String(base);
       const solo = channel.querySelector("[data-bulb-solo]");
       if (solo) {
-        const on = state.bulbSolo.has(light.ip);
+        const track = trackByIp(light.ip) || {};
+        const on = Boolean(track.solo);
         solo.classList.toggle("on", on);
         setAttr(solo, "aria-pressed", String(on));
       }
       const mute = channel.querySelector("[data-bulb-mute]");
       if (mute) {
-        const on = state.bulbMute.has(light.ip);
+        const track = trackByIp(light.ip) || {};
+        const on = Boolean(track.mute);
         mute.classList.toggle("on", on);
         setAttr(mute, "aria-pressed", String(on));
       }
@@ -1224,13 +1517,13 @@
       if (val && val.textContent !== String(group.dim)) val.textContent = String(group.dim);
       const solo = strip.querySelector("[data-group-solo]");
       if (solo) {
-        solo.classList.toggle("on", Boolean(ui.solo));
-        setAttr(solo, "aria-pressed", String(Boolean(ui.solo)));
+        solo.classList.toggle("on", Boolean(group.solo));
+        setAttr(solo, "aria-pressed", String(Boolean(group.solo)));
       }
       const mute = strip.querySelector("[data-group-mute]");
       if (mute) {
-        mute.classList.toggle("on", Boolean(ui.mute));
-        setAttr(mute, "aria-pressed", String(Boolean(ui.mute)));
+        mute.classList.toggle("on", Boolean(group.mute));
+        setAttr(mute, "aria-pressed", String(Boolean(group.mute)));
       }
       const swatch = strip.querySelector("[data-group-edit]");
       if (swatch) {
@@ -1293,11 +1586,22 @@
 
   // -------------------------------------------------------------- actions
 
+  async function updateMix(patch, message, button) {
+    const data = await action("/api/mix", patch, message, button);
+    if (data) {
+      await refresh();
+      renderAll();
+    }
+    return data;
+  }
+
   function canSend(ip) {
     const group = groupOfIp(ip);
     if (group && !groupAudible(group.name)) return false;
-    if (state.bulbMute.has(ip)) return false;
-    if (state.bulbSolo.size && !state.bulbSolo.has(ip)) return false;
+    const track = trackByIp(ip);
+    if (track?.mute) return false;
+    const soloed = tracks().some((item) => item.solo);
+    if (soloed && !track?.solo) return false;
     return true;
   }
 
@@ -1347,6 +1651,9 @@
       vfPaint(fader);
     }
     await action("/api/group", { name, dim }, null);
+    // The group fader and the Group Bus device edit the same trim: the bus
+    // carries it into the running sync, the config keeps the panel fallback.
+    await action("/api/mix", { groups: { [name]: { gain: dim / 100 } } }, null);
     for (const ip of group.ips) {
       const light = lightByIp(ip);
       if (!light || !canSend(ip)) continue;
@@ -1558,8 +1865,6 @@
     const data = await action("/api/scene/save", { name }, `Scene “${name}” captured`, $("sceneSave"));
     if (!data) return;
     hideDialog("sceneEditor");
-    state.scene.playing = name;
-    for (const group of uiGroups()) state.scene.groups[group.name] = name;
     renderAll();
   }
 
@@ -1569,6 +1874,7 @@
     if (!data) return;
     if (state.scene.playing === name) state.scene.playing = null;
     for (const group of uiGroups()) if (state.scene.groups[group.name] === name) delete state.scene.groups[group.name];
+    for (const [ip, label] of Object.entries(state.scene.tracks)) if (label === name) delete state.scene.tracks[ip];
     renderAll();
   }
 
@@ -2697,9 +3003,31 @@
     state.control.target = light.ip;
     renderBrowserLights();
     renderControl();
-    renderInspector();
+    renderTrackPopover();
     renderChannels();
     renderSessionBoard();
+    renderShaper();
+  }
+
+  function openTrackPopover(ip) {
+    const light = lightByIp(ip);
+    if (!light) return;
+    state.popoverIp = light.ip;
+    state.selectedIp = light.ip;
+    state.control.target = light.ip;
+    renderBrowserLights();
+    renderTrackPopover();
+    renderChannels();
+    renderSessionBoard();
+    renderShaper();
+    $("trackPopoverClose").focus();
+  }
+
+  function closeTrackPopover() {
+    if (!state.popoverIp) return;
+    state.popoverIp = null;
+    $("trackPopover").classList.add("hidden");
+    renderBrowserLights();
   }
 
   const drawerQuery = window.matchMedia("(max-width: 1180px)");
@@ -2771,16 +3099,12 @@
     renderGroupList();
     renderChannels();
     renderSessionBoard();
+    renderGroupBus();
   }
 
-  function toggleGroupFlag(name, key) {
-    const ui = groupUi(name);
-    ui[key] = !ui[key];
-    saveJson(GROUP_UI_KEY, state.groupUi);
-    renderBrowserLights();
-    renderGroupList();
-    renderChannels();
-    renderSessionBoard();
+  async function toggleGroupFlag(name, key) {
+    const next = !Boolean(groupBus(name)[key]);
+    await updateMix({ groups: { [name]: { [key]: next } } }, null);
   }
 
   async function setAllEnabled(enabled) {
@@ -2846,6 +3170,12 @@
       });
     });
     on("lightList", "click", (event) => {
+      const menu = event.target.closest("[data-track-menu]");
+      if (menu) {
+        event.stopPropagation();
+        openTrackPopover(menu.dataset.trackMenu);
+        return;
+      }
       const power = event.target.closest("[data-power-ip]");
       if (power) {
         event.stopPropagation();
@@ -2854,7 +3184,9 @@
       }
       const head = event.target.closest(".group-row");
       if (head) {
+        state.selectedGroup = head.dataset.group;
         toggleGroupCollapsed(head.dataset.group);
+        renderGroupBus();
         return;
       }
       const pick = event.target.closest("[data-select-ip]");
@@ -2865,11 +3197,17 @@
       const row = event.target.closest(".light-row");
       if (row) selectIp(row.dataset.ip);
     });
+    document.querySelectorAll("[data-light-filter]").forEach((button) => {
+      button.addEventListener("click", () => {
+        state.lightFilter = button.dataset.lightFilter || "all";
+        filterLights();
+      });
+    });
     on("groupList", "click", (event) => {
       const fold = event.target.closest("[data-group-fold]");
       if (fold) return toggleGroupCollapsed(fold.dataset.groupFold);
       const edit = event.target.closest("[data-group-edit]");
-      if (edit) return groupEdit(edit.dataset.groupEdit);
+      if (edit && edit.tagName === "BUTTON") return groupEdit(edit.dataset.groupEdit);
       const power = event.target.closest("[data-group-power]");
       if (power) return setGroupPower(power.dataset.groupPower, !groupUi(power.dataset.groupPower).on);
       const solo = event.target.closest("[data-group-solo]");
@@ -2878,6 +3216,22 @@
       if (mute) return toggleGroupFlag(mute.dataset.groupMute, "mute");
       const bulb = event.target.closest("[data-select-ip]");
       if (bulb) return selectIp(bulb.dataset.selectIp);
+      const card = event.target.closest("[data-group-select]");
+      if (card) {
+        state.selectedGroup = card.dataset.groupSelect;
+        renderGroupList();
+        renderGroupBus();
+      }
+    });
+    on("deviceList", "click", (event) => {
+      const jump = event.target.closest("[data-device-jump]");
+      if (!jump) return;
+      const node = $(jump.dataset.deviceJump);
+      if (node) node.scrollIntoView({ block: "nearest", inline: "start", behavior: "smooth" });
+    });
+    on("hardwareList", "click", (event) => {
+      const row = event.target.closest("[data-track-menu]");
+      if (row) openTrackPopover(row.dataset.trackMenu);
     });
     on("newGroupBtn", "click", () => groupEdit(null));
     on("groupColors", "click", (event) => {
@@ -2910,29 +3264,19 @@
 
   function bindScenes() {
     on("captureSceneBtn", "click", sceneEditor);
-    on("saveSceneBtn", "click", sceneEditor);
     on("sceneCancel", "click", () => hideDialog("sceneEditor"));
     on("sceneSave", "click", saveScene);
     on("sceneName", "keydown", (event) => {
       if (event.key === "Enter") saveScene();
     });
-    on("stopScenes", "click", () => {
-      state.scene.playing = null;
-      state.scene.groups = {};
-      renderSessionBoard();
-      renderSceneList();
-      toast("Scene state cleared");
-    });
+    on("stopScenes", "click", () => stopClips("all"));
     on("sceneBoard", "click", (event) => {
-      const clip = event.target.closest("[data-scene-apply]");
-      if (!clip) return;
-      applyScene(clip.dataset.sceneApply, clip.dataset.sceneTarget || "all");
-    });
-    on("sceneList", "click", (event) => {
-      const apply = event.target.closest("[data-scene-apply]");
-      if (apply) return applyScene(apply.dataset.sceneApply, "all");
+      const stop = event.target.closest("[data-stop-target]");
+      if (stop) return stopClips(stop.dataset.stopTarget);
       const remove = event.target.closest("[data-scene-delete]");
       if (remove) return deleteScene(remove.dataset.sceneDelete);
+      const clip = event.target.closest("[data-scene-apply]");
+      if (clip) return applyScene(clip.dataset.sceneApply, clip.dataset.sceneTarget || "all");
     });
   }
 
@@ -2941,16 +3285,6 @@
       const value = window.prompt("Hex color to save, for example #ff8800");
       if (!value) return;
       await action("/api/color", { hex: value.trim() }, "Color saved");
-    });
-    on("colorList", "click", async (event) => {
-      const chip = event.target.closest("[data-color]");
-      if (!chip) return;
-      if (event.altKey) {
-        await action("/api/color", { hex: chip.dataset.color, remove: true }, `Removed ${chip.dataset.color}`);
-        return;
-      }
-      const target = state.selectedIp || "all";
-      await sendControl(target, { hex: chip.dataset.color, brightness: Number(chip.dataset.brightness) || 100 }, `Color ${chip.dataset.color}`);
     });
     on("manualColors", "click", async (event) => {
       const chip = event.target.closest("[data-manual-color]");
@@ -3023,37 +3357,165 @@
     on("dryRun", "click", () => patchConfig({ dry_run: !config().dry_run }));
   }
 
-  function bindInspector() {
+  function bindTrackPopover() {
+    on("trackPopoverClose", "click", closeTrackPopover);
     on("bulbDim", "input", () => { $("bulbDimOut").value = $("bulbDim").value; });
     on("bulbDim", "change", () => {
-      if (!state.selectedIp) return;
-      setBulbDim(state.selectedIp, Number($("bulbDim").value));
+      if (!state.popoverIp) return;
+      setBulbDim(state.popoverIp, Number($("bulbDim").value));
     });
     on("bulbZone", "change", () => {
-      if (!state.selectedIp) return;
-      action("/api/light", { ip: state.selectedIp, zone: $("bulbZone").value === "auto" ? "" : $("bulbZone").value }, "Zone saved");
+      if (!state.popoverIp) return;
+      action("/api/light", { ip: state.popoverIp, zone: $("bulbZone").value === "auto" ? "" : $("bulbZone").value }, "Zone saved");
     });
     on("bulbEnabled", "change", () => {
-      if (!state.selectedIp) return;
-      action("/api/light", { ip: state.selectedIp, enabled: $("bulbEnabled").checked }, $("bulbEnabled").checked ? "Bulb included" : "Bulb excluded");
+      if (!state.popoverIp) return;
+      action("/api/light", { ip: state.popoverIp, enabled: $("bulbEnabled").checked }, $("bulbEnabled").checked ? "Bulb included" : "Bulb excluded");
     });
     on("bulbForget", "click", async () => {
-      const light = selectedLight();
+      const light = lightByIp(state.popoverIp);
       if (!light) return;
       if (!window.confirm(`Forget ${light.name || light.ip}? The bulb keeps its current color.`)) return;
+      closeTrackPopover();
       await action("/api/light/delete", { ip: light.ip }, `Forgot ${light.name || light.ip}`);
     });
     on("bulbGroupSelect", "change", () => {
-      if (!state.selectedIp) return;
+      if (!state.popoverIp) return;
       const value = $("bulbGroupSelect").value;
       if (value === "__new__") {
-        $("bulbGroupSelect").value = groupOfIp(state.selectedIp)?.name || "";
-        groupEdit(null, [state.selectedIp]);
+        $("bulbGroupSelect").value = groupOfIp(state.popoverIp)?.name || "";
+        groupEdit(null, [state.popoverIp]);
         return;
       }
-      assignGroup(state.selectedIp, value);
+      assignGroup(state.popoverIp, value);
     });
     on("groupJump", "click", () => openBrowserTab("groups"));
+  }
+
+  function bindGroupBus() {
+    const group = () => groupByName(state.selectedGroup);
+    on("groupBusGain", "input", () => {
+      setText($("groupBusGainOut"), $("groupBusGain").value);
+    });
+    on("groupBusGain", "change", () => {
+      const target = group();
+      if (!target) return;
+      const value = clamp(Math.round(Number($("groupBusGain").value) || 0), 0, 200);
+      updateMix({ groups: { [target.name]: { gain: value / 100 } } }, `${target.name} trim ${value}`);
+    });
+    on("groupBusTint", "input", () => {
+      const value = Math.round(Number($("groupBusTint").value) || 0);
+      setText($("groupBusTintOut"), `${value > 0 ? "+" : ""}${value}°`);
+    });
+    on("groupBusTint", "change", () => {
+      const target = group();
+      if (!target) return;
+      const value = clamp(Math.round(Number($("groupBusTint").value) || 0), -180, 180);
+      updateMix({ groups: { [target.name]: { hue: value } } }, `${target.name} tint ${value > 0 ? "+" : ""}${value}°`);
+    });
+    on("groupBusMute", "click", () => {
+      const target = group();
+      if (target) toggleGroupFlag(target.name, "mute");
+    });
+    on("groupBusSolo", "click", () => {
+      const target = group();
+      if (target) toggleGroupFlag(target.name, "solo");
+    });
+    on("groupBusEdit", "click", () => {
+      const target = group();
+      if (target) groupEdit(target.name);
+    });
+    on("groupBusMembers", "click", (event) => {
+      const button = event.target.closest("[data-select-ip]");
+      if (button) selectIp(button.dataset.selectIp);
+    });
+  }
+
+  function holdMessage(light) {
+    const running = Boolean(state.snapshot?.session?.running);
+    return running
+      ? `Holding ${light.name || light.ip}`
+      : `Hold saved for ${light.name || light.ip} — it applies when the sync runs`;
+  }
+
+  async function holdTrack(ip, hex, dim) {
+    const light = lightByIp(ip);
+    if (!light) return null;
+    return updateMix({
+      tracks: { [ip]: { hold: { rgb: hexToRgb(hex), dim: clamp(Math.round(dim), 10, 100) } } },
+    }, holdMessage(light));
+  }
+
+  async function releaseTrack(ip, message) {
+    return updateMix({ tracks: { [ip]: { hold: null } } }, message || "Hold released");
+  }
+
+  function bindShaper() {
+    const light = () => selectedLight();
+    document.querySelectorAll("#shaperMode [data-shaper-mode]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const lamp = light();
+        if (!lamp) return;
+        const mode = button.dataset.shaperMode;
+        state.shaperMode = mode;
+        if (mode === "follow") {
+          if (held(lamp.ip)) await releaseTrack(lamp.ip, `${lamp.name || lamp.ip} follows the source`);
+          else renderShaper();
+          return;
+        }
+        if (!held(lamp.ip)) {
+          await holdTrack(lamp.ip, colorOf(lamp), Number(lamp.dimming) || 100);
+        } else {
+          renderShaper();
+        }
+      });
+    });
+    const preview = (id, out, format) => {
+      on(id, "input", () => setText($(out), format(Number($(id).value) || 0)));
+    };
+    preview("shaperHue", "shaperHueOut", (value) => `${value > 0 ? "+" : ""}${Math.round(value)}°`);
+    preview("shaperSat", "shaperSatOut", (value) => `${(clamp(value, 0, 300) / 100).toFixed(2)}×`);
+    preview("shaperLevel", "shaperLevelOut", (value) => `${Math.round(clamp(value, 0, 200))}%`);
+    on("shaperHue", "change", () => {
+      const lamp = light();
+      if (!lamp) return;
+      const value = clamp(Math.round(Number($("shaperHue").value) || 0), -180, 180);
+      updateMix({ tracks: { [lamp.ip]: { hue: value } } }, `Hue ${value > 0 ? "+" : ""}${value}°`);
+    });
+    on("shaperSat", "change", () => {
+      const lamp = light();
+      if (!lamp) return;
+      const value = clamp(Number($("shaperSat").value) || 0, 0, 300) / 100;
+      updateMix({ tracks: { [lamp.ip]: { sat: value } } }, `Saturation ${value.toFixed(2)}×`);
+    });
+    on("shaperLevel", "change", () => {
+      const lamp = light();
+      if (!lamp) return;
+      const value = clamp(Number($("shaperLevel").value) || 0, 0, 200) / 100;
+      updateMix({ tracks: { [lamp.ip]: { gain: value } } }, `Level ${Math.round(value * 100)}%`);
+    });
+    on("shaperCapture", "click", () => {
+      const lamp = light();
+      if (!lamp) return;
+      holdTrack(lamp.ip, colorOf(lamp), Number(lamp.dimming) || 100);
+    });
+    on("shaperRelease", "click", () => {
+      const lamp = light();
+      if (lamp) releaseTrack(lamp.ip);
+    });
+    on("shaperPalette", "click", async (event) => {
+      const swatch = event.target.closest("[data-shaper-color]");
+      if (!swatch) return;
+      const hexValue = swatch.dataset.shaperColor;
+      if (event.altKey) {
+        await action("/api/color", { hex: hexValue, remove: true }, `Removed ${hexValue}`);
+        return;
+      }
+      const lamp = light();
+      if (!lamp) return;
+      const saved = savedColors().find((item) => item.hex.toLowerCase() === hexValue.toLowerCase());
+      holdTrack(lamp.ip, hexValue, Number(saved?.brightness) || Number(lamp.dimming) || 100);
+    });
   }
 
   function bindMixer() {
@@ -3103,18 +3565,12 @@
       const bulbSolo = event.target.closest("[data-bulb-solo]");
       if (bulbSolo) {
         const ip = bulbSolo.dataset.bulbSolo;
-        if (state.bulbSolo.has(ip)) state.bulbSolo.delete(ip);
-        else state.bulbSolo.add(ip);
-        renderChannels();
-        return;
+        return updateMix({ tracks: { [ip]: { solo: !Boolean(trackByIp(ip)?.solo) } } }, null);
       }
       const bulbMute = event.target.closest("[data-bulb-mute]");
       if (bulbMute) {
         const ip = bulbMute.dataset.bulbMute;
-        if (state.bulbMute.has(ip)) state.bulbMute.delete(ip);
-        else state.bulbMute.add(ip);
-        renderChannels();
-        return;
+        return updateMix({ tracks: { [ip]: { mute: !Boolean(trackByIp(ip)?.mute) } } }, null);
       }
       const swatch = event.target.closest("[data-bulb-color]");
       if (swatch) {
@@ -3130,6 +3586,9 @@
   }
 
   function bindDevices() {
+    document.querySelectorAll("[data-edit-global]").forEach((button) => {
+      button.addEventListener("click", setupEditor);
+    });
     on("eqPower", "click", () => {
       patchConfig({ react_eq_enabled: config().react_eq_enabled === false }, null);
       state.eq.pending = true;
@@ -3447,6 +3906,8 @@
     }
     if (event.key === "Escape") {
       if (drawerQuery.matches && $("browser").classList.contains("open")) setDrawer(false);
+      closeTrackPopover();
+      $("activityDrawer").classList.add("hidden");
       closeGroupEditor();
       hideDialog("sceneEditor");
       return;
@@ -3543,11 +4004,26 @@
     bindColors();
     bindTransport();
     bindLook();
-    bindInspector();
+    bindTrackPopover();
+    bindGroupBus();
+    bindShaper();
     bindMixer();
     bindDevices();
     on("logBtn", "click", logEditor);
     on("logClose", "click", () => hideDialog("logEditor"));
+    on("activityBtn", "click", () => {
+      const drawer = $("activityDrawer");
+      const open = drawer.classList.contains("hidden");
+      drawer.classList.toggle("hidden", !open);
+      setAttr($("activityBtn"), "aria-expanded", String(open));
+      if (open) drawPerf();
+    });
+    on("activityClose", "click", () => $("activityDrawer").classList.add("hidden"));
+    document.addEventListener("pointerdown", (event) => {
+      if (!state.popoverIp) return;
+      if (event.target.closest("#trackPopover, [data-track-menu]")) return;
+      closeTrackPopover();
+    });
 
     // The status square keeps the old hidden crazy trigger: three taps inside
     // three seconds. It is intentionally undocumented in the panel copy.
@@ -3590,7 +4066,7 @@
     if (drawerQuery.addEventListener) drawerQuery.addEventListener("change", syncDrawerMode);
     else drawerQuery.addListener(syncDrawerMode);
     paintColors();
-    renderLook();
+    renderSource();
     refresh();
     window.setInterval(refresh, 1400);
     window.setInterval(meterTick, 180);
