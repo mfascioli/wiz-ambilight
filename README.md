@@ -795,8 +795,12 @@ Four pieces are known to be missing, in the order they matter:
    principles — hierarchy, clarity, deference and depth — instead of adding
    another row: one obvious primary action per card, progressive disclosure for
    the tuning knobs, plain-language labels before technical detail, and the
-   live meter treated as feedback rather than another control. This is a
-   redesign, not a new feature; the Reaction and Dynamics model stays as it is.
+   live meter treated as feedback rather than another control. The audit and the
+   staged plan — a live mix bus, a per-track shaper and scenes as clips, with the
+   Inspector removed — live in
+   [`docs/mockups/daw-restructure/`](docs/mockups/daw-restructure/README.md).
+   This is a redesign, not a new feature; the reaction algorithms stay as they
+   are.
 
 ## 🙏 Credits & License
 

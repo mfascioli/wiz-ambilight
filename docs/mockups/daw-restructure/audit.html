@@ -1,0 +1,648 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wiz Ambilight · panel audit and DAW restructure</title>
+<style>
+:root{--ink:#18181b;--muted:#5f5f6a;--line:#d4d4d8;--soft:#f4f4f5;--accent:#b45309;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;--sans:ui-sans-serif,system-ui,"Segoe UI",Roboto,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:#fbfbfc;color:var(--ink);font:15px/1.65 var(--sans)}
+.wrap{max-width:1180px;margin:0 auto;padding:46px 28px 90px}
+.kicker{font:11px/1 var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--accent);margin:0 0 10px}
+h1{font-size:36px;line-height:1.12;letter-spacing:-.02em;margin:0 0 12px;max-width:30ch}
+.lede{font-size:16px;color:#3f3f46;max-width:88ch;margin:0 0 16px}
+h2{font-size:25px;letter-spacing:-.01em;margin:46px 0 8px;padding-top:24px;border-top:1px solid var(--line)}
+h3{font-size:16px;margin:24px 0 6px}
+h4{font-size:13px;margin:16px 0 4px;letter-spacing:.02em}
+p{margin:0 0 12px}
+ul,ol{margin:0 0 14px;padding-left:22px}
+li{margin:0 0 5px}
+code{font:12.5px/1 var(--mono);background:var(--soft);padding:1.5px 5px;color:#3f3f46}
+.note{border-left:2px solid var(--accent);background:#fff;padding:12px 16px;margin:16px 0;font-size:14px;color:#3f3f46}
+.note b{color:var(--ink)}
+table{width:100%;border-collapse:collapse;font-size:13.5px;margin:10px 0 20px}
+th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+th{background:var(--soft);font:10px/1.3 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:#52525b;font-weight:400}
+td b{font-weight:600}
+.tag{display:inline-block;font:9px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;border:1px solid #c9c9cf;padding:3px 6px;margin-right:4px;white-space:nowrap}
+.ok{background:#ecfdf5;border-color:#a7f3d0}
+.new{background:#fffbeb;border-color:#fde68a}
+.no{background:#fef2f2;border-color:#fecaca}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:22px}
+.card{border:1px solid var(--line);background:#fff;padding:16px 18px}
+.card h3{margin-top:0}
+.mono{font-family:var(--mono);font-size:12px}
+figure{margin:16px 0 8px}
+figcaption{font:11px/1.6 var(--mono);color:#71717a;margin-top:8px}
+.small{font-size:13px;color:#52525b}
+.footer{margin-top:46px;font:11px/1.7 var(--mono);color:#8a8a93}
+.toc{border:1px solid var(--line);background:#fff;padding:14px 18px;margin:22px 0 0;font-size:13px;columns:2;column-gap:32px}
+.toc a{color:#3f3f46;text-decoration:none;display:block;padding:2px 0;border-bottom:1px dotted #e4e4e7}
+.toc a b{font-family:var(--mono);font-size:10px;color:var(--accent);margin-right:6px}
+.figscroll{overflow-x:auto;border:1px solid var(--line);background:#fff;padding:0}
+.figscroll .wire{width:100%;min-width:1100px;margin:0}
+
+/* ---------------- wireframe ---------------- */
+.wire{--wbg:#121212;--wpanel:#191919;--wcell:#1e1e1e;--wline:#2b2b2b;--wtext:#c9c9c9;--wdim:#7d7d7d;--wstrong:#efefef;background:var(--wbg);color:var(--wtext);font:10px/1.3 var(--sans);border:1px solid #000;position:relative;overflow:hidden}
+.wire button{font:inherit;color:inherit;background:none;border:0;padding:0}
+.wire .pin{display:inline-block;width:14px;height:14px;border-radius:50%;background:var(--accent);color:#fff;font:8px/14px var(--mono);text-align:center;margin-right:5px;flex:none}
+.wire .k{font:7.5px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--wdim);display:block}
+.wire .v{font-size:10px;color:var(--wstrong)}
+.wire .dim{color:var(--wdim)}
+.wire .tb{height:44px;display:flex;align-items:center;gap:9px;padding:0 9px;background:#1d1d1d;border-bottom:1px solid var(--wline)}
+.wire .brand{display:flex;align-items:center;gap:7px;min-width:168px}
+.wire .logo{width:20px;height:20px;background:#2e2e2e;border:1px solid #4a4a4a;display:grid;place-items:center;font:700 10px/1 var(--mono);color:var(--wstrong)}
+.wire .brand b{font:700 10px/1 var(--sans);letter-spacing:.08em;color:var(--wstrong);white-space:nowrap}
+.wire .tbtn{width:26px;height:24px;border:1px solid #3a3a3a;background:#242424;display:grid;place-items:center;font-size:9px;color:var(--wstrong)}
+.wire .tbtn.play{background:#e6e6e6;color:#111;border-color:#e6e6e6}
+.wire .ic-stop{width:7px;height:7px;background:#e8e8e8;display:block}
+.wire .ic-play{width:0;height:0;border-left:8px solid #111;border-top:5px solid transparent;border-bottom:5px solid transparent;display:block;margin-left:2px}
+.wire .sep{width:1px;height:26px;background:#333}
+.wire .tinfo{min-width:86px}
+.wire .grow{flex:1}
+.wire .badge{font:7.5px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;border:1px solid #3d3d3d;padding:3px 5px;color:#a9a9a9;white-space:nowrap}
+.wire .dot{width:5px;height:5px;border-radius:50%;background:#d8d8d8;display:inline-block;margin-right:4px;vertical-align:1px}
+.wire .body{display:grid;grid-template-columns:190px minmax(0,1fr)}
+.wire .browser{background:#171717;border-right:1px solid var(--wline);display:flex;flex-direction:column;min-height:0}
+.wire .bhead{height:24px;display:flex;align-items:center;gap:6px;padding:0 8px;border-bottom:1px solid var(--wline)}
+.wire .bhead b{font:8px/1 var(--mono);letter-spacing:.12em;color:#a9a9a9}
+.wire .search{margin:7px 8px 5px;height:21px;border:1px solid #333;background:#101010;display:flex;align-items:center;padding:0 7px;font-size:9px;color:#6f6f6f}
+.wire .tabs{display:flex;gap:0;border-bottom:1px solid var(--wline)}
+.wire .tab{flex:1;text-align:center;font:8px/22px var(--mono);letter-spacing:.08em;color:#858585;border-right:1px solid #242424}
+.wire .tab.on{color:var(--wstrong);background:#222;box-shadow:inset 0 -1px 0 #cfcfcf}
+.wire .tree{flex:1;padding:4px 0;overflow:hidden}
+.wire .glab{display:flex;justify-content:space-between;padding:3px 9px;font:8px/1.4 var(--mono);letter-spacing:.08em;color:#8c8c8c;background:#141414;margin-top:3px}
+.wire .lrow{display:flex;align-items:center;gap:6px;height:20px;padding:0 9px;border-left:2px solid transparent}
+.wire .lrow.sel{background:#262626;border-left-color:#d0d0d0}
+.wire .lrow .nm{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:9.5px}
+.wire .lrow .lv{font:8px/1 var(--mono);color:#a5a5a5}
+.wire .lrow .pw{font-size:8px;color:#8f8f8f}
+.wire .bfoot{height:20px;border-top:1px solid var(--wline);display:flex;align-items:center;justify-content:space-between;padding:0 9px;font:7.5px/1 var(--mono);color:#6f6f6f}
+.wire .main{display:grid;grid-template-rows:minmax(0,1fr) 214px}
+.wire .sess{display:flex;flex-direction:column;min-height:0;border-bottom:1px solid var(--wline)}
+.wire .shead{height:26px;display:flex;align-items:center;gap:8px;padding:0 8px;background:#1b1b1b;border-bottom:1px solid var(--wline)}
+.wire .shead b{font:8px/1 var(--mono);letter-spacing:.12em;color:#b0b0b0}
+.wire .sright{margin-left:auto;display:flex;align-items:center;gap:5px}
+.wire .sbtn{border:1px solid #383838;padding:2px 6px;font:8px/1.3 var(--mono);letter-spacing:.05em;color:#b8b8b8}
+.wire .grid{display:grid;grid-template-columns:112px repeat(7,minmax(0,1fr));grid-template-rows:22px 34px repeat(5,25px) 22px 24px;gap:2px;padding:5px;flex:1;min-height:0}
+.wire .c{background:var(--wcell);border:1px solid #282828;display:flex;align-items:center;padding:0 5px;font-size:9px;overflow:hidden;white-space:nowrap;position:relative}
+.wire .corner{background:#161616;color:#8f8f8f;font:7.5px/1 var(--mono);letter-spacing:.1em}
+.wire .ghead{background:#202020;border-color:#383838;font:8px/1 var(--mono);letter-spacing:.09em;color:#d6d6d6;justify-content:space-between}
+.wire .ghead span:last-child{color:#8f8f8f}
+.wire .gbus{background:#232323;border-color:#3a3a3a;font:8px/1 var(--mono);color:#bdbdbd;justify-content:space-between}
+.wire .trk{background:#1d1d1d;border-color:#333;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;line-height:1.1}
+.wire .trk b{font-size:9px;font-weight:500;color:#dcdcdc}
+.wire .trk small{font:7.5px/1 var(--mono);color:#8d8d8d}
+.wire .trk.on{box-shadow:inset 0 2px 0 #cfcfcf}
+.wire .rowlab{background:#181818;border-color:#262626;font-size:9px;color:#b4b4b4;gap:5px}
+.wire .rowlab.play{color:var(--wstrong);background:#242424}
+.wire .clip{background:#1a1a1a;border-color:#2a2a2a;justify-content:center;font-size:8.5px;color:#6f6f6f}
+.wire .clip.fill{background:#343434;border-color:#5a5a5a;color:#f0f0f0;box-shadow:inset 2px 0 0 #e2e2e2}
+.wire .clip.grp{background:#2b2b2b;border-color:#464646;color:#dcdcdc}
+.wire .clip.stop{justify-content:center;color:#9a9a9a;font-size:8px}
+.wire .clip.empty{background:#161616;border-style:dashed;border-color:#242424}
+.wire .det{display:flex;flex-direction:column;background:#161616;min-height:0}
+.wire .dhead{height:26px;display:flex;align-items:center;gap:8px;padding:0 8px;background:#1b1b1b;border-bottom:1px solid var(--wline)}
+.wire .dhead b{font:8px/1 var(--mono);letter-spacing:.1em;color:#b0b0b0}
+.wire .crumb{font-size:9px;color:#e0e0e0}
+.wire .crumb span{color:#7c7c7c}
+.wire .link{font:7.5px/1 var(--mono);letter-spacing:.05em;color:#a9a9a9;border-bottom:1px dotted #6a6a6a;padding-bottom:1px}
+.wire .dtabs{margin-left:auto;display:flex;gap:0;border:1px solid #343434}
+.wire .dtab{font:7.5px/16px var(--mono);letter-spacing:.08em;padding:0 8px;color:#8d8d8d}
+.wire .dtab.on{background:#e4e4e4;color:#111}
+.wire .chain{flex:1;display:flex;gap:4px;padding:6px 7px;min-height:0;overflow:hidden}
+.wire .mod{border:1px solid #2e2e2e;background:#1c1c1c;display:flex;flex-direction:column;min-width:0;flex:none}
+.wire .mod.sel{border-color:#d8d8d8;box-shadow:inset 0 0 0 1px #d8d8d8}
+.wire .mh{height:18px;display:flex;align-items:center;gap:4px;padding:0 4px;border-bottom:1px solid #2a2a2a;background:#202020}
+.wire .mh .ix{font:7px/1 var(--mono);color:#7a7a7a}
+.wire .mh b{font:7.5px/1 var(--mono);letter-spacing:.06em;color:#dedede;white-space:nowrap}
+.wire .mh .st{margin-left:auto;font:6.5px/1 var(--mono);letter-spacing:.06em;color:#8a8a8a;border:1px solid #3a3a3a;padding:2px 3px;white-space:nowrap}
+.wire .mh .st.grp{background:#2a2a2a;color:#d6d6d6}
+.wire .mh .st.pt{background:#3a3a3a;color:#f2f2f2;border-color:#555}
+.wire .mb{flex:1;padding:5px 6px;display:flex;flex-direction:column;gap:4px;min-height:0;overflow:hidden}
+.wire .row{display:flex;justify-content:space-between;gap:4px;font:8px/1.4 var(--mono);color:#a8a8a8}
+.wire .row b{color:#e6e6e6;font-weight:500}
+.wire .meter{height:3px;background:#2b2b2b;position:relative;overflow:hidden}
+.wire .meter i{position:absolute;inset:0 auto 0 0;background:#c9c9c9}
+.wire .mini{display:flex;align-items:flex-end;gap:2px;height:30px;margin-top:auto}
+.wire .mini i{flex:1;background:#5a5a5a}
+.wire .bands{display:flex;align-items:flex-end;gap:1.5px;height:26px;margin-top:auto}
+.wire .bands i{flex:1;background:#5b5b5b}
+.wire .knobs{display:flex;gap:5px;justify-content:space-between;margin-top:auto}
+.wire .knob{flex:1;text-align:center}
+.wire .knob .dial{width:22px;height:22px;border:1px solid #5a5a5a;border-radius:50%;margin:0 auto 3px;position:relative;background:#242424}
+.wire .knob .dial:after{content:"";position:absolute;left:50%;top:3px;width:1px;height:7px;background:#d0d0d0;transform-origin:bottom center;transform:translateX(-50%) rotate(18deg)}
+.wire .knob small{display:block;font:6.5px/1 var(--mono);color:#7f7f7f;letter-spacing:.04em}
+.wire .knob em{display:block;font:7.5px/1.3 var(--mono);color:#e2e2e2;font-style:normal}
+.wire .status{height:21px;display:flex;align-items:center;gap:8px;padding:0 9px;background:#101010;border-top:1px solid var(--wline);font:7.5px/1 var(--mono);letter-spacing:.05em;color:#8b8b8b}
+.wire .status b{color:#d8d8d8;font-weight:400}
+.wire .status .right{margin-left:auto;display:flex;gap:10px}
+/* mixer wireframe */
+.wire.mix{height:212px}
+.wire .mixbody{display:flex;gap:4px;padding:6px;height:calc(100% - 26px);align-items:stretch;overflow:hidden}
+.wire .strip{flex:1;border:1px solid #2e2e2e;background:#1c1c1c;display:flex;flex-direction:column;padding:5px;gap:3px;min-width:0}
+.wire .strip.grp{background:#202020;border-color:#3d3d3d}
+.wire .strip.mst{background:#232323;border-color:#4a4a4a}
+.wire .strip .sn{font-size:8.5px;color:#e4e4e4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wire .strip .sg{font:6.5px/1 var(--mono);color:#7f7f7f}
+.wire .fader{flex:1;display:flex;gap:3px;justify-content:center;padding:3px 0}
+.wire .fbar{width:4px;background:#2c2c2c;position:relative}
+.wire .fbar i{position:absolute;left:-3px;width:10px;height:3px;background:#d0d0d0;top:34%}
+.wire .fmeter{width:3px;background:#262626;position:relative}
+.wire .fmeter i{position:absolute;left:0;right:0;bottom:0;height:46%;background:#9a9a9a}
+.wire .strip .val{font:7.5px/1 var(--mono);text-align:center;color:#d8d8d8}
+.wire .ms{display:flex;gap:2px}
+.wire .ms span{flex:1;text-align:center;font:6.5px/12px var(--mono);border:1px solid #363636;color:#8a8a8a}
+.wire .ms span.on{background:#e2e2e2;color:#111;border-color:#e2e2e2}
+/* state cards */
+.states{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.state{border:1px solid var(--line);background:#fff;padding:8px}
+.state .cap{font:8px/1.4 var(--mono);letter-spacing:.06em;color:#71717a;margin:6px 2px 0}
+.state .scr{background:#141414;border:1px solid #000;height:150px;padding:6px;color:#c9c9c9;font:8px/1.3 var(--sans);display:flex;flex-direction:column;gap:4px;overflow:hidden}
+.state .bar{height:16px;background:#202020;border:1px solid #2e2e2e;display:flex;align-items:center;gap:5px;padding:0 5px;font:6.5px/1 var(--mono);color:#9b9b9b}
+.state .box{border:1px solid #2e2e2e;background:#1b1b1b;padding:4px 5px}
+.state .muted{opacity:.35}
+.anno{font-size:12.5px;color:#52525b;margin:6px 0 18px;padding-left:0;list-style:none;columns:2;column-gap:30px}
+.anno li{margin:0 0 6px;break-inside:avoid}
+.anno .lead{font-weight:600;color:#18181b}
+.anno b{display:inline-block;width:16px;height:16px;border-radius:50%;background:var(--accent);color:#fff;font:9px/16px var(--mono);text-align:center;margin-right:6px}
+@media (max-width:900px){.grid2,.states{grid-template-columns:1fr}.toc{columns:1}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <p class="kicker">Wiz Ambilight · audit + architecture · proposal, nothing implemented</p>
+  <h1>A light DAW built on the engine that already exists</h1>
+  <p class="lede">The panel already has Ableton's skeleton: transport, browser, session, device chain and mixer. The problem is not that panels are missing — it is that <b>three of them claim to do something the engine does not do</b>: the mixer does not mix the sync, the chain looks per track when it is global, and scenes are overwritten on the next frame. This document audits that gap and proposes how to close it without rewriting the processing.</p>
+  <p class="lede"><span class="tag">read</span> <code>web/index.html</code> <code>web/app.js</code> <code>web/style.css</code> <code>webui.py</code> <code>mpv_ambilight.py</code> <code>lua/wiz_ambilight.lua</code> <code>docs/design.md</code> <code>docs/development.md</code> <code>docs/design/ableton-reference.md</code> <code>tests/test_design.py</code>. Nothing was run against bulbs; the panel was not modified.</p>
+  <p class="lede">Of the four earlier explorations, this keeps <b>A</b>'s stable shell, <b>B</b>'s staged chain and <b>C</b>'s density, and discards <b>D</b> (a command console) because it hides frequent actions behind text.</p>
+
+  <div class="note"><b>The proposal in one sentence.</b> Most of the panel and the backend stay; the Inspector stops being a second configuration centre; and three small, verifiable pieces are added: a <b>live mix bus</b> (a JSON file the sync reads without restarting), a <b>per-track shaper</b> applied at the output, and <b>clips that write into that bus</b>. With those, the mixer, the groups and the Device View start telling the truth.</div>
+
+  <div class="toc">
+    <a href="#engine"><b>01</b>What the engine does today</a>
+    <a href="#mismatches"><b>02</b>The five mismatches</a>
+    <a href="#reuse"><b>03</b>What is reused and what moves</a>
+    <a href="#architecture"><b>04</b>Proposed architecture</a>
+    <a href="#contracts"><b>05</b>The three new contracts</a>
+    <a href="#views"><b>06</b>The views, as wireframes</a>
+    <a href="#states"><b>07</b>States and modes</a>
+    <a href="#plan"><b>08</b>Staged plan</a>
+    <a href="#decisions"><b>09</b>Open decisions</a>
+  </div>
+
+  <h2 id="engine">01 · What the engine does today</h2>
+  <p>mpv and the Lua script write <code>state.json</code> at 15–30&nbsp;Hz with one colour per zone and, for audio reactions, levels per band. The panel starts <code>run_sync()</code> with a fixed reaction plan, and that process is the only one keeping the continuous UDP flow while it runs: it smooths, applies the envelope and sends at ~18&nbsp;Hz. The panel's manual control (<code>/api/control</code>) is a parallel shortcut that sends <code>setPilot</code> directly; the next sync tick overwrites it.</p>
+
+  <figure>
+    <svg viewBox="0 0 1080 236" role="img" aria-label="Current flow: mpv and Lua, global reaction, assignment, UDP output and a parallel direct-control path" style="display:block;width:100%;height:auto;background:#fff;border:1px solid var(--line)">
+      <defs><marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#52525b"/></marker></defs>
+      <g font-family="ui-monospace,Consolas,monospace" font-size="11" fill="#3f3f46">
+        <rect x="16" y="58" width="148" height="62" fill="#fafafa" stroke="#a1a1aa"/>
+        <text x="30" y="82">mpv + Lua</text><text x="30" y="99" fill="#71717a">zones · audio · lux</text>
+        <rect x="206" y="42" width="250" height="94" fill="#f4f4f5" stroke="#a1a1aa"/>
+        <text x="220" y="65">GLOBAL REACTION</text>
+        <text x="220" y="84" fill="#71717a">EQ · Dynamics · color mode</text>
+        <text x="220" y="101" fill="#71717a">one plan for every bulb</text>
+        <text x="220" y="118" fill="#71717a">one instance of <tspan font-style="italic">Reaction</tspan></text>
+        <rect x="498" y="42" width="214" height="94" fill="#fafafa" stroke="#a1a1aa"/>
+        <text x="512" y="65">ASSIGNMENT</text>
+        <text x="512" y="84" fill="#71717a">bands → bulbs</text>
+        <text x="512" y="101" fill="#71717a">zones per layout</text>
+        <text x="512" y="118" fill="#71717a">dimming per IP</text>
+        <rect x="754" y="58" width="150" height="62" fill="#fafafa" stroke="#a1a1aa"/>
+        <text x="768" y="82">BULBS</text><text x="768" y="99" fill="#71717a">UDP 38899 · 18 Hz</text>
+        <path d="M164,89 L206,89" stroke="#52525b" marker-end="url(#ar)"/>
+        <path d="M456,89 L498,89" stroke="#52525b" marker-end="url(#ar)"/>
+        <path d="M712,89 L754,89" stroke="#52525b" marker-end="url(#ar)"/>
+        <rect x="206" y="168" width="698" height="52" fill="#fff" stroke="#d4d4d8" stroke-dasharray="4 3"/>
+        <text x="220" y="189">PANEL · DIRECT CONTROL (/api/control)</text>
+        <text x="220" y="207" fill="#71717a">colour · dim · power · temperature · WiZ scene · target all/group/light → setPilot</text>
+        <path d="M940,180 L940,120" stroke="#a1a1aa" stroke-dasharray="4 3" marker-end="url(#ar)"/>
+        <path d="M904,168 L318,136" stroke="#a1a1aa" stroke-dasharray="4 3" marker-end="url(#ar)"/>
+        <text x="16" y="146" fill="#71717a">config edit → restarts the sync</text>
+        <text x="16" y="162" fill="#71717a">(except groups/colors)</text>
+      </g>
+    </svg>
+    <figcaption>One shared processor, one per-IP assignment, one output. Manual control is not part of the chain: it is a shortcut the sync overwrites.</figcaption>
+  </figure>
+
+  <h3>What each control actually owns</h3>
+  <table>
+    <thead><tr><th>Panel control</th><th>What it really does</th><th>Persists</th></tr></thead>
+    <tbody>
+      <tr><td><b>Reaction</b> (color, equalize, cut, motion, duotone, beat, vu)</td><td>Picks the global algorithm. Video uses zones; audio uses bands. The UI does not say so.</td><td>Yes, <code>lights.json</code></td></tr>
+      <tr><td><b>EQ</b> (2–16 bands, gain, Q, lamp, solo)</td><td>Only acts in audio reactions: it filters copies of the mix in Lua and assigns bands to bulbs. Inert in video.</td><td>Yes</td></tr>
+      <tr><td><b>Dynamics</b> (gate, punch, rise, fall)</td><td>Envelope of the <i>light drive</i>; it never touches mpv's audio. Also inert in video.</td><td>Yes</td></tr>
+      <tr><td><b>Mapper</b></td><td>View of the band → bulb assignment that already exists in the EQ plan (<code>lamp</code>, <code>solo</code>). Read-only today.</td><td>Derived</td></tr>
+      <tr><td><b>Brightness</b> in Look / mixer master</td><td>Global multiplier of the sync, or <code>dimming</code> of a direct send.</td><td>Yes / no</td></tr>
+      <tr><td><b>Groups</b> (dim, colour, mute, solo, on)</td><td>They only organise and gate <b>direct control</b>. The sync ignores them; mute/solo/on live in <code>localStorage</code>.</td><td>Dim/colour yes; mute/solo no</td></tr>
+      <tr><td><b>Scenes</b></td><td>Snapshot of each bulb's state (<code>scenes.json</code>). Launching them sends <code>setPilot</code> directly.</td><td>Yes</td></tr>
+      <tr><td><b>WiZ scene / temperature / manual colour</b></td><td>Direct send to the bulb, outside the chain; the sync overwrites it while running.</td><td>No</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="mismatches">02 · The five mismatches</h2>
+  <p>The brief asks for a DAW. The panel already <i>looks</i> like one, but the mental model it promises does not match the processing. These are the places where the interface lies, with the evidence in the code.</p>
+
+  <h3>1. The chain is global, not per track</h3>
+  <p>There is one <code>Reaction</code> instance. <code>build_command()</code> passes a single <code>--react-eq</code>, a single <code>--react-eq-bands</code>, a single <code>--react-comp</code> and a single <code>--react</code> for every bulb. What is per bulb is the <b>assignment</b> of bands (<code>lamp</code>, <code>solo</code>) and the <b>dimming envelope</b> (<code>reaction.dimming(ip, …)</code>). The current rack does not change when a lamp is selected: it is the same chain for all of them.</p>
+
+  <h3>2. The mixer does not mix the sync</h3>
+  <p>The faders call <code>/api/control</code> and send <code>setPilot</code>. The sync uses <code>--brightness</code> as a global <code>base_dimming</code> plus its own envelope; it never reads groups, mute or solo. With the sync running, moving a fader changes the light for one instant and the next tick takes it back. Mute/solo/on are stored in the browser, not in <code>lights.json</code>.</p>
+
+  <h3>3. Scenes are snapshots, not clips — and the per-bulb target does not work</h3>
+  <p><code>_scene_from_live()</code> stores <code>state</code>, <code>dimming</code>, <code>temp</code>/<code>rgb</code>, <code>sceneId</code> and <code>speed</code>; <code>apply_scene()</code> sends them over UDP. There is no clip state, no quantisation and no relation to the sync. Worse, the board emits cells with <code>data-scene-target="192.168.1.x"</code>, but <code>apply_scene()</code> <b>only</b> understands <code>all</code> and <code>group:name</code>: pressing one bulb's clip applies the whole scene to every light. That is a real bug, not a design decision.</p>
+
+  <h3>4. EQ and Dynamics only exist in audio</h3>
+  <p>In a video reaction (<code>color</code>, <code>equalize</code>, <code>cut</code>, <code>motion</code>, <code>duotone</code>) band levels are never read and <code>react_eq</code>/<code>react_comp</code> never run. The interface always shows them active, with knobs and curves, as if they processed the picture. They do not.</p>
+
+  <h3>5. The Inspector is a second configuration centre</h3>
+  <p>It holds direct control, temperature, WiZ scene, zone, group, include, forget, RSSI/FW/model/watts and, on top of that, the whole <b>Look</b> panel (source, reaction, brightness, sampling) and <b>Activity</b>. It duplicates the Browser (groups, colours), the Mixer (dim, master) and Look itself; and it takes 300&nbsp;px from the Session. It is not an inspector: it is another console.</p>
+
+  <div class="note"><b>A planning datum.</b> <code>tests/test_design.py</code> holds <b>72 tests</b> that pin the HTML, the CSS, the 1080p grid, the ids and even the board's text. The redesign cannot be “changing the CSS”: the contract has to be rewritten on purpose, with the tests as the specification of what is kept.</div>
+
+  <h2 id="reuse">03 · What is reused and what moves</h2>
+  <p>The good news: almost all of the fine work is already done. Accessible faders, knobs, EQ curves, the scene board, CSP without inline script, focus, reduced motion, 1080p. The redesign is mostly about <b>re-parenting</b> pieces, not rewriting them. No existing function disappears: it changes place.</p>
+  <table>
+    <thead><tr><th>Piece</th><th>Stays</th><th>Moves / changes</th><th>Effort</th></tr></thead>
+    <tbody>
+      <tr><td><b>Transport</b></td><td>Play/stop, state, source</td><td>Profile; CPU/RAM/rate move to the status bar</td><td>Low</td></tr>
+      <tr><td><b>Browser</b></td><td>Search, dense rows, selection</td><td>4 tabs → 3 (Lights, Groups, Devices); Scenes leaves; Colours move into the shaper</td><td>Medium</td></tr>
+      <tr><td><b>Session</b></td><td><code>renderSessionBoard()</code>, cells, states</td><td>Track headers with level and power; STOP row; per-bulb clip fixed</td><td>Medium</td></tr>
+      <tr><td><b>Device rack</b></td><td>EQ, Dynamics and Mapper markup, curves, knobs</td><td>Becomes a per-track Device View with shared modules, group bus and shaper</td><td>High</td></tr>
+      <tr><td><b>Inspector</b></td><td>Individual controls</td><td>Dissolves: colour/zone → shaper; include/forget → Browser; hardware → track popover; metrics → status bar</td><td>High (delete)</td></tr>
+      <tr><td><b>Mixer</b></td><td>Strips, faders, master, meters</td><td>Becomes the <i>sync's</i> mixer through the bus; real M/S</td><td>Medium</td></tr>
+      <tr><td><b>Activity</b></td><td>Canvas and samples</td><td>Stops taking a column: drawer from the status bar</td><td>Low</td></tr>
+      <tr><td><b>Modals</b></td><td>Group and scene</td><td><b>Setup disappears</b>: its fields are the SOURCE device</td><td>Medium</td></tr>
+      <tr><td><b>Backend</b></td><td>Config, sync, UDP, discovery</td><td>Mix overlay, <code>snapshot().tracks</code>, scene target</td><td>Medium</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="architecture">04 · Proposed architecture</h2>
+  <p>The chain is ordered like a real DAW, but every stage declares its scope. What is shared is shown as shared; what is per track is edited per track. No duplicating DSP so the drawing looks better.</p>
+
+  <figure>
+    <svg viewBox="0 0 1080 268" role="img" aria-label="Proposed chain: source, shared global processing, group bus, per-track shaper and output, with the panel writing into the bus" style="display:block;width:100%;height:auto;background:#fff;border:1px solid var(--line)">
+      <defs><marker id="ar2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#52525b"/></marker></defs>
+      <g font-family="ui-monospace,Consolas,monospace" font-size="11" fill="#3f3f46">
+        <rect x="18" y="92" width="146" height="66" fill="#fafafa" stroke="#a1a1aa"/>
+        <text x="32" y="116">SOURCE</text><text x="32" y="133" fill="#71717a">mpv · zones · audio</text><text x="32" y="149" fill="#71717a">lux</text>
+        <rect x="200" y="92" width="244" height="66" fill="#f4f4f5" stroke="#a1a1aa"/>
+        <text x="214" y="116">GLOBAL PROCESS</text><text x="214" y="133" fill="#71717a">EQ · Dynamics · Mapper</text><text x="214" y="149" fill="#71717a">one instance only</text>
+        <rect x="480" y="92" width="168" height="66" fill="#fafafa" stroke="#a1a1aa"/>
+        <text x="494" y="116">GROUP BUS</text><text x="494" y="133" fill="#71717a">trim · tint</text><text x="494" y="149" fill="#71717a">mute · solo</text>
+        <rect x="684" y="92" width="180" height="66" fill="#fff" stroke="#52525b" stroke-width="1.5"/>
+        <text x="698" y="116">SHAPER</text><text x="698" y="133" fill="#71717a">per track: hue · sat</text><text x="698" y="149" fill="#71717a">level · hold</text>
+        <rect x="900" y="92" width="160" height="66" fill="#fafafa" stroke="#a1a1aa"/>
+        <text x="914" y="116">OUTPUT</text><text x="914" y="133" fill="#71717a">UDP 38899</text><text x="914" y="149" fill="#71717a">18 Hz</text>
+        <path d="M164,125 L200,125" stroke="#52525b" marker-end="url(#ar2)"/>
+        <path d="M444,125 L480,125" stroke="#52525b" marker-end="url(#ar2)"/>
+        <path d="M648,125 L684,125" stroke="#52525b" marker-end="url(#ar2)"/>
+        <path d="M864,125 L900,125" stroke="#52525b" marker-end="url(#ar2)"/>
+        <text x="200" y="178" fill="#71717a">SHARED</text>
+        <text x="480" y="178" fill="#71717a">PER GROUP</text>
+        <text x="684" y="178" fill="#71717a">PER TRACK</text>
+        <rect x="200" y="18" width="478" height="46" fill="#fff" stroke="#d4d4d8" stroke-dasharray="4 3"/>
+        <text x="214" y="38">PANEL · /api/mix → runtime/mix.json</text>
+        <text x="214" y="55" fill="#71717a">faders, mute/solo, clips and shaper write here; the sync reads it without restarting</text>
+        <path d="M560,64 L560,92" stroke="#a1a1aa" stroke-dasharray="4 3" marker-end="url(#ar2)"/>
+        <path d="M640,64 L760,92" stroke="#a1a1aa" stroke-dasharray="4 3" marker-end="url(#ar2)"/>
+        <text x="18" y="206" fill="#71717a">identity by default: if the file is missing or corrupt, the sync behaves exactly as today</text>
+        <text x="18" y="226" fill="#71717a">the panel writes atomically (tmp + replace); the sync re-reads by mtime every ~250 ms and keeps the last valid value</text>
+        <text x="18" y="252" fill="#3f3f46">no new processes · no new threads · no changes to the WiZ protocol</text>
+      </g>
+    </svg>
+    <figcaption>The new layer is a single one: a parameter bus per group and per track that the sync applies at the output. The rest of the chain already exists.</figcaption>
+  </figure>
+
+  <h3>Ableton correspondence, without cheating</h3>
+  <table>
+    <thead><tr><th>Wiz</th><th>Ableton</th><th>Reality today</th><th>In the proposal</th></tr></thead>
+    <tbody>
+      <tr><td>Lamp</td><td>Track</td><td>IP + zone + dimming</td><td>Track with header, level, power and shaper</td></tr>
+      <tr><td>Group</td><td>Track group</td><td>Only groups direct control</td><td>Group with a bus (trim, tint, M/S)</td></tr>
+      <tr><td>Scene</td><td>Scene / clip</td><td><code>setPilot</code> snapshot</td><td>Clip that writes <code>hold</code> into the bus</td></tr>
+      <tr><td>EQ / Dynamics</td><td>Audio devices</td><td>Global, audio only</td><td><b>SHARED</b> modules, dimmed in video</td></tr>
+      <tr><td>Mapper</td><td>Routing</td><td>Band → bulb assignment</td><td>Editable device, with a bands/zones mode</td></tr>
+      <tr><td>Manual editing</td><td>Shaping device</td><td>Direct control outside the chain</td><td><b>Color Shaper</b> in the chain, with <code>hold</code></td></tr>
+      <tr><td>Mixer</td><td>Mixer</td><td>Direct control only</td><td>Real trim over the bus, real M/S</td></tr>
+      <tr><td>Browser</td><td>Browser</td><td>Lights, groups, scenes, colours</td><td>Lights, groups, devices; scenes in Session</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Where each responsibility lives</h3>
+  <table>
+    <thead><tr><th>Surface</th><th>Owns</th><th>No longer owns</th></tr></thead>
+    <tbody>
+      <tr><td><b>Transport</b></td><td>Play/stop, source, profile, state, version</td><td>CPU/RAM/UDP/rate (status bar), brightness (mixer)</td></tr>
+      <tr><td><b>Browser</b></td><td>Lights, groups, devices; include/forget; scan</td><td>Scenes, colours, group editing in a modal</td></tr>
+      <tr><td><b>Session</b></td><td>Track selection, scenes as clips, playback state</td><td>Lamp configuration</td></tr>
+      <tr><td><b>Device View</b></td><td>Chain, bypass, EQ, Dynamics, Mapper, bus, shaper, output</td><td>Hardware (popover), scenes</td></tr>
+      <tr><td><b>Mixer</b></td><td>Group and track levels, M/S, master, meters</td><td>Selection, colour, scenes</td></tr>
+      <tr><td><b>Status bar</b></td><td>Rate, UDP, CPU, RAM, connection, log</td><td>Anything else</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="contracts">05 · The three new contracts</h2>
+  <p>The whole redesign rests on three small, checkable backend changes. None of them touches the WiZ protocol or the mpv loop.</p>
+
+  <h3>1. <code>runtime/mix.json</code>: the live bus</h3>
+  <p>Today's groups are a list of IPs plus a dim and a colour; they are not processing instances. The bus does not duplicate DSP: it applies a multiplier and a tint at the output, after the global chain and before the shaper.</p>
+  <pre style="overflow:auto;background:#18181b;color:#d4d4d8;padding:14px 16px;font:12px/1.6 var(--mono);border:1px solid #27272a"><code>{
+  "version": 1,
+  "updated": 1764700000.412,
+  "tracks": {
+    "192.168.1.42": { "gain": 0.84, "hue": 12, "sat": 1.2, "hold": null },
+    "192.168.1.43": { "gain": 1.0,  "hue": 0,  "sat": 1.0,
+                      "hold": { "r": 255, "g": 190, "b": 17, "dim": 70 } }
+  },
+  "groups": {
+    "AMBIENCE": { "gain": 0.9, "hue": 0, "sat": 1.0, "mute": false, "solo": false }
+  },
+  "clip": { "name": "Warm", "native": false }
+}</code></pre>
+  <ul>
+    <li><b>Identity by default.</b> If a track or a group is missing, <code>gain=1</code>, <code>hue=0</code>, <code>sat=1</code>, <code>hold=null</code>. A missing or unreadable file leaves the sync exactly as it is today.</li>
+    <li><b>Order of application.</b> <code>gain</code> multiplies the final dimming; <code>hue</code> and <code>sat</code> go through <code>hue_shift()</code> and <code>adjust_color()</code>, which already exist. <code>hold</code> replaces that track's colour and dim. Any active <code>solo</code> silences the non-solo groups.</li>
+    <li><b>Mute.</b> Not gain 0: WiZ does not go below dimming 10. It is a one-off transition to <code>state:false</code>, and nothing is sent until it is switched back on.</li>
+    <li><b>Atomic writes</b> from the panel; the sync re-reads by mtime every ~250&nbsp;ms. No locks, no threads, no process restart.</li>
+    <li><b>Not part of <code>CONFIG_KEYS</code></b>. If it were, every fader move would restart the sync — exactly what has to be avoided.</li>
+  </ul>
+
+  <h3>2. <code>snapshot().tracks</code>: the state the UI needs</h3>
+  <p>Today <code>snapshot()</code> exposes <code>lights</code>, <code>config</code>, <code>scenes</code> and <code>bands</code>, but no “track” object. A derived one stops the frontend from inventing playback and mix state:</p>
+  <pre style="overflow:auto;background:#18181b;color:#d4d4d8;padding:14px 16px;font:12px/1.6 var(--mono);border:1px solid #27272a"><code>tracks: [{
+  ip, name, group, zone, enabled, online,
+  level, on, mute, solo, hold,           // from the bus + config
+  color, dimming, scene                 // from live, to paint the header
+}]</code></pre>
+
+  <h3>3. <code>apply_scene()</code>: from snapshot to clip</h3>
+  <ul>
+    <li><b>A real per-bulb target.</b> Accept <code>ip</code> in addition to <code>all</code> and <code>group:name</code>. It is the bug described above, and the test that does not exist today.</li>
+    <li><b>With the sync running</b>, launching a clip writes a per-bulb <code>hold</code> into the bus, not <code>setPilot</code>. The sync keeps sending; the clip survives.</li>
+    <li><b>With the sync stopped</b>, the current direct send stays: same visible result, no process.</li>
+    <li><b>Native WiZ scenes</b> (<code>sceneId</code>) cannot play inside the sync. The clip is marked <code>W</code> and disabled while it runs, with a clear message: “native WiZ scene — stop the sync”.</li>
+  </ul>
+
+  <h3>What is deliberately not done</h3>
+  <table>
+    <thead><tr><th>Brief request</th><th>Decision</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Per-track EQ and Dynamics</td><td><span class="tag no">not now</span></td><td><code>Reaction</code> is a singleton; multiplying it per track changes the cost and the model. They are shown as <b>SHARED</b> and edited once.</td></tr>
+      <tr><td>Group chain with EQ/Dynamics</td><td><span class="tag new">stage 6</span></td><td>The group bus (trim/tint/M-S) is real and cheap; per-group DSP is another project.</td></tr>
+      <tr><td>Add or reorder devices</td><td><span class="tag no">no</span></td><td>The chain is fixed and its order is set by the processing. The Browser focuses the modules that exist; it does not promise a modular rack.</td></tr>
+      <tr><td>Record clips / automation</td><td><span class="tag no">no</span></td><td>There is no capture over time. It can be evaluated after static clips work.</td></tr>
+      <tr><td>A preset library</td><td><span class="tag no">not now</span></td><td>Reaction profiles and A/B memory already live inside their devices. A global catalogue means saving and versioning presets; it is not simulated with an empty tab.</td></tr>
+      <tr><td>Contextual Inspector</td><td><span class="tag no">removed</span></td><td>Selection already updates the Device View. Hardware belongs in a popover, not a panel.</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="views">06 · The views, as wireframes</h2>
+  <p>Grey is the interface; the amber of the numbered pins is annotation, not product colour. The real labels are in English because the panel ships in English.</p>
+
+  <figure>
+    <div class="figscroll">
+      <div class="wire">
+        <div class="tb">
+          <div class="brand"><span class="pin">1</span><span class="logo">W</span><b>WIZ AMBILIGHT</b></div>
+          <button class="tbtn"><i class="ic-stop"></i></button><button class="tbtn play"><i class="ic-play"></i></button>
+          <span class="sep"></span>
+          <div class="tinfo"><span class="k">SOURCE</span><span class="v">mpv · audio</span></div>
+          <div class="tinfo"><span class="k">PROFILE</span><span class="v">Balanced</span></div>
+          <span class="grow"></span>
+          <span class="badge"><span class="dot"></span>RUNNING</span>
+          <span class="badge">v1.13.0</span>
+          <span class="badge">⚙</span>
+        </div>
+        <div class="body">
+          <aside class="browser">
+            <div class="bhead"><span class="pin">2</span><b>BROWSER</b><span class="dim" style="margin-left:auto;font-size:8px">3 groups</span></div>
+            <div class="search">Search lights, groups, devices</div>
+            <div class="tabs"><span class="tab on">LIGHTS</span><span class="tab">GROUPS</span><span class="tab">DEVICES</span></div>
+            <div class="tree">
+              <div class="glab"><span>AMBIENCE · 2</span><span>90</span></div>
+              <div class="lrow sel"><i class="dot"></i><span class="nm">Desk lamp</span><span class="lv">62</span><span class="pw">⏻</span></div>
+              <div class="lrow"><i class="dot" style="opacity:.5"></i><span class="nm">Monitor</span><span class="lv">29</span><span class="pw">⏻</span></div>
+              <div class="glab"><span>LIVING · 3</span><span>70</span></div>
+              <div class="lrow"><i class="dot" style="opacity:.5"></i><span class="nm">Sofa</span><span class="lv">55</span><span class="pw">⏻</span></div>
+              <div class="lrow"><i class="dot" style="opacity:.5"></i><span class="nm">TV</span><span class="lv">41</span><span class="pw">⏻</span></div>
+              <div class="lrow"><i class="dot" style="opacity:.5"></i><span class="nm">Hall</span><span class="lv">80</span><span class="pw">⏻</span></div>
+              <div class="glab"><span>UNGROUPED · 1</span><span>0</span></div>
+              <div class="lrow"><i class="dot" style="opacity:.3"></i><span class="nm">Studio</span><span class="lv">—</span><span class="pw">⏻</span></div>
+            </div>
+            <div class="bfoot"><span>SCAN NETWORK</span><span>127.0.0.1</span></div>
+          </aside>
+          <section class="main">
+            <div class="sess">
+              <div class="shead"><span class="pin">3</span><b>SESSION</b><span class="dim" style="font-size:8px">scenes × tracks</span><span class="sright"><span class="sbtn">CAPTURE</span><span class="sbtn">STOP ALL</span></span></div>
+              <div class="grid">
+                <div class="c corner">SCENES</div>
+                <div class="c ghead" style="grid-column:span 3"><span>AMBIENCE</span><span>2</span></div>
+                <div class="c ghead" style="grid-column:span 4"><span>LIVING</span><span>3</span></div>
+
+                <div class="c corner">LAUNCH</div>
+                <div class="c gbus"><span>GRP</span><b>90</b></div>
+                <div class="c trk on"><b>Desk</b><small>right · 62</small></div>
+                <div class="c trk"><b>Monitor</b><small>right · 29</small></div>
+                <div class="c gbus"><span>GRP</span><b>70</b></div>
+                <div class="c trk"><b>Sofa</b><small>left · 55</small></div>
+                <div class="c trk"><b>TV</b><small>left · 41</small></div>
+                <div class="c trk"><b>Hall</b><small>top · 80</small></div>
+
+                <div class="c rowlab play">▶ Warm</div>
+                <div class="c clip grp">Warm</div>
+                <div class="c clip fill">Warm</div>
+                <div class="c clip fill">Warm</div>
+                <div class="c clip">Warm</div>
+                <div class="c clip">Warm</div>
+                <div class="c clip">Warm</div>
+                <div class="c clip">Warm</div>
+
+                <div class="c rowlab">▶ Focus</div>
+                <div class="c clip">Focus</div>
+                <div class="c clip">Focus</div>
+                <div class="c clip">Focus</div>
+                <div class="c clip grp">Focus</div>
+                <div class="c clip fill">Focus</div>
+                <div class="c clip fill">Focus</div>
+                <div class="c clip fill">Focus</div>
+
+                <div class="c rowlab">▶ Cinema</div>
+                <div class="c clip empty"></div><div class="c clip empty"></div><div class="c clip empty"></div>
+                <div class="c clip empty"></div><div class="c clip empty"></div><div class="c clip empty"></div><div class="c clip empty"></div>
+
+                <div class="c rowlab">▶ Party</div>
+                <div class="c clip empty"></div><div class="c clip empty"></div><div class="c clip empty"></div>
+                <div class="c clip empty"></div><div class="c clip empty"></div><div class="c clip empty"></div><div class="c clip empty"></div>
+
+                <div class="c rowlab">▶ Deep</div>
+                <div class="c clip empty"></div><div class="c clip empty"></div><div class="c clip empty"></div>
+                <div class="c clip empty"></div><div class="c clip empty"></div><div class="c clip empty"></div><div class="c clip empty"></div>
+
+                <div class="c rowlab" style="font-size:8px;color:#8a8a8a">■ STOP</div>
+                <div class="c clip stop">■</div><div class="c clip stop">■</div><div class="c clip stop">■</div><div class="c clip stop">■</div>
+                <div class="c clip stop">■</div><div class="c clip stop">■</div><div class="c clip stop">■</div>
+
+                <div class="c rowlab" style="color:#8f8f8f">+ Capture</div>
+                <div class="c clip empty" style="grid-column:span 7;justify-content:flex-start;color:#8f8f8f">Capture every lamp's current look as a new clip</div>
+              </div>
+            </div>
+            <div class="det">
+              <div class="dhead"><span class="pin">4</span><b>DEVICE</b><span class="crumb">AMBIENCE <span>/</span> Desk lamp</span><span class="link">EDIT GLOBAL CHAIN ↗</span><span class="dtabs"><span class="dtab on">DEVICE</span><span class="dtab">MIXER</span></span></div>
+              <div class="chain">
+                <div class="mod" style="width:100px"><div class="mh"><span class="ix">01</span><b>SOURCE</b><span class="st">SHARED</span></div><div class="mb"><div class="row"><span>mpv audio</span><b>VU</b></div><div class="row"><span>input</span><b>-14 dB</b></div><div class="meter"><i style="width:62%"></i></div><div class="mini"><i style="height:40%"></i><i style="height:66%"></i><i style="height:32%"></i><i style="height:78%"></i><i style="height:52%"></i><i style="height:28%"></i><i style="height:44%"></i><i style="height:18%"></i></div></div></div>
+                <div class="mod" style="width:150px"><div class="mh"><span class="pin">5</span><span class="ix">02</span><b>EQ EIGHT</b><span class="st">SHARED</span></div><div class="mb"><svg viewBox="0 0 160 44" style="width:100%;height:44px;display:block"><rect x="0" y="0" width="160" height="44" fill="#191919"/><path d="M0 26 C 30 26, 34 10, 58 12 S 96 30, 112 22 S 140 14, 160 18" fill="none" stroke="#cfcfcf" stroke-width="1.2"/><g fill="#8c8c8c"><circle cx="26" cy="20" r="2"/><circle cx="58" cy="12" r="2"/><circle cx="92" cy="27" r="2"/><circle cx="128" cy="16" r="2"/></g></svg><div class="row"><span>8 bands</span><b>±18 dB</b></div><div class="row"><span>adaptive Q</span><b>on</b></div><span class="badge" style="align-self:flex-start;font-size:6.5px">AUDIO ONLY</span></div></div>
+                <div class="mod" style="width:124px"><div class="mh"><span class="ix">03</span><b>DYNAMICS</b><span class="st">SHARED</span></div><div class="mb"><div class="row"><span>THR</span><b>-18</b></div><div class="row"><span>PUNCH</span><b>3.0</b></div><div class="row"><span>RELEASE</span><b>55 ms</b></div><div class="row"><span>auto</span><b>on</b></div><span class="badge" style="align-self:flex-start;font-size:6.5px">AUDIO ONLY</span></div></div>
+                <div class="mod" style="width:126px"><div class="mh"><span class="ix">04</span><b>MAPPER</b><span class="st">SHARED</span></div><div class="mb"><div class="row"><span>8 bands</span><b>8 lamps</b></div><div class="bands"><i style="height:44%"></i><i style="height:72%"></i><i style="height:30%"></i><i style="height:84%"></i><i style="height:56%"></i><i style="height:38%"></i><i style="height:64%"></i><i style="height:22%"></i></div><div class="row"><span>mode</span><b>auto</b></div></div></div>
+                <div class="mod" style="width:100px"><div class="mh"><span class="pin">6</span><span class="ix">05</span><b>GROUP</b><span class="st grp">BUS</span></div><div class="mb"><div class="row"><span>AMBIENCE</span><b>90</b></div><div class="row"><span>TINT</span><b>0°</b></div><div class="row"><span>M / S</span><b>— / —</b></div><div class="meter"><i style="width:90%"></i></div></div></div>
+                <div class="mod sel" style="width:158px"><div class="mh"><span class="pin">7</span><span class="ix">06</span><b>COLOR SHAPER</b><span class="st pt">PER TRACK</span></div><div class="mb"><div class="row"><span>MODE</span><b>Follow</b></div><div class="knobs"><div class="knob"><div class="dial"></div><small>HUE</small><em>+12°</em></div><div class="knob"><div class="dial"></div><small>SAT</small><em>1.2×</em></div><div class="knob"><div class="dial"></div><small>LEVEL</small><em>84%</em></div></div><div class="row"><span>HOLD</span><b style="color:#a8a8a8">off</b></div></div></div>
+                <div class="mod" style="width:112px"><div class="mh"><span class="ix">07</span><b>OUTPUT</b><span class="st">UDP</span></div><div class="mb"><div class="row"><span>192.168.1.42</span></div><div class="row"><span>zone</span><b>right</b></div><div class="row"><span>rate</span><b>18 Hz</b></div><div class="row"><span>dim</span><b>62</b></div><div class="meter"><i style="width:62%"></i></div></div></div>
+              </div>
+            </div>
+          </section>
+        </div>
+        <div class="status"><span class="pin">8</span><span><b>RUNNING</b> · 18 Hz</span><span>mpv 15 fps</span><span>UDP 18/s</span><span>CPU 4%</span><span>RAM 118 MB</span><span class="right"><span>7/8 online</span><span>LOG</span></span></div>
+      </div>
+    </div>
+    <figcaption>The full shell in audio mode. The Inspector is gone: a Browser or Session selection feeds the Device View; metrics live in the bottom bar.</figcaption>
+  </figure>
+
+  <ul class="anno">
+    <li><b>1</b><span class="lead">Transport.</span> One row, 44&nbsp;px: play/stop, source, profile, state and version. Rate, connection and metrics live in the bottom bar, not here.</li>
+    <li><b>2</b><span class="lead">Browser.</span> Three tabs. Selecting a lamp or a group is what drives the Session and the Device View.</li>
+    <li><b>3</b><span class="lead">Session.</span> Scenes as rows, tracks as columns; groups with their own column and their bus. The STOP row stops one track's clip.</li>
+    <li><b>4</b><span class="lead">Detail header.</span> The selected track's path, and an explicit way into the global chain.</li>
+    <li><b>5</b><span class="lead">SHARED modules.</span> EQ, Dynamics and Mapper are one instance. They appear in every track's chain, dimmed, with a link to their single editor.</li>
+    <li><b>6</b><span class="lead">Group bus.</span> Real trim, tint and M/S, applied to every lamp in the group.</li>
+    <li><b>7</b><span class="lead">Color Shaper.</span> The new device: follow the source or hold a colour, with per-track hue, saturation and level.</li>
+    <li><b>8</b><span class="lead">Status bar.</span> Rate, UDP, CPU, RAM, connection and log. The only place those figures live.</li>
+  </ul>
+
+  <h3>Session: the cells tell the truth</h3>
+  <table>
+    <thead><tr><th>Cell</th><th>State</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><b>Group clip</b></td><td>Solid grey</td><td>Applies the scene to that group's lamps, through <code>hold</code>.</td></tr>
+      <tr><td><b>Track clip</b></td><td>Light fill + left bar</td><td>Applies the scene to that bulb only. Today it applies to every light: this is fixed.</td></tr>
+      <tr><td><b>Empty cell</b></td><td>Dashed border</td><td>No clip stored for that scene and that track.</td></tr>
+      <tr><td><b>STOP</b></td><td>Square</td><td>Clears that track's <code>hold</code>; the source takes over again.</td></tr>
+      <tr><td><b>Native WiZ clip</b></td><td><code>W</code> mark</td><td>Disabled while the sync runs: the protocol cannot play it inside the loop.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Device View: what is edited and what is inherited</h3>
+  <p>The chain reads left to right and every module declares its scope in the header. The Device View is <b>not</b> a fixed global rack: it follows the selection, as in Ableton. Shared modules are not duplicated: they appear once per chain with a link to their single instance.</p>
+  <table>
+    <thead><tr><th>Module</th><th>Scope</th><th>Controls</th><th>Source</th></tr></thead>
+    <tbody>
+      <tr><td><b>SOURCE</b></td><td>Global</td><td>Attach/launch mode, file, layout, sampling, profile, auto lux, vibrance, white LEDs, dry run, install Lua</td><td>Look + Setup modal, unified</td></tr>
+      <tr><td><b>EQ EIGHT</b></td><td>Global · audio</td><td>Bands, gain, Q, adaptive, A/B, curves</td><td>Current rack</td></tr>
+      <tr><td><b>DYNAMICS</b></td><td>Global · audio</td><td>Gate, punch, attack, release, auto release, bypass</td><td>Current rack</td></tr>
+      <tr><td><b>MAPPER</b></td><td>Global · audio/video</td><td>Band → bulb, per-band solo, colours, colour mode; in video, zone → bulb</td><td>Current rack, now editable</td></tr>
+      <tr><td><b>GROUP BUS</b></td><td>Per group</td><td>Trim, tint, mute, solo</td><td>New (bus)</td></tr>
+      <tr><td><b>COLOR SHAPER</b></td><td>Per track</td><td>Follow/Hold, hue, saturation, level, capture colour, power</td><td>New (output)</td></tr>
+      <tr><td><b>OUTPUT</b></td><td>Per track</td><td>IP, zone, online, dimming, identify, power</td><td>Inspector + mixer</td></tr>
+    </tbody>
+  </table>
+
+  <p class="small">Brightness is not duplicated: it is the Mixer's master. The Source calibrates the input and the profile; the final level is mixed below.</p>
+
+  <h3>Mixer: now it actually mixes</h3>
+  <p>The strips stop being a duplicate of direct control. Every fader writes <code>gain</code> into the bus; the sync applies it at the output. Mute and solo are bus states, not browser state. The master is still the global brightness, but it travels the same path.</p>
+
+  <figure>
+    <div class="figscroll">
+      <div class="wire mix">
+        <div class="dhead"><span class="pin">1</span><b>MIXER</b><span class="crumb">group level × track level × master</span><span class="dtabs"><span class="dtab">DEVICE</span><span class="dtab on">MIXER</span></span></div>
+        <div class="mixbody">
+          <div class="strip"><div class="sn">IN</div><div class="sg">mpv · VU</div><div class="fader"><div class="fmeter"><i style="height:58%"></i></div><div class="fmeter"><i style="height:34%"></i></div></div><div class="val">-14 dB</div><div class="ms"><span>RMS</span><span>PK</span></div></div>
+          <div class="strip grp"><div class="sn">AMBIENCE</div><div class="sg">group · 2</div><div class="fader"><div class="fbar"><i style="top:22%"></i></div><div class="fmeter"><i style="height:72%"></i></div></div><div class="val">90</div><div class="ms"><span>M</span><span>S</span></div></div>
+          <div class="strip"><div class="sn">Desk</div><div class="sg">right</div><div class="fader"><div class="fbar"><i style="top:38%"></i></div><div class="fmeter"><i style="height:64%"></i></div></div><div class="val">62</div><div class="ms"><span>M</span><span>S</span></div></div>
+          <div class="strip"><div class="sn">Monitor</div><div class="sg">right</div><div class="fader"><div class="fbar"><i style="top:70%"></i></div><div class="fmeter"><i style="height:31%"></i></div></div><div class="val">29</div><div class="ms"><span>M</span><span>S</span></div></div>
+          <div class="strip grp"><div class="sn">LIVING</div><div class="sg">group · 3</div><div class="fader"><div class="fbar"><i style="top:30%"></i></div><div class="fmeter"><i style="height:55%"></i></div></div><div class="val">70</div><div class="ms"><span>M</span><span>S</span></div></div>
+          <div class="strip"><div class="sn">Sofa</div><div class="sg">left</div><div class="fader"><div class="fbar"><i style="top:45%"></i></div><div class="fmeter"><i style="height:58%"></i></div></div><div class="val">55</div><div class="ms"><span>M</span><span>S</span></div></div>
+          <div class="strip"><div class="sn">TV</div><div class="sg">left</div><div class="fader"><div class="fbar"><i style="top:59%"></i></div><div class="fmeter"><i style="height:43%"></i></div></div><div class="val">41</div><div class="ms"><span>M</span><span>S</span></div></div>
+          <div class="strip"><div class="sn">Hall</div><div class="sg">top</div><div class="fader"><div class="fbar"><i style="top:20%"></i></div><div class="fmeter"><i style="height:80%"></i></div></div><div class="val">80</div><div class="ms"><span>M</span><span>S</span></div></div>
+          <div class="strip mst"><div class="sn">MASTER</div><div class="sg">all lamps</div><div class="fader"><div class="fbar"><i style="top:8%"></i></div><div class="fmeter"><i style="height:84%"></i></div></div><div class="val">100</div><div class="ms"><span>ALL</span><span>OFF</span></div></div>
+        </div>
+      </div>
+    </div>
+    <figcaption>The Mixer shares a band with the Device View: two projections of the same set, not two permanent rows. A group strip reads as a trim, not as a container that hides its children.</figcaption>
+  </figure>
+
+  <h2 id="states">07 · States and modes</h2>
+  <div class="states">
+    <div class="state">
+      <div class="scr">
+        <div class="bar"><b>NO LIGHTS</b><span style="margin-left:auto">0 online</span></div>
+        <div class="box" style="flex:1;display:grid;place-items:center;text-align:center;color:#9a9a9a">No lights yet.<br><span style="color:#6f6f6f">Scan the network to begin.</span></div>
+        <div class="box" style="text-align:center;background:#242424;color:#e2e2e2">SCAN NETWORK</div>
+      </div>
+      <p class="cap">No lights: the Session stays empty with a single action. The Device View shows no phantom chain.</p>
+    </div>
+    <div class="state">
+      <div class="scr">
+        <div class="bar"><b>STOPPED</b><span style="margin-left:auto">direct control</span></div>
+        <div class="box muted">SOURCE · EQ · DYNAMICS · MAPPER</div>
+        <div class="box">SHAPER · <b>Hold #FCBE11</b> · 70%</div>
+        <div class="box muted">OUTPUT · 192.168.1.42</div>
+        <div class="box" style="background:#242424;text-align:center">APPLY TO LAMP</div>
+      </div>
+      <p class="cap">Sync stopped: the chain dims and the shaper can send directly. It is the only mode where “Apply” makes sense.</p>
+    </div>
+    <div class="state">
+      <div class="scr">
+        <div class="bar"><b>VIDEO MODE</b><span style="margin-left:auto">zones</span></div>
+        <div class="box">SOURCE · mpv video · right</div>
+        <div class="box muted">EQ · DYNAMICS <span style="float:right">AUDIO ONLY</span></div>
+        <div class="box">MAPPER · <b>zone → lamp</b></div>
+        <div class="box">SHAPER · Follow · +0°</div>
+      </div>
+      <p class="cap">Video mode: EQ and Dynamics dim and declare “audio only”; the Mapper switches to zones. They are not hidden, they are disabled with a reason.</p>
+    </div>
+  </div>
+
+  <h2 id="plan">08 · Staged plan</h2>
+  <p>The order is chosen so that every stage is verifiable without having touched the next one. Stage 0 is the only one that touches the engine, and it can ship without changing a pixel.</p>
+  <table>
+    <thead><tr><th>Stage</th><th>Deliverable</th><th>Acceptance</th></tr></thead>
+    <tbody>
+      <tr><td><b>0 · Bus</b></td><td><code>runtime/mix.json</code>, mtime read in <code>run_sync</code>, <code>/api/mix</code>, <code>snapshot().tracks</code>, per-IP target in <code>apply_scene</code></td><td>With the file missing the sync behaves identically; with <code>gain=0.5</code> the lamp drops to half without restarting; the per-bulb scene test passes.</td></tr>
+      <tr><td><b>1 · Shell</b></td><td>Compact transport, status bar, Activity as a drawer, 3-tab Browser, Inspector removed</td><td>1080p without scrolling; focus and shortcuts still work; no duplicated control remains.</td></tr>
+      <tr><td><b>2 · Session</b></td><td>Track headers, groups with buses, clips with states, STOP row, capture</td><td>A track clip changes that bulb only; STOP returns that track to the source; the keyboard walks the matrix.</td></tr>
+      <tr><td><b>3 · Device View</b></td><td>Chain per selection, SHARED modules with a link, Source absorbs Setup, Color Shaper</td><td>In video, EQ/Dynamics dim and take no focus; the shaper holds a colour while the sync runs.</td></tr>
+      <tr><td><b>4 · Mixer</b></td><td>Real trim, per-bus M/S, master, meters, INPUT</td><td>Moving a fader with the sync on does not restart the process, and the value survives a panel refresh.</td></tr>
+      <tr><td><b>5 · Contract</b></td><td><code>design.md</code>, <code>test_design.py</code>, <code>ableton-reference.md</code>, README and CHANGELOG</td><td>The suite is green again with the rewritten tests; the README no longer mentions the Inspector.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Tests that have to be rewritten on purpose</h3>
+  <ul class="small">
+    <li><code>test_app_is_a_transport_workspace_device_chain_and_mixer</code> — pins the 3-column grid and the devices→mixer order.</li>
+    <li><code>test_browser_has_four_tabs_and_a_search_field</code> — scenes leave the Browser.</li>
+    <li><code>test_inspector_keeps_bulb_look_and_activity</code> — the Inspector disappears.</li>
+    <li><code>test_wide_inspector_gives_look_its_full_height</code> — the 620&nbsp;px column no longer exists.</li>
+    <li><code>test_session_board_is_scenes_by_groups_by_bulbs</code> — kept, with headers and STOP.</li>
+    <li><code>test_device_rack_is_eq_comp_mapper_in_order</code> — extended with bus and shaper; the shared modules keep their order.</li>
+  </ul>
+  <p class="small">Everything else (tokens, typography, contrast, CSP, focus, reduced motion, 1080p, security) stays as it is. That is the contract that is not touched.</p>
+
+  <h2 id="decisions">09 · Open decisions</h2>
+  <p>Five points change the scope. The recommendation comes first in each one.</p>
+  <ol>
+    <li><b>Group processing.</b> A trim/tint/M-S bus now <span class="tag ok">recommended</span>, or real EQ/Dynamics per group from the start? The second means dropping the single <code>Reaction</code> instance and multiplying the cost per group.</li>
+    <li><b>Scenes as clips.</b> A clip that writes <code>hold</code> into the bus <span class="tag ok">recommended</span>, or keep the direct send and accept that the sync overwrites it? The first also fixes the per-bulb target.</li>
+    <li><b>Inspector.</b> Remove it entirely <span class="tag ok">recommended</span> with hardware in a track popover, or keep a read-only strip?</li>
+    <li><b>Shaper scope.</b> Hue, saturation, level and hold <span class="tag ok">recommended</span>, or temperature/white as well? Temperature collides with RGB colour in the same <code>setPilot</code>; choosing one is more honest than mixing them.</li>
+    <li><b>How the shared part is shown.</b> SHARED modules dimmed inside each track's chain <span class="tag ok">recommended</span>, or a separate GLOBAL track that owns the chain while tracks only show their shaper? The second is purer; the first looks more like Ableton.</li>
+  </ol>
+
+  <div class="note"><b>If the direction is approved</b>, the next deliverable is not code: it is two high-fidelity screens with the real tokens — amber <code>#FCBE11</code> for values, teal <code>#2DD4BF</code> for signal, Merriweather 700 for headings — on the same 1080p grid. Only after that does stage 0 start.</div>
+
+  <p class="footer">Audit based on reading code, not on running it. Wireframes in grey; amber marks annotation. Describes v1.13.0 (<code>4f3a890</code>), 2 December 2026.</p>
+</div>
+</body>
+</html>
