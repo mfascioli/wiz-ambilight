@@ -109,9 +109,7 @@
     popoverIp: null,
     shaperMode: "follow",
     online: true,
-    busy: false,
     groupUi: loadJson(GROUP_UI_KEY, {}),
-    scene: { playing: null, groups: {}, tracks: {} },
     eq: {
       bands: [],
       selected: 0,
@@ -161,30 +159,38 @@
     return data;
   }
 
-  async function action(path, body, message, button) {
-    if (state.busy) return null;
-    state.busy = true;
-    const original = button ? button.textContent : null;
-    if (button) {
-      button.disabled = true;
-      button.textContent = "…";
-    }
-    try {
-      const data = await api(path, body);
-      if (data && data.config) applySnapshot(data);
-      if (message) toast(message);
-      if (data && data.warning) toast(data.warning, true);
-      return data;
-    } catch (error) {
-      toast(error.message, true);
-      return null;
-    } finally {
-      state.busy = false;
+  let actionQueue = Promise.resolve();
+
+  // Actions are serialized, never dropped: a second click during a request
+  // waits for the first response instead of disappearing. The `after` step
+  // runs inside the same slot so a refresh cannot land out of order.
+  function action(path, body, message, button, after) {
+    const task = async () => {
+      const original = button ? button.textContent : null;
       if (button) {
-        button.disabled = false;
-        if (original !== null) button.textContent = original;
+        button.disabled = true;
+        button.textContent = "…";
       }
-    }
+      try {
+        const data = await api(path, body);
+        if (data && data.config) applySnapshot(data);
+        if (after) await after(data);
+        if (message) toast(message);
+        if (data && data.warning) toast(data.warning, true);
+        return data;
+      } catch (error) {
+        toast(error.message, true);
+        return null;
+      } finally {
+        if (button) {
+          button.disabled = false;
+          if (original !== null) button.textContent = original;
+        }
+      }
+    };
+    const run = actionQueue.then(task, task);
+    actionQueue = run.catch(() => {});
+    return run;
   }
 
   function applySnapshot(data) {
@@ -495,6 +501,7 @@
     renderLog();
     updateTransportPerf();
     paintColors();
+    syncChainArrows();
     if (!document.hidden) {
       drawEq();
       drawScope();
@@ -897,18 +904,39 @@
     return list;
   }
 
+  function trackClip(ip) {
+    const track = trackByIp(ip);
+    // The hold owns the lamp: a stale name without a hold is ignored.
+    return track && track.hold ? track.clip || null : null;
+  }
+
+  function clipNames() {
+    return [...new Set(tracks().filter((track) => track.hold && track.clip).map((track) => track.clip))];
+  }
+
   function clipName() {
-    return mix().clip?.name || null;
+    const names = clipNames();
+    if (!names.length) return null;
+    return names.length === 1 ? names[0] : `${names.length} clips`;
   }
 
   function trackPlaying(ip, scene) {
-    if (!held(ip)) return false;
-    const label = state.scene.tracks[ip] || (clipName() === scene.name ? scene.name : null);
-    return label === scene.name;
+    return trackClip(ip) === scene.name;
   }
 
   function groupPlaying(group, scene) {
-    return group.ips.some((ip) => trackPlaying(ip, scene));
+    return group.ips.length > 0 && group.ips.every((ip) => trackPlaying(ip, scene));
+  }
+
+  // "all" = every lamp in the group runs this clip, "some" = only part of the
+  // group does, "none" = this clip is not on the group. The partial state is
+  // visible instead of being rounded to a binary playing/stopped.
+  function groupClipState(group, scene) {
+    const labels = group.ips.map(trackClip);
+    if (!labels.length) return "none";
+    const mine = labels.filter((label) => label === scene.name).length;
+    if (mine === labels.length) return "all";
+    return mine > 0 ? "some" : "none";
   }
 
   function renderSessionBoard() {
@@ -1005,14 +1033,21 @@
       cells.push(label);
       for (const group of list) {
         const playing = groupPlaying(group, scene);
+        const clipState = groupClipState(group, scene);
         const clip = document.createElement("button");
-        clip.className = "clip group-clip" + (playing ? " playing" : "");
+        clip.className = "clip group-clip" + (playing ? " playing" : clipState === "some" ? " partial" : "");
         clip.dataset.sceneApply = scene.name;
         clip.dataset.sceneTarget = group.pseudo ? (group.ips[0] || "") : `group:${group.name}`;
         clip.dataset.clipGroup = group.name;
         clip.style.setProperty("--c", group.color);
-        clip.textContent = playing ? `▶ ${group.name}` : "GRP";
-        clip.title = `${scene.name} → ${group.name}`;
+        clip.textContent = playing
+          ? `▶ ${group.name}`
+          : clipState === "some"
+            ? `◐ ${group.name}`
+            : "GRP";
+        clip.title = clipState === "some" && !playing
+          ? `Only part of ${group.name} runs ${scene.name}`
+          : `${scene.name} → ${group.name}`;
         if (group.pseudo) clip.disabled = group.ips.length === 0;
         cells.push(clip);
         for (const ip of group.ips) {
@@ -1070,8 +1105,8 @@
       })),
       scenes: scenes.map((scene) => scene.name),
       rows,
-      holds: tracks().map((track) => [track.ip, Boolean(track.hold)]),
-      labels: [state.scene.tracks, state.scene.groups, clipName()],
+      holds: tracks().map((track) => [track.ip, Boolean(track.hold), track.clip]),
+      summary: clipName(),
     });
     if (mountNodes(board, cells, key)) {
       board.style.gridTemplateColumns = `86px repeat(${Math.max(1, columns)}, minmax(0, 1fr))`;
@@ -1118,21 +1153,8 @@
     if (!scene) return;
     const data = await action("/api/scene/apply", { name, target }, `Scene “${name}” applied`);
     if (!data) return;
-    if (target === "all") {
-      for (const group of uiGroups()) state.scene.groups[group.name] = name;
-      for (const light of lights()) state.scene.tracks[light.ip] = name;
-      state.scene.playing = name;
-    } else if (target.startsWith("group:")) {
-      const group = groupByName(target.slice(6));
-      if (group) {
-        state.scene.groups[group.name] = name;
-        for (const ip of group.ips) state.scene.tracks[ip] = name;
-      }
-    } else {
-      state.scene.tracks[target] = name;
-      const group = groupOfIp(target);
-      if (group) state.scene.groups[group.name] = name;
-    }
+    // The snapshot already carries tracks[ip].clip, so the indicators are
+    // rebuilt from the bus instead of a client-side label map.
     renderSessionBoard();
   }
 
@@ -1150,12 +1172,6 @@
     const patch = {};
     for (const ip of ips) patch[ip] = { hold: null };
     await updateMix({ tracks: patch }, "Clip released");
-    for (const ip of ips) delete state.scene.tracks[ip];
-    for (const group of uiGroups()) {
-      if (group.ips.every((ip) => !state.scene.tracks[ip])) delete state.scene.groups[group.name];
-    }
-    state.scene.playing = null;
-    renderSessionBoard();
   }
 
   function updateTransportMedia() {
@@ -1587,12 +1603,7 @@
   // -------------------------------------------------------------- actions
 
   async function updateMix(patch, message, button) {
-    const data = await action("/api/mix", patch, message, button);
-    if (data) {
-      await refresh();
-      renderAll();
-    }
-    return data;
+    return action("/api/mix", patch, message, button, refresh);
   }
 
   function canSend(ip) {
@@ -1872,9 +1883,6 @@
     if (!window.confirm(`Delete the scene “${name}”?`)) return;
     const data = await action("/api/scene/delete", { name }, `Deleted scene “${name}”`);
     if (!data) return;
-    if (state.scene.playing === name) state.scene.playing = null;
-    for (const group of uiGroups()) if (state.scene.groups[group.name] === name) delete state.scene.groups[group.name];
-    for (const [ip, label] of Object.entries(state.scene.tracks)) if (label === name) delete state.scene.tracks[ip];
     renderAll();
   }
 
@@ -3102,9 +3110,26 @@
     renderGroupBus();
   }
 
-  async function toggleGroupFlag(name, key) {
-    const next = !Boolean(groupBus(name)[key]);
-    await updateMix({ groups: { [name]: { [key]: next } } }, null);
+  function toggleGroupFlag(name, key) {
+    const current = mix();
+    if (!current) return null;
+    const buses = current.groups || (current.groups = {});
+    const bus = buses[name] || (buses[name] = {});
+    // Flip the local snapshot first so a second click in the same tick reads
+    // the new value; the POST is queued, not dropped.
+    bus[key] = !Boolean(bus[key]);
+    renderChannels();
+    renderSessionBoard();
+    return updateMix({ groups: { [name]: { [key]: bus[key] } } }, null);
+  }
+
+  function toggleTrackFlag(ip, key) {
+    const track = trackByIp(ip);
+    if (!track) return null;
+    track[key] = !Boolean(track[key]);
+    renderChannels();
+    renderSessionBoard();
+    return updateMix({ tracks: { [ip]: { [key]: track[key] } } }, null);
   }
 
   async function setAllEnabled(enabled) {
@@ -3564,13 +3589,11 @@
       if (edit) return groupEdit(edit.dataset.groupEdit);
       const bulbSolo = event.target.closest("[data-bulb-solo]");
       if (bulbSolo) {
-        const ip = bulbSolo.dataset.bulbSolo;
-        return updateMix({ tracks: { [ip]: { solo: !Boolean(trackByIp(ip)?.solo) } } }, null);
+        return toggleTrackFlag(bulbSolo.dataset.bulbSolo, "solo");
       }
       const bulbMute = event.target.closest("[data-bulb-mute]");
       if (bulbMute) {
-        const ip = bulbMute.dataset.bulbMute;
-        return updateMix({ tracks: { [ip]: { mute: !Boolean(trackByIp(ip)?.mute) } } }, null);
+        return toggleTrackFlag(bulbMute.dataset.bulbMute, "mute");
       }
       const swatch = event.target.closest("[data-bulb-color]");
       if (swatch) {
@@ -3920,6 +3943,11 @@
       action(running ? "/api/stop" : "/api/start", {}, running ? "Ambilight stopped" : "Ambilight started");
       return;
     }
+    if (event.altKey && !event.ctrlKey && !event.metaKey && event.code && /^(Digit|Numpad)[0-5]$/.test(event.code)) {
+      event.preventDefault();
+      jumpDevice(Number(event.code.slice(-1)));
+      return;
+    }
     if (event.code && /^(Digit|Numpad)[1-9]$/.test(event.code)) {
       const light = lights()[Number(event.code.slice(-1)) - 1];
       if (light) selectIp(light.ip);
@@ -3998,6 +4026,85 @@
     }, 140);
   }
 
+  function chainDevices() {
+    return ["sourceDevice", "eqDevice", "compDevice", "mapperDevice", "groupDevice", "shaperDevice"];
+  }
+
+  // Null means "derive it from the scroll position"; a click pins the chip
+  // until the chain scrolls again.
+  let chainActive = null;
+
+  function jumpDevice(index) {
+    const id = chainDevices()[index];
+    const root = $("devices");
+    const device = id ? document.getElementById(id) : null;
+    if (!root || !device) return;
+    chainActive = index;
+    syncChainArrows();
+    root.scrollTo({ left: Math.max(0, device.offsetLeft - root.offsetLeft - 4), behavior: "smooth" });
+  }
+
+  function scrollChain(direction) {
+    const root = $("devices");
+    if (!root) return;
+    chainActive = null;
+    root.scrollBy({ left: direction * Math.max(240, root.clientWidth * 0.8), behavior: "smooth" });
+  }
+
+  function syncChainArrows() {
+    const root = $("devices");
+    if (!root) return;
+    const prev = $("chainPrev");
+    const next = $("chainNext");
+    const max = root.scrollWidth - root.clientWidth;
+    if (prev) prev.disabled = root.scrollLeft <= 2;
+    if (next) next.disabled = root.scrollLeft >= max - 2;
+    // The chip of the module at the left edge is the current one; at the end
+    // of the chain the last module wins, so the highlight never sticks to 00.
+    let active = chainActive;
+    if (active === null && max > 2) {
+      const edge = root.scrollLeft >= max - 2 ? root.scrollWidth : root.scrollLeft + 8;
+      const devices = chainDevices().map((id) => document.getElementById(id)).filter(Boolean);
+      active = 0;
+      devices.forEach((device, index) => {
+        if (device.offsetLeft - root.offsetLeft <= edge + 4) active = index;
+      });
+    }
+    document.querySelectorAll("#chainJump [data-chain-jump]").forEach((button) => {
+      button.classList.toggle(
+        "active",
+        active !== null && button.dataset.chainJump === chainDevices()[active]
+      );
+    });
+  }
+
+  function bindChain() {
+    on("chainPrev", "click", () => scrollChain(-1));
+    on("chainNext", "click", () => scrollChain(1));
+    on("chainJump", "click", (event) => {
+      const button = event.target.closest("[data-chain-jump]");
+      if (button) jumpDevice(chainDevices().indexOf(button.dataset.chainJump));
+    });
+    const root = $("devices");
+    if (!root) return;
+    root.addEventListener("scroll", () => {
+      chainActive = null;
+      syncChainArrows();
+    }, { passive: true });
+    // The wheel walks the chain sideways, except over a control that owns it
+    // (the EQ graph already consumes its own wheel and calls preventDefault).
+    root.addEventListener("wheel", (event) => {
+      if (event.defaultPrevented) return;
+      if (event.target.closest?.("input, select, textarea, canvas, .vf, .eq-knob, [data-wheel]")) return;
+      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      if (!delta) return;
+      root.scrollLeft += delta;
+      event.preventDefault();
+    }, { passive: false });
+    window.addEventListener("resize", syncChainArrows);
+    syncChainArrows();
+  }
+
   function bindGlobal() {
     bindBrowser();
     bindScenes();
@@ -4009,6 +4116,7 @@
     bindShaper();
     bindMixer();
     bindDevices();
+    bindChain();
     on("logBtn", "click", logEditor);
     on("logClose", "click", () => hideDialog("logEditor"));
     on("activityBtn", "click", () => {

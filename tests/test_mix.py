@@ -75,6 +75,7 @@ class NormalizeMixTests(unittest.TestCase):
             {"tracks": {"10.0.0.2": {"hold": {"rgb": [1, 2, 3]}}}},
             {"tracks": {"10.0.0.2": {"hold": {"rgb": [1, 2, 3], "dim": 5}}}},
             {"tracks": {"10.0.0.2": {"hold": {"rgb": [1, 2, 256], "dim": 50}}}},
+            {"tracks": {"10.0.0.2": {"hold": {"rgb": [1, 2, 3], "dim": 50}, "clip": 5}}},
             {"tracks": {"nope": {}}},
             {"groups": {"Desk": {"gain": -1}}},
             {"groups": {"": {}}},
@@ -108,6 +109,51 @@ class NormalizeMixTests(unittest.TestCase):
         )
         self.assertEqual(mix["tracks"]["10.0.0.2"]["gain"], 0.5)
 
+    def test_a_clip_reference_without_a_hold_is_dropped(self):
+        mix = m.normalize_mix(
+            {"tracks": {"10.0.0.2": {"clip": "Cinema"}}}
+        )
+        self.assertIsNone(mix["tracks"]["10.0.0.2"]["clip"])
+        self.assertIsNone(mix["clip"])
+
+    def test_the_global_clip_is_derived_from_the_held_tracks(self):
+        hold = {"rgb": [1, 2, 3], "dim": 50}
+        same = m.normalize_mix(
+            {
+                "tracks": {
+                    "10.0.0.2": {"hold": hold, "clip": "Cinema"},
+                    "10.0.0.3": {"hold": hold, "clip": "Cinema"},
+                }
+            }
+        )
+        self.assertEqual(same["clip"], {"name": "Cinema", "native": False})
+        mixed = m.normalize_mix(
+            {
+                "tracks": {
+                    "10.0.0.2": {"hold": hold, "clip": "Cinema"},
+                    "10.0.0.3": {"hold": hold, "clip": "Desk"},
+                }
+            }
+        )
+        self.assertIsNone(mixed["clip"])
+        self.assertEqual(mixed["tracks"]["10.0.0.3"]["clip"], "Desk")
+
+    def test_version_one_migrates_the_global_clip_to_held_tracks(self):
+        mix = m.normalize_mix(
+            {
+                "version": 1,
+                "clip": {"name": "Legacy", "native": False},
+                "tracks": {
+                    "10.0.0.2": {"hold": {"rgb": [1, 2, 3], "dim": 50}},
+                    "10.0.0.3": {},
+                },
+            }
+        )
+        self.assertEqual(mix["version"], 2)
+        self.assertEqual(mix["tracks"]["10.0.0.2"]["clip"], "Legacy")
+        self.assertIsNone(mix["tracks"]["10.0.0.3"]["clip"])
+        self.assertEqual(mix["clip"], {"name": "Legacy", "native": False})
+
 
 class ApplyMixTests(unittest.TestCase):
     def test_gain_halves_dimming_and_keeps_the_colour(self):
@@ -140,6 +186,13 @@ class ApplyMixTests(unittest.TestCase):
         self.assertEqual(rgb, (232, 163, 92))
         self.assertEqual(dimming, 62)
         self.assertFalse(silent)
+
+    def test_the_clip_label_is_inert_for_light_processing(self):
+        track = {"hold": {"rgb": [1, 2, 3], "dim": 50}, "clip": "Cinema"}
+        self.assertEqual(
+            m.apply_mix((0, 0, 255), 100, track, {}),
+            ((1, 2, 3), 50, False),
+        )
 
     def test_hold_still_passes_through_the_bus_gain(self):
         _rgb, dimming, _silent = m.apply_mix(

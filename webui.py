@@ -1812,6 +1812,11 @@ class Panel:
         with self.lock:
             current, _error = self._read_mix()
             merged = json.loads(json.dumps(current))
+            # A clip sent alongside holds labels every lamp it touches. Older
+            # clients that only knew the global name keep working this way.
+            applied_clip = None
+            if patch.get("clip") is not None:
+                applied_clip = self.core._normalize_clip(patch["clip"])["name"]
             raw_tracks = patch.get("tracks")
             if raw_tracks is not None:
                 if not isinstance(raw_tracks, dict):
@@ -1826,9 +1831,15 @@ class Panel:
                     if not isinstance(entry, dict):
                         raise ValueError("each track must be an object")
                     target = merged["tracks"].setdefault(ip, {})
-                    for field in ("gain", "hue", "sat", "hold", "mute", "solo"):
+                    for field in ("gain", "hue", "sat", "hold", "clip", "mute", "solo"):
                         if field in entry:
                             target[field] = entry[field]
+                    if "hold" in entry:
+                        if entry["hold"] is None:
+                            # The reference only exists while the lamp is held.
+                            target["clip"] = None
+                        elif "clip" not in entry and applied_clip:
+                            target["clip"] = applied_clip
             raw_groups = patch.get("groups")
             if raw_groups is not None:
                 if not isinstance(raw_groups, dict):
@@ -1847,7 +1858,7 @@ class Panel:
                         if field in entry:
                             target[field] = entry[field]
             if "clip" in patch:
-                merged["clip"] = patch["clip"]
+                merged.pop("clip", None)
             # The panel config owns membership, so every write stamps it and
             # keeps one entry per configured lamp: a group fader must reach
             # lamps whose track was never touched.
@@ -1860,11 +1871,8 @@ class Panel:
             merged["groups"] = {
                 name: merged["groups"].get(name, {}) for name in self.config["groups"]
             }
-            if not any(
-                entry.get("hold") for entry in merged["tracks"].values()
-            ):
-                # A clip only means something while a lamp is held.
-                merged["clip"] = None
+            # normalize_mix enforces the invariant (no clip without a hold)
+            # and derives the global summary from the per-track references.
             merged = self.core.normalize_mix(merged)
             if self.demo:
                 self._mix_memory = merged
@@ -1892,6 +1900,7 @@ class Panel:
                     "mute": bool(entry.get("mute")),
                     "solo": bool(entry.get("solo")),
                     "hold": entry.get("hold"),
+                    "clip": entry.get("clip"),
                     "color": row["hex"],
                     "dimming": row["dimming"],
                     "scene": (self.live.get(ip) or {}).get("sceneId"),
@@ -2452,28 +2461,58 @@ class Panel:
         return snapshot
 
     def _scene_from_live(self):
+        """Capture the colour the bulbs are actually showing (WYSIWYG).
+
+        The hold and the track/group shaper run before the capture, so a scene
+        saved while a clip plays stores the visible RGB and dimming. The mix is
+        only read here: capturing never releases or rewrites a hold.
+        """
         entries = {}
         with self.lock:
+            mix, _error = self._read_mix()
+            membership = self._group_map()
             for ip in self.config["lights"]:
                 info = self.live.get(ip)
                 if not info:
                     continue
+                track = mix["tracks"].get(ip) or {}
+                bus = mix["groups"].get(membership.get(ip) or "") or {}
+                hold = track.get("hold") or {}
                 params = {}
                 if "state" in info:
                     params["state"] = bool(info["state"])
-                if info.get("sceneId") is not None:
+                if hold.get("off"):
+                    params = {"state": False}
+                elif info.get("sceneId") is not None and not hold:
                     params["sceneId"] = int(info["sceneId"])
                     if info.get("speed") is not None:
                         params["speed"] = max(20, min(200, int(info["speed"])))
+                    if info.get("dimming") is not None:
+                        params["dimming"] = max(10, min(100, int(info["dimming"])))
                 else:
-                    rgb = self.core.pilot_rgb(info)
+                    if hold:
+                        # Recompute from the hold so a capture is correct even
+                        # before the next poll refreshes the live reading.
+                        rgb, dimming, _silent = self.core.apply_mix(
+                            tuple(hold["rgb"]), float(hold["dim"]), track, bus
+                        )
+                    else:
+                        # The live reading already carries the track and bus
+                        # shaper; applying them again would compound them.
+                        rgb = self.core.pilot_rgb(info)
+                        dimming = float(info.get("dimming") or 100)
                     if rgb:
                         for channel, value in zip(("r", "g", "b"), rgb):
-                            params[channel] = value
+                            params[channel] = max(0, min(255, int(round(value))))
+                        params["dimming"] = max(10, min(100, int(round(dimming))))
                     elif info.get("temp") is not None:
                         params["temp"] = max(2200, min(6500, int(info["temp"])))
-                if info.get("dimming") is not None:
-                    params["dimming"] = max(10, min(100, int(info["dimming"])))
+                        if info.get("dimming") is not None:
+                            params["dimming"] = max(
+                                10, min(100, int(info["dimming"]))
+                            )
+                    elif info.get("dimming") is not None:
+                        params["dimming"] = max(10, min(100, int(info["dimming"])))
                 if len(params) > 1 or params.get("state") is False:
                     entries[ip] = params
         return entries
@@ -2603,18 +2642,17 @@ class Panel:
         tracks = {}
         for ip, params in entries.items():
             if params.get("state") is False:
-                tracks[ip] = {"hold": {"off": True}}
+                tracks[ip] = {"hold": {"off": True}, "clip": name}
                 continue
             dim = int(params.get("dimming") or 100)
             tracks[ip] = {
                 "hold": {
                     "rgb": [int(params["r"]), int(params["g"]), int(params["b"])],
                     "dim": max(10, min(100, dim)),
-                }
+                },
+                "clip": name,
             }
-        self.update_mix(
-            {"tracks": tracks, "clip": {"name": name, "native": False}}
-        )
+        self.update_mix({"tracks": tracks})
         return self.snapshot()
 
     def delete_scene(self, name: str) -> dict:

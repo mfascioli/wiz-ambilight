@@ -48,9 +48,12 @@ involved.
   mpv you started normally.
 - **The bulbs are yours.** The panel is also a small WiZ remote: power,
   brightness, white temperature, RGB/hex colors, WiZ scenes, user-made groups
-  and saved colors, without starting Ambilight. The **Inspector** shows the
+  and saved colors, without starting Ambilight. The track popover shows the
   target's metered draw when the firmware reports it, and an opt-in **White
   LEDs** switch sends the grey part of each color on the dedicated white LEDs.
+- **Scenes as clips.** Capture the effective look and launch it on one lamp, a
+  group or every group. Each lamp keeps its own hold and clip label, so two
+  scenes can run side by side.
 - **Multi-bulb layouts.** Left/right, top/bottom, thirds, whole-frame, or
   explicitly chosen zones per bulb.
 - **Reactive modes.** Beyond plain color: equalize room brightness, flash on
@@ -106,17 +109,18 @@ Attach mode is the only exception: it needs a one-time Lua copy, explained in
 
 1. With the panel open, press **Scan** in the **Browser**, name the bulbs and
    tick the ones to include in the sync.
-2. In **Look** (right column), pick a style (the default `hue` is a good start)
-   and a reaction (the default `color` is classic Ambilight). Leave the capture
-   preset on `auto`.
+2. In the **Device View**, open **00 Source** and pick a style (the default
+   `hue` is a good start); choose a reaction in the transport (the default
+   `color` is classic Ambilight). Leave the capture preset on `auto`.
 3. Optional: in the **Groups** tab, create a group, name it, give it a colour
-   and tick its bulbs. The group gets a **Mixer** channel whose trim multiplies
-   each bulb's dim.
-4. In **Session**, choose **Launch a video** and pick a file in **Look** — or
-   choose **Attach** after the one-time script install — then press **Start**
-   (▶) in the transport.
-5. Drag the **Mixer** faders or the **Inspector** dimming to set the light
-   level; the **Activity** panel below the inspector shows the live cost.
+   and tick its bulbs. The group gets a **Mixer** channel and a **04 Group bus**
+   whose trim multiplies each bulb's dim.
+4. Set **Source** to **Launch** in the transport and pick a file in **00
+   Source** — or set **Attach** after the one-time Lua install — then press
+   **Start** (▶).
+5. Drag the **Mixer** faders, trim a group in **04 Group bus**, or shape one
+   lamp in **05 Color Shaper**; **Activity** in the status bar opens the live
+   cost chart.
 
 The bulbs keep the last color when playback ends. To switch them off instead,
 use `--on-exit off` from the [command line reference](docs/cli.md).
@@ -129,28 +133,65 @@ control and scripting — are in [`docs/cli.md`](docs/cli.md).
 ![Panel banner: local only — 127.0.0.1, a per-run token and a strict CSP](assets/panel.png)
 
 The panel is the normal interface. It scans the LAN, lists every bulb it finds,
-and fits the whole session on one screen — transport, browser, session board,
-device rack, inspector and mixer — filling a 1920×1080 display without page
-scrolling:
+and fits the whole session on one screen — transport, browser, Session board,
+six-module Device View and Mixer — filling a 1920×1080 display without page
+scrolling. At 1600 px the whole chain still fits; below that it scrolls
+sideways instead of stacking.
 
 | Area | What it does |
 | --- | --- |
-| **Transport** | Status square, **Browse**, sync state, stop/start, media name, live CPU/RAM/UDP, the demo and version badges, and **Quit** (stops the sync and closes the panel). |
-| **Browser** | **Lights**, **Groups**, **Scenes** and **Colors** tabs behind one search field. Name and include bulbs, assign zones, **Identify**, two-step **Forget**; create, colour and fill **groups** with their members; launch or delete saved scenes and colors; **Scan**. |
-| **Session** | The **scenes × groups × bulbs** clip board: capture the current look, launch a scene into one group or all bulbs, and clear the playing state. |
-| **EQ** | The parametric device: 2–16 bands, draggable numbered nodes, wheel/Alt-drag Q, Shift fine, double-click to add or mute, **Detect active bands**, **Adapt Q**, **Solo**, **Scale** and local **A/B** memory. Bypass keeps the plan and runs every filter through `anull`. |
-| **Dynamics** | The light-drive gate: a scrolling transfer timeline, a red drive curtain, a draggable gate line, and Gate/Punch/Rise/Fall knobs. It shapes the bulbs only and never touches mpv's audio. |
-| **Mapper** | A read-only **bands → bulbs** grid showing the spread, explicit lamp assignments and solo overrides. |
-| **Inspector** | The selected bulb and its direct controls: state, a **Target** select for the selected bulb, a group or all bulbs, dimming, colour and saved swatches, white temperature, a WiZ scene and its speed, zone, a group select that moves it, sync inclusion with **All** / **None**, **Forget**, RSSI/firmware/model and metered draw. |
-| **Look** | Source mode and video path, **Reaction** (Video / Audio groups), strength, **Auto Lux**, **Color mode**, **White LEDs**, capture/fade preset, style, **Brightness**, **Vibrance**, **Dry Run** and the attach **Install Lua script** action. **Setup** holds layout, reaction profile/target, manual sampling and the Auto Lux target. |
-| **Mixer** | One channel per group and per bulb, plus the master fader pinned right. Group level multiplies the bulb level (`bulb.dim × group.dim / 100`); mute/solo gate the sends. A read-only input analyser mirrors the same band meter as the Mapper and adds RMS/peak/crest. |
-| **Activity** | Live CPU, RAM and WiZ UDP chart for mpv and the panel, plus the video and capture resolution, read fps and process count; **Log** opens the session log. |
+| **Transport** | Status square, **Browse**, sync state, stop/start, media name, the **Source** (Attach / Launch) and reaction select, live CPU/RAM/UDP, the VIDEO/AUDIO badge, the demo and version badges, and **Quit** (stops the sync and closes the panel). |
+| **Browser** | **Lights**, **Groups** and **Devices** tabs behind one search field. Name and include bulbs, assign zones, **Identify**, two-step **Forget**; create, colour and fill groups; jump to a chain module or open a hardware row; **Scan**. |
+| **Session** | The **scenes × groups × tracks** clip board. A scene row launches on every group, a group cell launches it on that group, a lamp cell on one lamp, and the stop cells release one group or one lamp. **Capture scene** stores the effective look; **■ Stop all** clears every clip. |
+| **Device View** | **00 Source → 01 EQ → 02 Dynamics → 03 Mapper → 04 Group bus → 05 Color Shaper**, with a navigation strip (chevrons, `00–05` chips, `Alt+0`–`Alt+5`, wheel scroll). EQ and Dynamics are audio-only and dim in Video mode; Mapper is read-only. |
+| **Mixer** | One channel per group and per bulb, plus the master fader pinned right. Group level multiplies the bulb level (`bulb.dim × group.dim / 100`); mute/solo gate the sends. A read-only input analyser mirrors the Mapper band meter and adds RMS/peak/crest. |
+| **Track popover** | The selected bulb's direct controls: target (bulb / group / all), power, dimming, colour and saved swatches, white temperature, WiZ scene and speed, zone, group move, sync inclusion, **Forget**, RSSI / firmware / watts / model. Opened from the `⋯` button in the browser, the Session board or the hardware list. |
+| **Activity** | A drawer from the status bar: CPU, RAM and WiZ UDP chart for mpv and the panel, plus video and capture resolution, read fps and process count; **Log** opens the session log. |
 
-The header shows the status square, the demo and version badges, and **Quit**,
-which stops the sync and closes the panel.
+### The six devices
 
-![The panel in use: a transport bar reading SYNC LIVE, a browser with the Lights, Groups, Scenes and Colors tabs, the session board with Warm evening playing across four groups, the horizontal EQ → Dynamics → Mapper device chain, Look and the Inspector with its direct controls on the right, and the mixer with group and bulb channels along the bottom](docs/gui.png)
-<sub>Demo mode, following the workflow left to right: pick and group the bulbs in the browser, launch a saved scene from the session board, shape it through EQ → Dynamics → Mapper, override the target in the Inspector, and trim groups and bulbs in the mixer.</sub>
+- **00 Source** — the look: media path and Attach / Launch mode, reaction and
+  strength, **Auto Lux**, **Color mode**, **White LEDs**, brightness, vibrance,
+  **Dry Run**, and the **Install Lua** action.
+- **01 EQ** — the parametric band detector: 2–16 bands, the response curve,
+  per-band lamp and solo, **Detect active bands**, **Adapt Q** and **Scale**.
+- **02 Dynamics** — the light-drive gate: threshold, punch, rise and fall, a
+  preset and auto release. It shapes the bulbs, never mpv's audio.
+- **03 Mapper** — the read-only **bands → bulbs** grid.
+- **04 Group bus** — the selected group's trim, tint and mute/solo; the bus
+  multiplies every lamp in that group.
+- **05 Color Shaper** — the selected track's Hue, Saturation, Level and Hold,
+  with Capture / Release and the saved palette. It is the last stage before the
+  lamp.
+
+**Audio and Video modes.** The transport chip and the module tags follow the
+selected reaction. Video reactions use Source → Mapper → Group bus → Color
+Shaper; EQ and Dynamics stay visible but are tagged **AUDIO ONLY** and dimmed.
+Audio reactions use the full chain, with EQ and Dynamics shaping the band levels
+before the bus and shaper.
+
+![The panel in use: a transport bar reading SYNC LIVE, a browser with the Lights, Groups and Devices tabs, the Session clip board with Warm evening playing on the two wall lamps, the six-module Device View and Color Shaper holding that colour, and the Mixer with group and bulb channels](docs/gui.png)
+<sub>Demo mode at 1920×1080: the browser drives the Session board, a scene runs as clips on the two wall lamps, the six modules shape the look, and the mixer trims groups and bulbs.</sub>
+
+### Clips, holds and the live mix
+
+A **scene** is a saved look. Launching it gives each targeted lamp a **hold** —
+its own effective RGB and dimming — and labels that lamp with the scene name as
+its clip. The source keeps running underneath, but the hold wins until it is
+released. Launching another clip replaces only the lamps it targets, so two
+scenes can live on different groups at once.
+
+- **Capture scene** reads what each lamp is actually showing, including the
+  track shaper and the group bus, and stores it without changing any hold.
+- **■ Stop all** releases every hold; the group and lamp stop cells in the
+  Session board release only that scope. A group cell shows **▶** when every
+  lamp in the group runs the scene, **◐** when only part of it does, and **GRP**
+  when it does not.
+- The live document is `mix.json` v2. It stores the per-track shaper, hold and
+  clip label, plus the group buses; the global clip is derived and names a scene
+  only when every held lamp agrees. The sync never reads the clip label. The
+  schema, migration and API are in
+  [`docs/development.md`](docs/development.md#mix-bus).
 
 The visual language and the layout rules are documented in
 [`docs/design.md`](docs/design.md).
@@ -168,9 +209,10 @@ the sync runs as its child, so **Quit** (or `Ctrl+C`) stops both and leaves no
 daemon behind. PID adoption is checked against the process command line; the
 platform fallbacks are in [`SECURITY.md`](SECURITY.md).
 
-The panel writes its settings to `lights.json` and its saved looks to
-`scenes.json`. Defaults, overrides and the environment variables that move them
-are in [Environment](#-environment); the schemas are in
+The panel writes its settings to `lights.json`, its saved looks to
+`scenes.json`, and the live mix to the runtime `mix.json`. Defaults, overrides
+and the environment variables that move them are in
+[Environment](#-environment); the schemas are in
 [`docs/development.md`](docs/development.md#config-format).
 
 ### 🔀 Operating Modes
@@ -179,12 +221,13 @@ are in [Environment](#-environment); the schemas are in
 
 **Launch a video** starts mpv from the panel and stops when mpv exits;
 **Attach to mpv** follows an mpv you started yourself. Direct control is
-separate: the **Inspector**, **Mixer** and **Groups** send a command to the
-selected bulb, group or all bulbs without starting a sync. When the firmware
-meters its own draw, the Inspector adds it to the power state (`On · 4.2 W`);
-newer firmware reports it in `getPilot`, older metering models answer
-`getPower`, and bulbs that do neither simply show `On`. The total covers the
-selected target and notes how many bulbs answered when only some of them meter.
+separate: the **track popover**, **Mixer**, **Groups** and **Group bus** send a
+command to the selected bulb, group or all bulbs without starting a sync. When
+the firmware meters its own draw, the track popover adds it to the power state
+(`On · 4.2 W`); newer firmware reports it in `getPilot`, older metering models
+answer `getPower`, and bulbs that do neither simply show `On`. The total covers
+the selected target and notes how many bulbs answered when only some of them
+meter.
 
 #### 🔗 Attach to your own mpv
 
@@ -194,15 +237,15 @@ Attach is the only mode that needs the Lua script copied into mpv, because mpv
 is already running when the panel appears. Launch mode passes the script to the
 mpv it starts, so it needs nothing.
 
-1. Start the panel. If the banner says the script is missing or outdated, press
-   **Install script**. It is a local copy, never a download.
+1. Start the panel. If **00 Source** shows the Lua status as `missing` or
+   `stale`, press **Install Lua**. It is a local copy, never a download.
 2. Start mpv the way you normally do — desktop launcher, file manager, shell.
-3. In **Session**, choose **Attach to mpv** and press **Start Ambilight**.
+3. In the transport, set **Source** to **Attach** and press **Start** (▶).
 
 The installed script idles unless a live control file exists in the runtime
 directory, so installing it once is safe. After updating the checkout, reinstall
-it and restart mpv; the panel shows the same banner when the copy is stale. Only
-one mpv instance can be followed, because the control file is global. The
+it and restart mpv; the Lua status returns to `stale` when the copy is outdated.
+Only one mpv instance can be followed, because the control file is global. The
 command-line equivalents and the optional systemd user service are in
 [`docs/cli.md`](docs/cli.md).
 
@@ -234,7 +277,7 @@ reaches the bulb smoothly at 18 Hz. Large color jumps (≥128 per channel) snap
 on the next frame, so scene cuts land immediately while camera moves fade.
 
 **White LEDs.** Greys mixed from red, green and blue can look slightly tinted.
-The **White LEDs** switch in **Look** (or `--white-leds`) moves the grey
+The **White LEDs** switch in **00 Source** (or `--white-leds`) moves the grey
 part of each color — the smallest of the three channels — onto the bulb's `c`
 and `w` channels and subtracts it from RGB, following
 [`cB-Sigma/wiz`](https://github.com/cB-Sigma/wiz). Saturated colors are
@@ -253,7 +296,7 @@ unchanged. It is opt-in because not every model exposes usable white channels.
 | `raw`    | 24 fps  | 0 ms   | 30 Hz  | 12%       | 1.30×      | 100     | no interpolation, twitchy     |
 | `custom` | —       | —      | —      | —         | —          | —       | start from the built-in values |
 
-**Vibrance.** The **Vibrance** slider in **Look** multiplies the
+**Vibrance.** The **Vibrance** slider in **00 Source** multiplies the
 style's saturation: `100 %` is the preset, `200 %` is deliberately loud, and
 `50 %` mutes the lights. It leaves fade, edge and send rate alone, so it composes
 with any style and any reaction. `--saturation` still sets the base value
@@ -290,7 +333,7 @@ runs at 24 fps. A 4K capture drops to 8 fps instead of melting the CPU.
 
 An explicit `--fps` or `--capture` wins over the profile; the panel writes the
 same values. **Capture & fade preset** and **Sampling** are flat rows in
-**Look**, both saved in `lights.json`. Flags and precedence are in the
+**00 Source**, both saved in `lights.json`. Flags and precedence are in the
 [command line reference](docs/cli.md#styles-reactions-and-sampling).
 
 ### 🧩 Layouts & Zones
@@ -321,9 +364,10 @@ layout. With two bulbs, `thirds` uses the outer thirds (`t1` and `t3`). If
 
 A **reaction** is what the bulbs do with the colors: plain color, or one layer
 that reacts to the picture or to the audio. The default is still `color`, so
-nothing changes unless you ask. The panel shows one **Reaction** dropdown
-inside **Look**, split into **Video** and **Audio** groups, so the
-same control says how the lights react and what they react to.
+nothing changes unless you ask. The transport shows one **Reaction** dropdown,
+split into **Video** and **Audio** groups, so the same control says how the
+lights react and what they react to; **00 Source** repeats the selection and
+carries its strength.
 
 | reaction   | source | what it does |
 |------------|--------|--------------|
@@ -358,7 +402,7 @@ deliberately slow; it averages the scene instead of pumping with every cut. It
 can only lift a dark scene when the brightness ceiling leaves room, so set
 **Brightness** around 80 if you want both directions; at 100 it mostly dims.
 
-**Auto Lux.** A checkbox in **Look** turns the optional light sensor into a
+**Auto Lux.** A checkbox in **00 Source** turns the optional light sensor into a
 brightness layer for **every** reaction: color, equalize, cut, motion, duotone,
 beat and vu keep their own colors and pulses, while Auto Lux holds the room at
 `--lux-target` (default `50`). `contrib/lux-bridge.py` receives a reading from
@@ -370,27 +414,29 @@ when there is no reading. The panel shows the current reading and its age.
 Setup, wiring and the limits are in
 [`contrib/lux-sensor.md`](contrib/lux-sensor.md).
 
-The panel exposes every reaction in **Look**, with the strength,
-profile or dynamics that apply. The matching flags and command examples are in
-the [command line reference](docs/cli.md#styles-reactions-and-sampling).
+The transport selects the reaction; **00 Source** carries its strength and the
+related look controls. The matching flags and command examples are in the
+[command line reference](docs/cli.md#styles-reactions-and-sampling).
 
 ### 🔊 Audio Dynamics
 
-Audio modes lay the look out as a fixed device rack in the centre column:
-**EQ → COMP → MAPPER**. The **EQ** and **COMP** devices have a power switch;
-bypassing a device keeps it and its settings, dims it and tags it
-**Bypassed**. **MAPPER** has no switch and is read-only: it shows the spread
-over the enabled bulbs. The order is fixed because the analyser runs the EQ
-first and the dynamics shaping second.
+Audio modes use the same six-module Device View: **00 Source → 01 EQ → 02
+Dynamics → 03 Mapper → 04 Group bus → 05 Color Shaper**. **01 EQ** and **02
+Dynamics** have a power switch; bypassing a device keeps it and its settings,
+dims it and tags it **Bypassed**. **03 Mapper** has no switch and is read-only:
+it shows the spread over the enabled bulbs. The order is fixed because the
+analyser runs the EQ first and the dynamics shaping second; the Group bus and
+Color Shaper sit after the mapper, before the lamp.
 
-The **COMP** device is four **dynamics** controls: a dBFS gate,
+The **02 Dynamics** device is four **dynamics** controls: a dBFS gate,
 an envelope follower and a punch curve that decide how hard the bulbs are
 driven. The look is compressor-style, in the spirit of an SSL bus compressor,
 but this stage never compresses the audio mpv plays — it only shapes the light.
 **Gate** is the dBFS level where the bulbs start to open, **Rise** and
 **Fall** are the envelope in milliseconds, and **Punch** is how hard levels
 above the gate drive the brightness: at 1× the bulbs rise gently, at 4× a small
-push above the gate reaches full brightness. Switching **COMP** off bypasses
+push above the gate reaches full brightness. Switching **02 Dynamics** off
+bypasses
 the gate and the punch curve: the bulbs follow a plain **−48…−6 dBFS** window,
 and Rise and Fall still smooth the envelope.
 The timeline stops at **−36 dBFS**, like Pro-C 2. The gate knob carries
@@ -441,7 +487,8 @@ gentle meter.
 ### 🎛 Graphic EQ
 
 Audio modes feed from a parametric EQ with **2 to 16 bands** (default **8**). It
-is the first device in the rack. Each band carries **frequency**, **shape**,
+is **01 EQ**, the first audio module after **00 Source**. Each band carries
+**frequency**, **shape**,
 **Q**, **slope**, **gain**, **lamp**, **solo** and an on/off state. The panel's
 **EQ** device draws the curve with numbered nodes and one fader per band. Drag a
 node to move frequency and gain; the wheel, a right-drag or Alt-drag changes Q;
@@ -512,7 +559,7 @@ They are `--react-auto off|ssl|api|hybrid`, and active detection is
 ### 🎵 Audio Colors
 
 Audio modes have six color sources, picked in the **Color mode** row of
-**Look**. The panel swaps its controls to match the mode, and `lights.json` /
+**00 Source**. The panel swaps its controls to match the mode, and `lights.json` /
 the CLI use the same names.
 
 | mode | color source | controls |
@@ -597,7 +644,7 @@ after the copy — grid sampling, color math and UDP — is cheap.
 Measured on a Ryzen 5 3600X (6C/12T), GTX 1660 Ti with NVDEC, 16 GB and
 Wayland: a looping H.264 4K60 clip in a 1280×720 window, three bulbs on
 loopback, median of three 15 s runs after a 6 s warm-up. CPU is a share of the
-whole machine, as in Activity.
+whole machine, as in the **Activity** drawer.
 
 | case | capture | mpv | sync | sync RAM | WiZ UDP |
 | --- | --- | --- | --- | --- | --- |
@@ -615,7 +662,7 @@ source copy at 8 fps and widens the grid. If mpv drops frames, lower `--fps`
 or pick `lean`. UDP stays at a few KB/s: an unchanged color is not re-sent
 for 2 s.
 
-**Activity** plots the same numbers live — CPU %, RAM MB and UDP KB/s, one line
+The **Activity** drawer plots the same numbers live — CPU %, RAM MB and UDP KB/s, one line
 each for mpv and the panel. CPU is a share of the whole processor and each lane
 scales to its busiest sample, so a small mpv share stays visible. CPU and RSS
 read `/proc`, so the chart is Linux-only for those lanes. The UDP rate comes
@@ -637,9 +684,10 @@ process reads that file, fades the colors and sends `setPilot` datagrams to the
 bulbs.
 It also rewrites `stats-<pid>.json` once a second with the capture rate and the
 UDP throughput. The optional panel serves its own HTML/CSS/JS from
-`127.0.0.1:8765`, writes `lights.json` and `scenes.json`, and starts or stops
-the sync with an argument list. The [Mermaid source](docs/architecture.mmd) is
-next to the SVG.
+`127.0.0.1:8765`, writes `lights.json`, `scenes.json` and the live `mix.json`,
+and starts or stops the sync with an argument list. The sync re-reads the mix
+every 250 ms, so a fader, a mute or a clip reaches the output without restarting
+playback. The [Mermaid source](docs/architecture.mmd) is next to the SVG.
 
 ```text
               screenshot-raw (video only, no OSD)
@@ -717,13 +765,13 @@ created with the permissions described in
 | Variable | Effect |
 | --- | --- |
 | `WIZ_LIGHTS` / `WIZ_LIGHT_IPS` | Default bulb list when `--lights` is absent. |
-| `XDG_RUNTIME_DIR` | Where `state*.json`, `stats-*.json`, `control.json`, `gui-daemon.json` and the optional `lux.json` live (default `/tmp/wiz-ambilight`). |
+| `XDG_RUNTIME_DIR` | Where `state*.json`, `stats-*.json`, `mix.json`, `control.json`, `gui-daemon.json` and the optional `lux.json` live (default `/tmp/wiz-ambilight`). |
 | `XDG_CONFIG_HOME` | Base for `wiz-ambilight/lights.json`, `scenes.json` and `mpv/scripts/wiz_ambilight.lua` (default `~/.config`). |
 | `WIZ_AMBILIGHT_GUI_CONFIG` | Path to `lights.json`. |
 | `WIZ_AMBILIGHT_SCENES_CONFIG` | Path to `scenes.json`. |
 
-The runtime directory is `0700`; the two configuration files are written
-`0600`. The JSON schemas are in
+The runtime directory is `0700`; both configuration files and `mix.json` are
+written `0600`. The JSON schemas are in
 [`docs/development.md`](docs/development.md#config-format).
 
 ## ⌨️ Command Line
@@ -748,13 +796,13 @@ default and its range, so the README does not repeat the command catalogue.
 | **Only some bulbs are found** | Press **Scan network** again: a manual scan probes every address on the local `/24` and the broadcast three times, which finds bulbs that ignore broadcast. If one is still missing, it is probably on another VLAN/guest network or outside that subnet; pin it from the [command line](docs/cli.md). |
 | **Buttons do nothing / “No reply from …”** | The panel names the bulbs that did not answer. Compare **Panel network** in the panel with the bulb IPs: if it says `192.168.1.5 outside this subnet`, the computer is on a different network (hotspot, VPN, Ethernet bridge down). Join the bulbs' Wi-Fi, or check `ip -brief addr` and the router's client list. |
 | **`mpv could not grab frames`** | Your VO does not support raw screenshots. Launch the file with a GPU output (`--vo=gpu`) or software screenshots (`--screenshot-sw=yes`) after `--`; do not use `--vo=null` or `--no-video`. |
-| **Colors look wrong / sides swapped** | Press **Install script** in the panel to replace the copy, restart mpv, and check the zone assigned to each bulb in **Lights**. |
+| **Colors look wrong / sides swapped** | Press **Install Lua** in **00 Source** to replace the copy, restart mpv, and check the zone assigned to each bulb in **Lights**. |
 | **Stutter on 4K** | Pick `lean` in **Sampling**; lower the capture rate from the [command line](docs/cli.md) if needed. |
 | **Bulbs lag behind the picture** | Pick `reactive` in **Capture & fade preset**; the finer fade and send values are in the [command line reference](docs/cli.md). |
 | **Cuts feel soft** | Pick `reactive`; lower the fade value from the [command line](docs/cli.md) for smaller transitions too. |
 | **Bulbs keep the last color after quitting** | Expected. `--on-exit off` from the [command line](docs/cli.md) turns them off instead. |
-| **Attach does nothing** | Press **Install script** in the panel, restart mpv, choose **Attach to mpv** and press **Start Ambilight**. Check that only one mpv instance is playing (the control file is global). |
-| **Panel says “already running”** | A sync child is still alive. Press **Stop**, or use the PID shown in the **Session** status pill / `$XDG_RUNTIME_DIR/wiz-ambilight/gui-daemon.json`. |
+| **Attach does nothing** | Press **Install Lua** in **00 Source**, restart mpv, set **Source** to **Attach** in the transport and press **Start** (▶). Check that only one mpv instance is playing (the control file is global). |
+| **Panel says “already running”** | A sync child is still alive. Press **Stop**, or use the PID shown in the status bar / `$XDG_RUNTIME_DIR/wiz-ambilight/gui-daemon.json`. |
 | **Port 8765 is taken** | Start the panel with `--gui-port 9000`; see the [command line reference](docs/cli.md). |
 | **Bulb names** | Not available over UDP. Name them in the panel; `--discover` maps IP ↔ model ↔ MAC from the [command line](docs/cli.md). |
 
@@ -790,17 +838,15 @@ Four pieces are known to be missing, in the order they matter:
    reconciling with `getPilot` are worth their complexity.
 3. **Release hygiene.** A `SECURITY.md` refresh and an antivirus scan of each
    release archive, recorded with its date.
-4. **UI/UX redesign.** The panel has grown control by control and now asks the
-   reader to hold too much in their head. Rework it around Apple's design
-   principles — hierarchy, clarity, deference and depth — instead of adding
-   another row: one obvious primary action per card, progressive disclosure for
-   the tuning knobs, plain-language labels before technical detail, and the
-   live meter treated as feedback rather than another control. The audit and the
-   staged plan — a live mix bus, a per-track shaper and scenes as clips, with the
-   Inspector removed — live in
-   [`docs/mockups/daw-restructure/`](docs/mockups/daw-restructure/README.md).
-   This is a redesign, not a new feature; the reaction algorithms stay as they
-   are.
+4. **UI/UX redesign.** The panel is being reworked around a DAW: a live mix
+   bus, a six-module Device View, clips per lamp and a single browser instead of
+   the old Inspector. Hierarchy, progressive disclosure and plain-language
+   labels replace the rows that grew one by one, and the live meter is feedback
+   rather than another control. The audit and the staged plan are in
+   [`docs/mockups/daw-restructure/`](docs/mockups/daw-restructure/README.md);
+   the interface contract they converge on is
+   [`docs/design.md`](docs/design.md). This is a redesign, not a new feature;
+   the reaction algorithms stay as they are.
 
 ## 🙏 Credits & License
 

@@ -472,7 +472,7 @@ def send_commands(commands, timeout: float = 0.7, port: int = DEFAULT_PORT) -> d
 # --------------------------------------------------------------------------- #
 
 MIX_NAME = "mix.json"
-MIX_VERSION = 1
+MIX_VERSION = 2
 MIX_REFRESH = 0.25
 MIX_GAIN_MAX = 2.0
 MIX_SAT_MAX = 3.0
@@ -527,6 +527,15 @@ def _normalize_hold(raw, ip: str):
     return {"rgb": channels, "dim": dim}
 
 
+def _clip_name(raw, field: str):
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError(f"{field} must be a name or null")
+    name = "".join(ch for ch in raw if ch.isprintable()).strip()[:40]
+    return name or None
+
+
 def _normalize_track(raw, ip: str) -> dict:
     if not isinstance(raw, dict):
         raise ValueError(f"track {ip} must be an object")
@@ -535,6 +544,7 @@ def _normalize_track(raw, ip: str) -> dict:
         "hue": 0.0,
         "sat": 1.0,
         "hold": None,
+        "clip": None,
         "mute": False,
         "solo": False,
         "group": None,
@@ -558,6 +568,8 @@ def _normalize_track(raw, ip: str) -> dict:
         track["group"] = (group or "").strip()[:40] or None
     if "hold" in raw:
         track["hold"] = _normalize_hold(raw["hold"], ip)
+    if "clip" in raw:
+        track["clip"] = _clip_name(raw["clip"], f"track {ip}: clip")
     return track
 
 
@@ -594,6 +606,23 @@ def _normalize_clip(raw):
     return {"name": name, "native": _mix_bool(raw.get("native", False), "clip native")}
 
 
+def _mix_clip(tracks: dict):
+    """The clip that still owns every held lamp, or None when mixed.
+
+    ``clip`` is a summary, never a second source of truth: it exists only
+    while the per-track references agree, so a partial stop can never leave a
+    stale name behind.
+    """
+    names = {
+        entry["clip"]
+        for entry in tracks.values()
+        if entry.get("hold") and entry.get("clip")
+    }
+    if len(names) == 1:
+        return {"name": names.pop(), "native": False}
+    return None
+
+
 def normalize_mix(raw) -> dict:
     """Validate a whole mix document; raise ValueError on anything unexpected.
 
@@ -601,11 +630,14 @@ def normalize_mix(raw) -> dict:
     never be applied, because half a mix can leave the bulbs on the wrong
     colour or brightness. Unknown keys are ignored so later stages can extend
     the document without breaking older syncs.
+
+    Version 1 had one global ``clip`` name. It is read as a hint and copied to
+    the held tracks, so an existing file keeps its labels after the upgrade.
     """
     if not isinstance(raw, dict):
         raise ValueError("mix must be a JSON object")
     version = raw.get("version", MIX_VERSION)
-    if version != MIX_VERSION:
+    if version not in (1, MIX_VERSION):
         raise ValueError(f"unsupported mix version {version!r}")
 
     raw_tracks = raw.get("tracks", {})
@@ -620,6 +652,17 @@ def normalize_mix(raw) -> dict:
             raise ValueError(f"invalid track address {ip!r}") from None
         tracks[ip] = _normalize_track(entry, ip)
 
+    legacy_clip = _normalize_clip(raw.get("clip"))
+    if version != 1:
+        legacy_clip = None
+    for entry in tracks.values():
+        if not entry["hold"]:
+            # A reference without a hold would be a second state to keep in
+            # sync; the hold owns the lamp, so the reference goes with it.
+            entry["clip"] = None
+        elif legacy_clip and not entry["clip"]:
+            entry["clip"] = legacy_clip["name"]
+
     raw_groups = raw.get("groups", {})
     if not isinstance(raw_groups, dict):
         raise ValueError("groups must be an object")
@@ -632,7 +675,7 @@ def normalize_mix(raw) -> dict:
 
     return {
         "version": MIX_VERSION,
-        "clip": _normalize_clip(raw.get("clip")),
+        "clip": _mix_clip(tracks),
         "tracks": tracks,
         "groups": groups,
     }

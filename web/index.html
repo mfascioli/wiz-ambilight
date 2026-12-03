@@ -97,7 +97,21 @@
     </main>
   </div>
 
-  <section class="devices" id="devices">
+  <section class="chain" id="chain" aria-label="Device chain">
+    <div class="chain-nav">
+      <button class="chain-arrow" id="chainPrev" type="button" title="Previous device" aria-label="Previous device">‹</button>
+      <div class="chain-jump" id="chainJump" role="group" aria-label="Jump to device">
+        <button type="button" data-chain-jump="sourceDevice" title="Source (Alt+0)"><b>00</b><span>SOURCE</span></button>
+        <button type="button" data-chain-jump="eqDevice" title="Equalizer (Alt+1)"><b>01</b><span>EQ</span></button>
+        <button type="button" data-chain-jump="compDevice" title="Dynamics (Alt+2)"><b>02</b><span>DYNAMICS</span></button>
+        <button type="button" data-chain-jump="mapperDevice" title="Mapper (Alt+3)"><b>03</b><span>MAPPER</span></button>
+        <button type="button" data-chain-jump="groupDevice" title="Group bus (Alt+4)"><b>04</b><span>GROUP</span></button>
+        <button type="button" data-chain-jump="shaperDevice" title="Color shaper (Alt+5)"><b>05</b><span>SHAPER</span></button>
+      </div>
+      <span class="chain-hint">ALT+0–5 JUMP · WHEEL SCROLLS</span>
+      <button class="chain-arrow" id="chainNext" type="button" title="Next device" aria-label="Next device">›</button>
+    </div>
+    <section class="devices" id="devices">
     <article class="device source-device" id="sourceDevice">
       <header class="dev-head">
         <span class="power static on" title="Global source"><i></i></span>
@@ -163,12 +177,12 @@
             <button type="button" class="switch" id="whiteLeds" role="switch" aria-checked="false" aria-label="White LEDs"></button>
             <span class="label">WHITE LEDS</span>
           </div>
-          <div class="src-row src-switch">
-            <button type="button" class="switch" id="dryRun" role="switch" aria-checked="false" aria-label="Dry run"></button>
-            <span class="label">DRY RUN</span>
-            <span class="value" id="luaTag">—</span>
-            <button class="ghost" id="installBtn">Install Lua</button>
-          </div>
+        </div>
+        <div class="src-row src-switch src-lua">
+          <button type="button" class="switch" id="dryRun" role="switch" aria-checked="false" aria-label="Dry run"></button>
+          <span class="label">DRY RUN</span>
+          <span class="value" id="luaTag">—</span>
+          <button class="ghost" id="installBtn" title="Install the Lua script">Install Lua</button>
         </div>
       </div>
     </article>
@@ -367,6 +381,7 @@
         <button class="ghost shp-add" id="addColorBtn">+ Save colour</button>
       </div>
     </article>
+    </section>
   </section>
 
   <footer class="mixer panel">

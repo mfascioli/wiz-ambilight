@@ -62,13 +62,13 @@ playback. `GET /api/mix` returns `{mix, path, error}`.
 
 ```json
 {
-  "version": 1,
-  "clip": {"name": "Cinema", "native": false},
+  "version": 2,
   "tracks": {
     "192.0.2.11": {
       "gain": 0.5, "hue": 0, "sat": 1, "mute": false, "solo": false,
       "group": "Walls",
-      "hold": {"rgb": [232, 163, 92], "dim": 62}
+      "hold": {"rgb": [232, 163, 92], "dim": 62},
+      "clip": "Cinema"
     }
   },
   "groups": {
@@ -83,11 +83,20 @@ playback. `GET /api/mix` returns `{mix, path, error}`.
 - `hold` replaces the source colour and dimming; `{"off": true}` keeps the lamp
   off. Hue and saturation apply first, then `gain` multiplies dimming (clamped
   to 10–100).
+- `tracks[ip].clip` names the scene holding that lamp. It only exists together
+  with a `hold`: clearing the hold clears the reference, and a reference sent
+  without a hold is dropped. The sync never reads it; it only labels the UI.
+- `GET /api/mix` returns a derived `mix.clip`: `{"name": "Cinema", "native":
+  false}` when every held lamp agrees on the name, otherwise `null`. Version 1
+  documents stored the name globally; loading one moves it onto the held tracks.
 - Mute is one `setState false`, not gain 0. When it is released the sync
   forgets the dedupe cache and resends the full colour.
 - A scene applied while the sync runs becomes per-lamp holds. A native WiZ
   scene, or a scene with a white-temperature lamp, is refused as a whole
   instead of applying a partial look.
+- Capturing a scene reads the effective colour (hold, track shaper and group
+  bus) without modifying the mix: a capture while clips play is WYSIWYG and
+  leaves every hold and clip reference in place.
 
 ## Config format
 
@@ -491,9 +500,9 @@ only for bulbs whose `getPilot` had no `pc`. It asks in a daemon thread so a
 slow or absent device never stalls the request, keeps a reading for
 `POWER_STALE` (90 s), and stops asking a device after `POWER_ATTEMPTS` (3)
 silent answers until a manual scan clears the list. Watts reach the snapshot
-as `power` on each light row and the panel shows them only in the **Inspector**
-— the target's total, with `(n/m)` when only some bulbs meter — never on a
-Light row.
+as `power` on each light row and the panel shows them only in the track
+popover - the target's total, with `(n/m)` when only some bulbs meter - never
+on a Light row.
 
 ## Tests and CI
 

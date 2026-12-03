@@ -1266,6 +1266,49 @@ class MixPanelTests(unittest.TestCase):
         self.assertEqual(entry["hold"], {"rgb": [232, 163, 92], "dim": 62})
         self.assertEqual(entry["gain"], 0.5)
 
+    def test_update_mix_labels_the_held_track_and_clears_it_on_release(self):
+        panel = self.make_panel()
+        panel.update_mix(
+            {
+                "tracks": {
+                    "10.0.0.2": {
+                        "hold": {"rgb": [1, 2, 3], "dim": 50},
+                        "clip": "Gel",
+                    }
+                }
+            }
+        )
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["tracks"]["10.0.0.2"]["clip"], "Gel")
+        self.assertEqual(mix["clip"], {"name": "Gel", "native": False})
+        track = next(
+            item for item in panel.snapshot()["tracks"] if item["ip"] == "10.0.0.2"
+        )
+        self.assertEqual(track["clip"], "Gel")
+        panel.update_mix({"tracks": {"10.0.0.2": {"hold": None}}})
+        mix = panel.get_mix()["mix"]
+        self.assertIsNone(mix["tracks"]["10.0.0.2"]["clip"])
+        self.assertIsNone(mix["clip"])
+
+    def test_a_clip_without_a_hold_never_reaches_the_bus(self):
+        panel = self.make_panel()
+        panel.update_mix({"tracks": {"10.0.0.2": {"clip": "Ghost"}}})
+        mix = panel.get_mix()["mix"]
+        self.assertIsNone(mix["tracks"]["10.0.0.2"]["clip"])
+        self.assertIsNone(mix["clip"])
+
+    def test_the_global_clip_from_an_older_client_labels_the_holds(self):
+        panel = self.make_panel()
+        panel.update_mix(
+            {
+                "tracks": {"10.0.0.2": {"hold": {"rgb": [1, 2, 3], "dim": 50}}},
+                "clip": {"name": "Legacy", "native": False},
+            }
+        )
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["tracks"]["10.0.0.2"]["clip"], "Legacy")
+        self.assertEqual(mix["clip"], {"name": "Legacy", "native": False})
+
     def test_update_mix_rejects_invalid_input(self):
         panel = self.make_panel()
         cases = [
@@ -1410,9 +1453,56 @@ class MixPanelTests(unittest.TestCase):
         panel.save_scene("Clip")
         panel.session.running = lambda: True
         panel.apply_scene("Clip", ip)
+        # The live source moves on while the clip keeps the hold.
+        panel.control(ip, {"hex": "#0000ff", "brightness": 100})
         before = panel.get_mix()["mix"]
         panel.save_scene("Later")
         self.assertEqual(panel.get_mix()["mix"], before)
+        # Capture is WYSIWYG: the held green, not the source blue.
+        captured = panel.scenes["Later"][ip]
+        self.assertEqual(
+            (captured["r"], captured["g"], captured["b"]), (0, 255, 0)
+        )
+        self.assertEqual(captured["dimming"], 70)
+
+    def test_capture_of_an_unheld_lamp_keeps_the_processed_reading(self):
+        panel = webui.Panel(m, demo=True)
+        ip = sorted(panel.config["lights"])[0]
+        # The sync already applied the gain; the live reading is post-mix.
+        panel.control(ip, {"hex": "#00ff00", "brightness": 25})
+        panel.update_mix({"tracks": {ip: {"gain": 0.5}}})
+        panel.save_scene("Live")
+        captured = panel.scenes["Live"][ip]
+        self.assertEqual(captured["dimming"], 25)
+        self.assertEqual(
+            (captured["r"], captured["g"], captured["b"]), (0, 255, 0)
+        )
+
+    def test_each_lamp_keeps_its_own_clip_reference(self):
+        panel = webui.Panel(m, demo=True)
+        first, second = sorted(panel.config["lights"])[:2]
+        panel.control(first, {"hex": "#00ff00", "brightness": 70})
+        panel.save_scene("First")
+        panel.control(second, {"hex": "#0000ff", "brightness": 40})
+        panel.save_scene("Second")
+        panel.session.running = lambda: True
+        panel.apply_scene("First", first)
+        panel.apply_scene("Second", second)
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["tracks"][first]["clip"], "First")
+        self.assertEqual(mix["tracks"][second]["clip"], "Second")
+        # Two owners: the global summary is no longer a single name.
+        self.assertIsNone(mix["clip"])
+        # A partial stop clears only that lamp's reference.
+        panel.update_mix({"tracks": {first: {"hold": None}}})
+        mix = panel.get_mix()["mix"]
+        self.assertIsNone(mix["tracks"][first]["clip"])
+        self.assertEqual(mix["tracks"][second]["clip"], "Second")
+        self.assertEqual(mix["clip"], {"name": "Second", "native": False})
+        # A reload rebuilds the same references from the document.
+        reloaded = m.normalize_mix(json.loads(json.dumps(mix)))
+        self.assertEqual(reloaded["tracks"][second]["clip"], "Second")
+        self.assertEqual(reloaded["clip"], {"name": "Second", "native": False})
 
     def test_direct_scene_releases_the_clip_hold(self):
         panel = webui.Panel(m, demo=True)

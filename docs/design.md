@@ -3,7 +3,7 @@
 The local panel is an Ableton-inspired control surface: one dense rack on a
 dark neutral field, amber for values, teal for the live signal path, and
 square corners throughout. It borrows the grammar of a DAW — transport bar,
-browser, session board, device rack, inspector and mixer — so the
+browser, session board, device rack and mixer — so the
 whole sync reads as one instrument. This file records that language and the
 layout rules;
 the product documentation lives in the [README](../README.md). The distilled
@@ -42,12 +42,13 @@ the strict CSP (`style-src 'self'`, no `unsafe-inline`) still holds.
 
 ## Reading order
 
-The signal path is fixed and numbered on the devices: **01 EQ → 02 Dynamics →
-03 Mapper**. The transport sits above it (`mpv → Lua → Python → WiZ`), the
-browser drives the session board, and the mixer closes the loop back to the
-bulbs. The panels answer one question each: what is playing (transport), what
-is available (browser), what is assigned (session), how it is shaped (devices),
-and what is actually lit (inspector and mixer).
+The signal path is fixed and numbered on the devices: **00 Source → 01 EQ → 02
+Dynamics → 03 Mapper → 04 Group bus → 05 Color Shaper**. The transport sits
+above it (`mpv → Lua → Python → WiZ`), the browser drives the session board, and
+the mixer closes the loop back to the bulbs. The panels answer one question
+each: what is playing (transport), what is available (browser), what is assigned
+(session), how it is shaped (devices), and what is actually lit (mixer and
+meters).
 
 ## Layout
 
@@ -56,17 +57,18 @@ The app is a four-row grid, then a three-column workspace:
 - **Row 1 — transport** (`52px`): brand and status square, **Browse**, sync
   state, stop/start, the media name, live CPU/RAM/UDP figures, the version and
   demo badges, and **Quit**.
-- **Row 2 — workspace**: the browser drawer, the centre session column, and the
-  inspector.
-- **Row 3 — device chain** (`220px`): the fixed **EQ → COMP → MAPPER** chain in
-  one horizontal band across the full width, like Ableton's Device View.
-- **Row 4 — mixer** (`198px`): group and bulb channel strips and the master
+- **Row 2 — workspace**: the browser drawer and the centre session column.
+- **Row 3 — device chain** (`220px`): a navigation strip over the six modules
+  **00 Source → 01 EQ → 02 Dynamics → 03 Mapper → 04 Group bus → 05 Color
+  shaper**, in one horizontal band across the full width, like Ableton's Device
+  View.
+- **Row 4 — mixer** (`192px`): group and bulb channel strips and the master
   fader, pinned to the right like a DAW master.
 
-The workspace is `248px | 1fr | 300px`. The centre column is the **Session**
-board alone, so it keeps the whole workspace height. The device chain is a
-sibling of the workspace, not part of it: it scrolls sideways when the three
-devices do not fit and never stacks vertically.
+The workspace is `248px | 1fr`. The centre column is the **Session** board
+alone, so it keeps the whole workspace height. The device chain is a sibling of
+the workspace, not part of it: all six modules fit at `1600px`, and below that
+the band scrolls sideways and never stacks vertically.
 
 ### Transport
 
@@ -82,22 +84,20 @@ panel and stops the sync it started.
 
 ### Browser
 
-Four tabs — **Lights**, **Groups**, **Scenes** and **Colors** — share one
-search field (`Search lights, groups, scenes`), the scan action and an online
-count. Direct control lives in the Inspector's bulb panel, not in a browser tab:
-its **TARGET** select starts on the selected bulb and widens to a group or all
-bulbs, sending colour, power, white temperature, WiZ scenes and their speed,
-plus **All** / **None** for sync membership. Selecting a bulb in the browser or
-the session board retargets both the Inspector and its direct controls to that
-bulb.
+Three tabs — **Lights**, **Groups** and **Devices** — share one search field
+(`Search lights, groups, devices`), the scan action and an online count. Direct
+control lives in the track popover, not in a browser tab: its **TARGET** select
+starts on the selected bulb and widens to a group or all bulbs, sending colour,
+power, white temperature, WiZ scenes and their speed, plus **All** / **None** for
+sync membership. Selecting a bulb in the browser or the session board retargets
+the popover to that bulb.
 **Groups** is where the user creates, names, colours and fills groups; there is
 no Room concept. A group is a named set of IPs, stored separately from
 `group_colors` and `group_dims`. The editor is a modal sheet with a name, a
 palette swatch row, a bulb checklist and Save/Delete; checking a bulb that lives
-in another group moves it here, and a group left empty is dropped. The
-Inspector's **Group** select moves the selected bulb in one step, including
-**+ New group…** with the bulb already checked; a bulb belongs to at most one
-group.
+in another group moves it here, and a group left empty is dropped. The popover's
+**Group** select moves the selected bulb in one step, including **+ New
+group…** with the bulb already checked; a bulb belongs to at most one group.
 
 The group, scene, **Setup** and **Log** sheets are modal: the rest of the app is
 `inert` while one is open, Tab cycles inside the sheet, Escape closes it, and
@@ -105,26 +105,35 @@ focus returns to the control that opened it.
 
 The lights list shows name, IP, zone and model; each row carries identify, an
 inclusion switch and a two-step **Forget** that removes the row from
-`lights.json` (never the bulb). Scenes list saved looks with a launch and delete
-action; colors list saved `{hex, brightness}` pairs.
+`lights.json` (never the bulb). The Devices tab lists the six chain modules and
+scrolls the chain to the selected one. Saved scenes live in the session board;
+saved `{hex, brightness}` pairs live in the Color Shaper palette.
 
 ### Session
 
 The session board is **scenes × groups × bulbs**, drawn like a DAW clip grid.
 Each row is a scene, each group is a column head, and each cell is the clip for
-one bulb in that group. A cell launches the scene into that group only; the
-group head launches it across the group. **Capture scene** snapshots the current
-per-bulb colours, **Clear** resets the playing state. The status line names the
-scene that is live, and scene launches respect the same mute/solo/dim gating as
-direct control.
+one bulb in that group. A cell launches the scene into that bulb only; the group
+head launches it across the group. The indicators come from `mix.json` after
+every poll and reload: a lamp is playing when its `hold` carries that clip name,
+and a group head shows **partial** when only some of its bulbs agree. **Capture
+scene** snapshots the effective colour each bulb is showing — hold, shaper and
+group bus included — without releasing or rewriting any hold. **Stop** releases
+one lamp, one group or all clips and clears only those references; the status
+line shows one name when every held lamp shares it, otherwise the clip and held
+counts. Scene launches respect the same mute/solo/dim gating as direct control.
 
 ### Device rack
 
 The chain is a full-width horizontal band at the base of the screen, above the
-mixer: **01 EQ → 02 Dynamics → 03 Mapper**, each individually bypassable except
-the read-only Mapper. Teal marks the live path, amber marks values. The devices
-share one height and sit side by side; the band scrolls horizontally instead of
-stacking when it is narrow.
+mixer: **00 Source → 01 EQ → 02 Dynamics → 03 Mapper → 04 Group bus → 05 Color
+shaper**, each individually bypassable except the read-only Mapper. Teal marks
+the live path, amber marks values. A compact navigation strip above the modules
+carries previous/next chevrons, the `00–05` jump chips (`Alt+0`–`Alt+5`) and a
+wheel hint. The wheel walks the chain sideways except over controls that own it;
+a visible scrollbar and the chevrons keep every module reachable when the band
+is narrower than the six modules. The devices share one height and sit side by
+side; the band never stacks.
 
 **01 · EQ** (parametric, 2–16 bands, default 8). The main body is a three-zone
 grid: a knob rail (`FREQ` / `GAIN` / `Q`), the response canvas with the band
@@ -193,37 +202,24 @@ naming the band, its frequency and the bulb. It has no controls — a static tea
 power lamp and a **READ ONLY** tag — because mapping is edited through band
 lamps and colours elsewhere.
 
-### Inspector
+### Source, group bus and Color Shaper
 
-The right column holds three panels:
+- **00 · Source** is the look stage: media path and attach mode, profile, style,
+  brightness, vibrance, reaction and strength, **Auto Lux**, **Color mode** and
+  its palette, **White LEDs**, **Dry Run** and the Lua install action.
+  **Setup** opens the dialog for the advanced fields (layout, reaction profile
+  and target, manual sampling, Auto Lux target); the readout shows the live lux
+  beside its target. Rows stay flat key/value pairs, never nested boxes.
+- **04 · Group bus** carries the selected group's trim and tint, its mute/solo
+  and the per-lamp offsets, with an explicit group scope so a bus edit never
+  leaks into another group.
+- **05 · Color Shaper** works on the selected track: **Follow** or **Hold**
+  mode, Hue, Saturation, Level and Hold, a live fill swatch, Capture/Release
+  and the saved palette. It is the last stage before the lamp.
 
-- **Inspector** — the selected bulb and the direct controls: swatch and name,
-  its on/off state, a **TARGET** select that widens from the selected bulb to a
-  group or all bulbs, dimming, a colour picker with the saved-colour swatches,
-  white temperature, the WiZ scene and speed with **Apply**, zone, a group
-  select that moves the bulb, sync inclusion with **All** / **None**,
-  **Forget**, and RSSI / firmware / watts / model. The power lamp follows the
-  whole target; the colour and hex follow its first lit bulb. This is the only
-  place direct control lives, so it is visible without opening a tab. Metered
-  watts live here as readouts, never on a browser row; a bulb that does not
-  report metering shows `On` with no number, and no draw is invented.
-- **Look** — source mode (`Attach` / `Launch`), the video path and picker, the
-  reaction select with a one-line hint, strength, **Auto Lux**, **Color mode**
-  (mode select plus the swatches that mode uses), **White LEDs**,
-  capture/fade preset, style, **Brightness**, **Vibrance**, **Dry Run** and the
-  attach **Install Lua script** action. **Setup** opens a dialog for the
-  advanced fields that would not fit inline: layout, reaction profile and target
-  luma, manual sampling (fps, columns, block average, frame) and the Auto Lux
-  target. The Auto Lux readout shows the live value and its target. Rows are
-  flat key/value pairs, never nested boxes.
-- **Activity** — one canvas (see below) with a four-item legend, and a **Log**
-  action that opens the last lines of the session log in a dialog.
-
-From 1181px wide and 740px tall the column becomes a two-column bank: Look takes
-the full height on the left, Inspector and Activity stack on the right. Look
-then fits every control without an internal scrollbar at 1280×900, 1440×900,
-1536×864 and 1920×1080. On shorter or narrower desktops the three panels stack
-and the column scrolls as one surface.
+Direct bulb control — power, colour, white temperature, WiZ scene and speed,
+group move, sync inclusion, **Forget**, metered watts and RSSI — lives in the
+track popover, which the browser and the session board select.
 
 ### Mixer
 
@@ -261,30 +257,25 @@ a row or re-rendering the EQ therefore never drops focus to `body`.
 - The desktop layout is the screenshot and the test contract. It fills a
   **1920×1080** screen: content caps at `1920px`, the app uses `100dvh`, and
   the page itself never scrolls (`body` overflow hidden). Zones with long
-  content — browser, session board and, below the desktop breakpoints, the
-  inspector — keep their own scroll.
-- From **1181px** wide and **740px** tall the inspector is a **two-column
-  bank**: Look takes the full height on the left, Inspector and Activity stack
-  on the right, and Look shows every control without an internal scrollbar.
-  From `940px` tall Look returns to full-width key/value rows; below that the
-  rows pair up two per line and tighten so the same controls still fit.
-- Below `1000px` of viewport height the fixed bands, inspector rows and Look
-  rows compact so every zone stays on screen, including on a 1080p monitor
-  after browser chrome. Below `820px` the bands and Look controls compact again
-  for a 1366×768 laptop.
-- At **≤1320px** the Dynamics and Mapper header subtitles hide so their device
-  tools fit; the chain keeps its three columns. A bypassed device also hides
+  content — browser, session board and the device chain — keep their own scroll.
+- Below `1000px` of viewport height the mixer compacts to `172px`; below
+  `820px` the status bar and transport tighten, the mixer drops to `150px` and
+  the chain keeps `218px`, enough for the navigation strip and six uncut
+  modules on a 1366×768 laptop.
+- At **≤1320px** the Dynamics and Mapper header subtitles hide, the jump chips
+  drop their names to `00–05` and the wheel hint hides; the six-module chain
+  keeps scrolling sideways instead of stacking. A bypassed device also hides
   its subtitle, because the `BYPASSED` tag takes its place.
 - At **≤1180px** the workspace becomes one column and the browser turns into a
   fixed drawer that slides in from the left (`translateX(-105%)`, `.browser.open`
   shows it); the transport **Browse** button appears to reopen it. A closed
   drawer is `inert` and `aria-hidden`, so its tabs and rows leave the tab order;
   opening focuses the selected tab and closing returns focus to **Browse**. The
-  close button is visible at this width too. The session keeps a `240px` height
-  and the device chain keeps its horizontal row.
-- At **≤720px** the device chain stays horizontal and scrolls sideways (EQ
-  `520px`, Dynamics `400px`, Mapper `340px`), the inspector stacks its panels,
-  and channels narrow to `88px` (`96px` for groups).
+  close button is visible at this width too. The session keeps the flexible
+  row and the device chain keeps its horizontal row.
+- At **≤720px** the device chain stays horizontal and scrolls sideways with its
+  base minimums (`300 / 372 / 282 / 200 / 180 / 200px`), and channels narrow to
+  `88px` (`96px` for groups).
 - `prefers-reduced-motion: reduce` collapses animation and transition
   durations; the panel has no decorative motion of its own.
 
@@ -321,7 +312,8 @@ the input level.
 [`tests/test_design.py`](../tests/test_design.py) pins the tokens, the
 transport/workspace/mixer grid, the browser tabs, keyboard focus and tab
 semantics, the Groups workflow, the
-EQ → COMP → MAPPER order, the mapper read-only rule, the CSP-safe markup, the
+EQ → Dynamics → Mapper → Group bus → Color Shaper order and its navigation,
+the mapper read-only rule, the CSP-safe markup, the
 responsive rules and the chart IDs. A restyle that drifts back to a generic
 card dashboard or a Rooms workflow fails CI; change the test only when the
 design decision changes.

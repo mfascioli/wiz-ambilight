@@ -133,13 +133,29 @@ class ShellTests(unittest.TestCase):
         devices = CSS[CSS.index(".devices {"):CSS.index(".device {")]
         self.assertIn("grid-auto-flow: column", devices)
         self.assertIn("overflow-x: auto", devices)
-        self.assertIn("minmax(360px", devices)
-        self.assertIn("minmax(420px", devices)
+        self.assertIn("minmax(300px", devices)
+        self.assertIn("minmax(372px", devices)
         self.assertNotIn("grid-template-rows: 238px", devices)
         self.assertIn("grid-template-rows: minmax(0, 1fr)", CSS)
         for device in ("sourceDevice", "eqDevice", "compDevice", "mapperDevice", "groupDevice", "shaperDevice"):
             with self.subTest(device=device):
                 self.assertIn(f'id="{device}"', HTML)
+
+    def test_chain_has_visible_navigation(self):
+        for control in ("chain", "chainPrev", "chainNext", "chainJump"):
+            with self.subTest(control=control):
+                self.assertIn(f'id="{control}"', HTML)
+        for index, device in enumerate(
+            ("sourceDevice", "eqDevice", "compDevice", "mapperDevice", "groupDevice", "shaperDevice")
+        ):
+            with self.subTest(device=device):
+                self.assertIn(f'data-chain-jump="{device}"', HTML)
+                self.assertIn(f"<b>{index:02d}</b>", HTML)
+        self.assertIn(".chain-nav", CSS)
+        self.assertIn("grid-template-rows: 18px minmax(0, 1fr)", CSS)
+        self.assertIn("function jumpDevice", JS)
+        self.assertIn("function syncChainArrows", JS)
+        self.assertIn("event.defaultPrevented", JS)
 
     def test_transport_has_stop_play_media_and_perf(self):
         for control in (
@@ -377,6 +393,31 @@ class RestoredControlTests(unittest.TestCase):
         self.assertIn('id="bulbWatts"', HTML)
         self.assertIn("Number.isFinite(watts)", JS)
         self.assertIn("${round1(watts)} W", JS)
+
+
+class SessionClipTests(unittest.TestCase):
+    def test_clip_state_comes_from_the_mix_not_a_client_cache(self):
+        self.assertNotIn("state.scene", JS)
+        self.assertIn("function trackClip(ip)", JS)
+        self.assertIn("track && track.hold ? track.clip || null : null", JS)
+        self.assertIn("function clipNames()", JS)
+        self.assertIn("names.length === 1", JS)
+
+    def test_partial_group_state_is_scoped_to_the_scene(self):
+        self.assertIn("function groupClipState(group, scene)", JS)
+        self.assertIn("groupClipState(group, scene)", JS)
+        self.assertIn("label === scene.name", JS)
+        self.assertIn('clipState === "some"', JS)
+        self.assertIn(".clip.group-clip.partial", CSS)
+
+    def test_actions_are_queued_and_optimistic(self):
+        self.assertIn("let actionQueue = Promise.resolve()", JS)
+        self.assertNotIn("state.busy", JS)
+        self.assertIn("actionQueue.then(task, task)", JS)
+        self.assertIn("function toggleGroupFlag(name, key)", JS)
+        self.assertIn("function toggleTrackFlag(ip, key)", JS)
+        self.assertIn("bus[key] = !Boolean(bus[key])", JS)
+        self.assertIn("track[key] = !Boolean(track[key])", JS)
 
 
 class GroupTests(unittest.TestCase):
@@ -726,12 +767,23 @@ class ResponsiveTests(unittest.TestCase):
 
     def test_short_desktop_compacts_the_mixer_before_the_session(self):
         self.assertIn("@media (min-width: 1181px) and (max-height: 1000px)", CSS)
-        self.assertIn("grid-template-rows: 52px minmax(0, 1fr) 208px 172px 24px", CSS)
+        self.assertIn("grid-template-rows: 52px minmax(0, 1fr) 220px 172px 24px", CSS)
         self.assertIn("@media (min-width: 1181px) and (max-height: 820px)", CSS)
-        self.assertIn("grid-template-rows: 48px minmax(0, 1fr) 190px 150px 22px", CSS)
+        self.assertIn("grid-template-rows: 48px minmax(0, 1fr) 218px 150px 22px", CSS)
         # The Session keeps the flexible row in every desktop band; only the
-        # chain, the mixer and the status bar give up pixels.
+        # mixer and the status bar give up pixels, and the chain keeps enough
+        # height for the nav strip plus six uncut modules.
         self.assertIn("grid-template-rows: 52px minmax(0, 1fr) 220px 192px 24px", CSS)
+
+    def test_six_chain_modules_fit_a_1600_viewport(self):
+        devices = CSS[CSS.index(".devices {"):CSS.index(".device {")]
+        mins = [int(value) for value in re.findall(r"minmax\((\d+)px", devices)]
+        self.assertEqual(len(mins), 6)
+        gap = int(re.search(r"gap: (\d+)px;", devices).group(1))
+        # .app pads 8px each side; the chain spans the full row below the
+        # workspace, so the browser does not subtract from it.
+        available = 1600 - 16
+        self.assertLessEqual(sum(mins) + gap * 5, available)
 
     def test_mid_width_turns_the_browser_into_a_drawer(self):
         block = CSS[CSS.index("@media (max-width: 1180px)"):CSS.index("@media (max-width: 720px)")]

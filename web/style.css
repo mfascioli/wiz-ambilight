@@ -203,6 +203,20 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .browser-body { flex: 1; min-height: 0; overflow: auto; }
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
+.filters { display: flex; gap: 1px; padding: 4px; border-bottom: 1px solid var(--line); }
+.filters .f {
+  flex: 1; height: 18px;
+  border: 1px solid var(--line-2);
+  background: transparent;
+  color: var(--dim);
+  font: 7px/1 var(--mono);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.filters .f b { margin-left: 3px; color: var(--muted); font-weight: 400; }
+.filters .f:hover { border-color: #4c4c50; color: var(--text); }
+.filters .f.on { border-color: #4a3a08; background: #242018; color: var(--amber); }
+.filters .f.on b { color: var(--amber); }
 .tree-group {
   display: flex; justify-content: space-between;
   padding: 5px 8px 3px;
@@ -386,6 +400,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
   letter-spacing: .04em;
 }
 .clip.group-clip.playing { border-color: var(--amber); color: var(--text); }
+.clip.group-clip.partial { border-color: #5d4a0b; border-style: dashed; color: var(--muted); }
 .scene-cell.slot-name { justify-content: center; color: #3a3a3d; }
 .clip.slot { border-left-color: #26262a; background: #111113; opacity: .6; }
 .clip.slot.group-slot { border-left-color: color-mix(in srgb, var(--c) 35%, #26262a); }
@@ -401,26 +416,78 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .hidden { display: none !important; }
 /* ----------------------------------------------------------------- devices */
 /* Ableton-style Device View: one horizontal chain at the base of the screen. */
+.chain {
+  display: grid;
+  grid-template-rows: 18px minmax(0, 1fr);
+  gap: 2px;
+  min-height: 0;
+}
+.chain-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 3px;
+  border: 1px solid var(--line);
+  background: #121214;
+}
+.chain-arrow {
+  flex: 0 0 auto;
+  width: 22px; height: 14px;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  background: #101011;
+  color: var(--muted);
+  font: 10px/1 var(--mono);
+}
+.chain-arrow:hover:not(:disabled) { border-color: #4d4d51; color: var(--text); }
+.chain-arrow:disabled { opacity: .3; cursor: default; }
+.chain-jump { display: flex; gap: 2px; min-width: 0; overflow: hidden; }
+.chain-jump button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 14px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dim);
+  font: 6.5px/1 var(--mono);
+  letter-spacing: .06em;
+  white-space: nowrap;
+}
+.chain-jump button b { color: var(--teal); font-weight: 600; }
+.chain-jump button:hover { border-color: var(--line-2); color: var(--text); }
+.chain-jump button.active { border-color: #5d4a0b; background: #2a2105; color: var(--amber); }
+.chain-jump button.active b { color: var(--amber); }
+.chain-hint {
+  margin-left: auto;
+  color: var(--dim);
+  font: 6px/1 var(--mono);
+  letter-spacing: .05em;
+  white-space: nowrap;
+}
 .devices {
   display: grid;
   grid-auto-flow: column;
   grid-template-columns:
-    minmax(360px, 1fr)
-    minmax(420px, 1.3fr)
-    minmax(330px, 1.05fr)
-    minmax(230px, 0.75fr)
-    minmax(210px, 0.7fr)
-    minmax(230px, 0.75fr);
+    minmax(300px, 1fr)
+    minmax(372px, 1.3fr)
+    minmax(282px, 1.05fr)
+    minmax(200px, 0.75fr)
+    minmax(180px, 0.7fr)
+    minmax(200px, 0.75fr);
   gap: 4px;
   min-height: 0;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;
-  scrollbar-color: #3a3a3d transparent;
+  scrollbar-color: #4a4a4e #121214;
 }
-.devices::-webkit-scrollbar { height: 6px; }
-.devices::-webkit-scrollbar-thumb { background: #3a3a3d; }
-.devices::-webkit-scrollbar-track { background: transparent; }
+.devices::-webkit-scrollbar { height: 8px; }
+.devices::-webkit-scrollbar-thumb { background: #4a4a4e; border-radius: 0; }
+.devices::-webkit-scrollbar-thumb:hover { background: #5d5d61; }
+.devices::-webkit-scrollbar-track { background: #121214; }
 .device {
   position: relative;
   display: flex; flex-direction: column;
@@ -929,6 +996,8 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
 @media (max-width: 1320px) {
   .comp-device .dev-sub, .mapper .dev-sub { display: none; }
   .input-block { display: none; }
+  .chain-jump button span { display: none; }
+  .chain-hint { display: none; }
 }
 @media (max-width: 1180px) {
   body { overflow: hidden; }
@@ -945,7 +1014,6 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
   .browser-close { display: grid; }
   #browseBtn { display: grid; }
   .center { grid-template-rows: minmax(0, 1fr); }
-  .devices { grid-template-columns: 480px 380px 320px; }
 }
 @media (max-width: 720px) {
   .transport { flex-wrap: wrap; height: auto; padding: 7px 8px; gap: 7px; border-left: 0; border-right: 0; }
@@ -1355,7 +1423,13 @@ button.scene-cell.name:hover { color: var(--amber); }
 .src-mini b { color: var(--amber); font-weight: 500; text-align: right; }
 .src-mini .slider { grid-column: 1 / -1; width: 100%; }
 .src-switch { gap: 6px; }
-.src-switch .label { flex: 1; }
+/* The dry-run switch and the Lua action span both Source columns so the
+   status and the button keep their full labels at 1600px. */
+.src-lua {
+  grid-column: 1 / -1;
+  padding-top: 2px;
+  border-top: 1px solid var(--line);
+}
 .src-row .look-palette { flex: 1; margin: 0; }
 .src-row .look-palette i { width: 13px; height: 13px; }
 
@@ -1489,10 +1563,10 @@ button.scene-cell.name:hover { color: var(--amber); }
 /* Short desktop viewports: keep the same five bands but compact the mixer
    first, then the chain, so the Session never loses height. */
 @media (min-width: 1181px) and (max-height: 1000px) {
-  .app { grid-template-rows: 52px minmax(0, 1fr) 208px 172px 24px; }
+  .app { grid-template-rows: 52px minmax(0, 1fr) 220px 172px 24px; }
 }
 @media (min-width: 1181px) and (max-height: 820px) {
-  .app { grid-template-rows: 48px minmax(0, 1fr) 190px 150px 22px; }
+  .app { grid-template-rows: 48px minmax(0, 1fr) 218px 150px 22px; }
   .status { font-size: 6.5px; gap: 9px; }
 }
 
@@ -1501,10 +1575,6 @@ button.scene-cell.name:hover { color: var(--amber); }
 @media (max-width: 1180px) {
   .browse-only { display: inline-block; }
   .center { grid-template-rows: minmax(0, 1fr); }
-  .devices {
-    grid-template-columns: 300px 520px 400px 300px 260px 300px;
-    overflow-x: auto;
-  }
   .status { position: sticky; bottom: 0; z-index: 20; }
   .track-popover { top: 8px; right: 8px; max-height: calc(100vh - 16px); }
 }
