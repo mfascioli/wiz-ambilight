@@ -138,6 +138,28 @@ class NormalizeMixTests(unittest.TestCase):
         self.assertIsNone(mixed["clip"])
         self.assertEqual(mixed["tracks"]["10.0.0.3"]["clip"], "Desk")
 
+    def test_a_held_track_without_a_clip_clears_the_global_summary(self):
+        hold = {"rgb": [1, 2, 3], "dim": 50}
+        mix = m.normalize_mix(
+            {
+                "tracks": {
+                    "10.0.0.2": {"hold": hold, "clip": "Cinema"},
+                    "10.0.0.3": {"hold": hold},
+                }
+            }
+        )
+        self.assertIsNone(mix["clip"])
+        self.assertEqual(mix["tracks"]["10.0.0.2"]["clip"], "Cinema")
+        self.assertIsNone(mix["tracks"]["10.0.0.3"]["clip"])
+
+    def test_no_held_tracks_have_no_global_clip(self):
+        mix = m.normalize_mix(
+            {"tracks": {"10.0.0.2": {"gain": 0.5, "clip": "Cinema"}}}
+        )
+        self.assertIsNone(mix["clip"])
+        self.assertIsNone(mix["tracks"]["10.0.0.2"]["hold"])
+        self.assertIsNone(mix["tracks"]["10.0.0.2"]["clip"])
+
     def test_version_one_migrates_the_global_clip_to_held_tracks(self):
         mix = m.normalize_mix(
             {

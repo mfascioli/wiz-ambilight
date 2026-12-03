@@ -129,13 +129,14 @@ counts. Scene launches respect the same mute/solo/dim gating as direct control.
 
 The chain is a full-width horizontal band at the base of the screen, above the
 mixer: **00 Source → 01 EQ → 02 Dynamics → 03 Mapper → 04 Group bus → 05 Color
-shaper**, each individually bypassable except the read-only Mapper. Teal marks
-the live path, amber marks values. A compact navigation strip above the modules
-carries previous/next chevrons, the `00–05` jump chips (`Alt+0`–`Alt+5`) and a
-wheel hint. The wheel walks the chain sideways except over controls that own it;
-a visible scrollbar and the chevrons keep every module reachable when the band
-is narrower than the six modules. The devices share one height and sit side by
-side; the band never stacks.
+shaper**. **01 EQ** and **02 Dynamics** have individual bypass/power controls;
+**00 Source**, **03 Mapper**, **04 Group bus** and **05 Color Shaper** do not.
+The Mapper is read-only. Teal marks the live path, amber marks values. A
+compact navigation strip above the modules carries previous/next chevrons, the
+`00–05` jump chips (`Alt+0`–`Alt+5`) and a wheel hint. The wheel walks the chain
+sideways except over controls that own it; a visible scrollbar and the chevrons
+keep every module reachable when the band is narrower than the six modules. The
+devices share one height and sit side by side; the band never stacks.
 
 **01 · EQ** (parametric, 2–16 bands, default 8). The main body is a three-zone
 grid: a knob rail (`FREQ` / `GAIN` / `Q`), the response canvas with the band

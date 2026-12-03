@@ -613,13 +613,12 @@ def _mix_clip(tracks: dict):
     while the per-track references agree, so a partial stop can never leave a
     stale name behind.
     """
-    names = {
-        entry["clip"]
-        for entry in tracks.values()
-        if entry.get("hold") and entry.get("clip")
-    }
+    held = [entry for entry in tracks.values() if entry.get("hold")]
+    if not held or any(not entry.get("clip") for entry in held):
+        return None
+    names = {entry["clip"] for entry in held}
     if len(names) == 1:
-        return {"name": names.pop(), "native": False}
+        return {"name": next(iter(names)), "native": False}
     return None
 
 
