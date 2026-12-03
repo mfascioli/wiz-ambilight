@@ -1,9 +1,9 @@
 # DAW restructure: audit and staged plan
 
 Proposal document for turning the panel from a dashboard into an Ableton-style
-light DAW. It is **not the current design** and nothing in it is implemented:
-[`docs/design.md`](../../design.md) and
-[`../ableton-restructure/`](../ableton-restructure/) remain the contract.
+light DAW. Stages 0–2 are implemented; the rest is still the staged plan.
+[`docs/design.md`](../../design.md) is the current contract and
+[`../ableton-restructure/`](../ableton-restructure/) is the earlier mockup.
 
 - Full document with wireframes: [`audit.html`](audit.html) — self-contained,
   no build step.

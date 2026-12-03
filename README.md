@@ -840,7 +840,7 @@ Four pieces are known to be missing, in the order they matter:
    release archive, recorded with its date.
 4. **UI/UX redesign.** The panel is being reworked around a DAW: a live mix
    bus, a six-module Device View, clips per lamp and a single browser instead of
-   the old Inspector. Hierarchy, progressive disclosure and plain-language
+   the earlier side panel. Hierarchy, progressive disclosure and plain-language
    labels replace the rows that grew one by one, and the live meter is feedback
    rather than another control. The audit and the staged plan are in
    [`docs/mockups/daw-restructure/`](docs/mockups/daw-restructure/README.md);

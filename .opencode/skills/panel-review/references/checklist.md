@@ -5,17 +5,18 @@ checklist, not a copy of those guides.
 
 ## Structure
 
-- [ ] Transport, workspace, device chain and mixer are stable zones.
+- [ ] Transport, workspace, device chain, mixer and status are stable zones.
 - [ ] The chain is one horizontal row at every width.
-- [ ] The desktop shell fits 1920×1080 without page scroll; only panel lists
-      scroll internally.
-- [ ] From 1181×740 the Look panel shows every control with no internal scroll.
+- [ ] The desktop shell fits 1920×1080 without page scroll; only the browser,
+      session board and device chain scroll internally.
+- [ ] From 1600 px the six modules fit without scrolling; below that the chain
+      scrolls sideways with its navigation strip.
 - [ ] Session fills the centre; the chain is not inside it.
-- [ ] Direct control lives in the Inspector's bulb panel, not in a browser tab
-      or a second strip; the browser keeps four tabs.
+- [ ] Direct control lives in the track popover, not in a browser tab, a
+      permanent inspector or a second strip; the browser keeps three tabs.
 - [ ] No panel repeats another panel's job.
-- [ ] The selected band drives the EQ readout; the selected bulb drives the
-      inspector.
+- [ ] The selected band drives the EQ readout; the selected group and track
+      drive the Group bus and Color Shaper.
 
 ## Visual
 

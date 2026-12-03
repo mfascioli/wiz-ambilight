@@ -1921,7 +1921,7 @@
       sampling_grid: clamp(Math.round(Number($("setupGrid").value) || 80), 24, 240),
       sampling_block: clamp(Math.round(Number($("setupBlock").value) || 1), 1, 4),
       sampling_capture: $("setupCapture").value || "auto",
-    }, "Look setup saved", $("setupSave"));
+    }, "Source setup saved", $("setupSave"));
     if (!data) return;
     hideDialog("setupEditor");
     renderAll();

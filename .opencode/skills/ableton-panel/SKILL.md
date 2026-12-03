@@ -1,6 +1,6 @@
 ---
 name: Ableton Panel
-description: Design, build, review, or restyle the Wiz Ambilight web panel with its Ableton-inspired control-surface language. Use for any change to web/index.html, web/style.css, web/app.js, the device chain, mixer, session board, inspector, tokens, layout, or panel copy.
+description: Design, build, review, or restyle the Wiz Ambilight web panel with its Ableton-inspired control-surface language. Use for any change to web/index.html, web/style.css, web/app.js, the device chain, mixer, session board, track popover, tokens, layout, or panel copy.
 metadata:
   author: wiz-ambilight
 ---
@@ -26,42 +26,45 @@ If a restyle breaks one of these, the restyle is wrong.
   through `setVar`, and `web/app.js`.
 - Keep the palette and tokens: amber `#FCBE11` for values, teal `#2DD4BF` for
   the live signal path, dark neutrals, 1 px hairlines, radius at most 2 px.
-- The chain is fixed: **EQ → COMP → MAPPER**. EQ and COMP are individually
-  bypassable; COMP never touches mpv's audio.
-- One screen: transport, browser, session, inspector, device chain and mixer.
-  Zones may hide or scroll; they do not move to another view.
+- The chain is fixed: **00 Source → 01 EQ → 02 Dynamics → 03 Mapper → 04 Group
+  bus → 05 Color Shaper**. There is one global instance of each module; do not
+  clone EQ, Dynamics or Mapper per track or group. EQ and Dynamics are
+  audio-only and bypassable, Mapper is read-only, and the Group bus and Color
+  Shaper follow the selected group or track.
+- One screen: transport, browser, session board, six-module device chain and
+  mixer. Zones may hide or scroll; they do not move to another view.
 
 ## Layout
 
-Four rows in `.app`:
+Five rows in `.app`:
 
 | Row | Height | Content |
 | --- | --- | --- |
 | Transport | `52px` | brand, sync state, transport, live figures |
-| Workspace | `minmax(0, 1fr)` | browser `248px` · session `1fr` · inspector `300px` (`620px` at ≥1181px wide) |
-| Device chain | `220px` | EQ, Dynamics and Mapper in one horizontal band |
-| Mixer | `198px` | group and bulb strips, analyser, master |
+| Workspace | `minmax(0, 1fr)` | browser `248px` · session `1fr` |
+| Device chain | `220px` | navigation strip over Source, EQ, Dynamics, Mapper, Group bus and Color Shaper in one horizontal band |
+| Mixer | `192px` | group and bulb strips, analyser, master |
+| Status | `24px` | run state, rates, live UDP/CPU/RAM, Activity and Log |
 
 The device chain is a sibling of `.workspace`, not part of the centre column.
-It runs left to right like Ableton's Device View and scrolls horizontally when
-it does not fit. The session board takes the whole centre height. Direct control
-lives in the Inspector's bulb panel, so it is visible without a browser tab; the
-browser keeps four tabs (Lights, Groups, Scenes, Colors).
+It runs left to right like Ableton's Device View; all six modules fit at
+`1600px` and the band scrolls horizontally below that. The session board takes
+the whole centre height. Direct control lives in the track popover, opened from
+the `⋯` button in the browser, the Session board or a hardware row; the browser
+keeps three tabs (Lights, Groups, Devices).
 
 The shell fills a **1920×1080** display: `max-width: 1920px`, `100dvh`, and
-`body` does not scroll at desktop. Only the browser and session scroll
-internally on a wide screen. From **1181×740** up the inspector is a two-column
-bank: Look takes the full height on the left, Inspector and Activity stack on
-the right, so every Look control is visible with no internal scroll. From
-`940px` tall the Look rows stay full width; below that they pair two per line.
-Below `1000px` of viewport height a query compacts the fixed bands, inspector
-rows and Look rows so every zone stays on screen, and below `820px` it compacts
-again for a 1366×768 laptop.
+`body` does not scroll at desktop. Only the browser, session board and device
+chain scroll internally on a wide screen. Below `1000px` of viewport height the
+mixer compacts to `172px`; below `820px` the status bar and transport tighten,
+the mixer drops to `150px` and the chain keeps `218px`. At `≤1320px` the
+Dynamics and Mapper subtitles hide, the jump chips drop their names to `00–05`
+and the wheel hint hides.
 
-At `≤1180px` the browser becomes a drawer and the chain keeps its horizontal
-layout with a scroll. At `≤720px` the app stacks vertically, but the chain stays
-horizontal: EQ ~520 px, Dynamics ~400 px, Mapper ~340 px, swipe to scroll. At
-`≤1320px` the Dynamics and Mapper subtitles hide so their header tools fit.
+At `≤1180px` the workspace becomes one column and the browser becomes a fixed
+drawer. At `≤720px` the app stacks vertically, but the chain stays horizontal:
+Source `420px`, EQ `520px`, Dynamics `400px`, Mapper `340px`, Group bus and
+Color Shaper `300px`, swipe to scroll.
 
 See `references/layout.md` for the wireframe and measurements.
 
@@ -69,23 +72,37 @@ See `references/layout.md` for the wireframe and measurements.
 
 Each device is a title bar plus a body:
 
-- Title bar: power lamp, `01`/`02`/`03`, name, bypass tag, device tools.
+- Title bar: power lamp, `00`–`05`, name, scope, bypass tag, device tools.
 - Body: compact, flat, no cards inside cards.
 - Bypassed: dim the body, show `BYPASSED`, hide the subtitle so the tag fits,
   and keep the settings and the slot.
 - Mapper is read-only: static power lamp and `READ ONLY` tag.
 
+Source: the global look. Media path, reaction and strength, profile hint,
+`Color mode` and palette, capture preset, style, brightness, vibrance,
+`Auto Lux`, `White LEDs`, `Dry Run`, Lua status and `Install Lua`. Layout,
+reaction profile and target, sampling and the Auto Lux target live in the
+`Setup` sheet.
+
 EQ: knob rail (`FREQ`, `GAIN`, `Q`), response canvas with numbered draggable
 nodes, one fader per band, a compact `BAND` readout, and a global rail
-(Adapt Q, Solo, Scale).
+(Adapt Q, Solo, Scale). Audio-only: dim it and tag `AUDIO ONLY` in Video mode.
 
 Dynamics: scrolling transfer timeline, gate line, four knobs (Gate, Punch,
 Rise, Fall), Preset and Auto selects. It is a gate and envelope for the light
 drive, not an audio compressor. No ratio/knee/gain-reduction readouts.
+Audio-only.
 
 Mapper: band → bulb routing grid, read-only. Its corner cell carries the key
 (filled dot = assigned, outline = unused); each cell has a tooltip naming the
 band, frequency and bulb.
+
+Group bus: the selected group's trim and tint sliders, member list, mute/solo
+and meter. It is a bus, not a second mixer strip.
+
+Color Shaper: the selected track's Follow/Hold mode, Hue, Saturation and Level,
+the hold swatch and label, Capture/Release, and the saved palette. It is the
+last stage before the lamp.
 
 See `references/devices.md` for gestures and state.
 
@@ -121,10 +138,11 @@ See `references/devices.md` for gestures and state.
 
 ## De-duplication
 
-The device chain, session board, mixer and inspector each own one job. Do not
-repeat the chain inside the mixer, the band readout inside the header, or a
-scene launcher inside another panel. The browser keeps its own Lights, Groups,
-Scenes and Colors tools; they are navigation, not a second device view.
+The device chain, session board, mixer and track popover each own one job. Do
+not repeat the chain inside the mixer, the band readout inside the header, or a
+scene launcher inside another panel. The browser keeps its own Lights, Groups
+and Devices tools; they are navigation, not a second device view. Clips live on
+the Session board; the popover is the only direct-control surface.
 
 ## Performance
 

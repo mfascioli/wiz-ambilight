@@ -7,17 +7,17 @@ Current target for `web/index.html` and `web/style.css`.
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
 │ TRANSPORT 52                                                         │
-├──────────┬────────────────────────────────────────┬──────────────────┤
-│ BROWSER  │ SESSION                                │ INSPECTOR        │
-│ 248      │ scenes × groups × bulbs                │ 300              │
-│          │ fills the centre height                │                  │
-├──────────┴────────────────────────────────────────┴──────────────────┤
-│ DEVICE CHAIN 220 · horizontal · scroll if needed                     │
-│ ┌─ 01 EQ ───────────────┐┌─ 02 DYNAMICS ────────┐┌─ 03 MAPPER ────┐ │
-│ │ knobs │ graph │ global ││ scope │ 4 knobs     ││ bands → bulbs  │ │
-│ └───────────────────────┘└──────────────────────┘└────────────────┘ │
+├──────────┬───────────────────────────────────────────────────────────┤
+│ BROWSER  │ SESSION                                                   │
+│ 248      │ scenes × groups × tracks                                  │
+│          │ fills the height                                          │
+├──────────┴───────────────────────────────────────────────────────────┤
+│ DEVICE CHAIN 220 · nav 18 · horizontal · scroll if needed             │
+│ 00 SOURCE │ 01 EQ │ 02 DYNAMICS │ 03 MAPPER │ 04 GROUP │ 05 SHAPER   │
 ├──────────────────────────────────────────────────────────────────────┤
-│ MIXER 198                                                            │
+│ MIXER 192                                                            │
+├──────────────────────────────────────────────────────────────────────┤
+│ STATUS 24                                                            │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -28,60 +28,64 @@ Current target for `web/index.html` and `web/style.css`.
 <div class="workspace">
   <aside class="browser panel">…</aside>
   <main class="center"><section class="session panel">…</section></main>
-  <aside class="inspector">…</aside>
 </div>
-<div class="devices">…EQ… …Dynamics… …Mapper…</div>
+<section class="chain">
+  <div class="chain-nav">…</div>
+  <section class="devices">…Source… EQ… Dynamics… Mapper… Group… Shaper…</section>
+</section>
 <footer class="mixer panel">…</footer>
+<footer class="status">…</footer>
 ```
 
-`.devices` must stay outside `.center`: the chain spans the full app width and
-the session column keeps the whole workspace height. Direct control lives in the
-Inspector's bulb panel and never returns to a browser tab.
+`.chain` must stay outside `.workspace`: the band spans the full app width and
+the session column keeps the whole workspace height. Direct control lives in
+the track popover, not in a browser tab and not in a permanent side column.
 
 ## Measurements
 
 | Token | Value |
 | --- | --- |
-| `.app` rows | `52px minmax(0, 1fr) 220px 198px` |
-| `.app` rows, ≤1000px tall | `52px minmax(0, 1fr) 196px 176px` |
-| `.app` rows, ≤820px tall | `48px minmax(0, 1fr) 190px 132px` |
-| `.workspace` columns | `248px minmax(0, 1fr) 300px` (`620px` inspector from 1181px) |
-| Device band | `220px` |
-| Mixer | `198px` |
-| Mixer strips | `84px` bulb, `96px` group, `96px` master |
-| Device title bar | `26px` |
-| EQ band readout | `20px` |
-| Device columns | `minmax(480px, 1.45fr) minmax(360px, 1.15fr) minmax(280px, 0.9fr)` |
-| Gap | `6px` |
+| `.app` rows | `52px minmax(0, 1fr) 220px 192px 24px` |
+| `.app` rows, ≤1000px tall | `52px minmax(0, 1fr) 220px 172px 24px` |
+| `.app` rows, ≤820px tall | `48px minmax(0, 1fr) 218px 150px 22px` |
+| `.workspace` columns | `248px minmax(0, 1fr)` |
+| Device band | `220px`, nav strip `18px` |
+| Mixer | `192px` |
+| Status | `24px` |
+| Mixer strips | `84px` bulb, `96px` group, master pinned right |
+| Device minimums | `300 / 372 / 282 / 200 / 180 / 200px` |
+| Gap | `4px` |
 
-The EQ is the widest device because it carries the graph; the Mapper is the
-narrowest because its grid can scroll internally.
+The six modules share one height and fit at `1600px`. Source and EQ are the
+widest because they carry the look controls and the response graph; Mapper can
+scroll its grid internally.
 
 ## Responsive
 
 | Width | Behaviour |
 | --- | --- |
-| `≥1181px` and `≥740px` tall | Inspector widens to `620px` and becomes a two-column bank: Look full height on the left, Inspector + Activity stacked on the right. Look shows every control with no internal scroll; below `940px` tall its rows pair two per line. |
-| `>1180px` | Full three-column workspace, chain in one row. |
-| `≤1320px` | Dynamics and Mapper subtitles hide so the header tools fit. |
-| `≤1180px` | Browser becomes a fixed drawer; `.center` gets a `240px` session; chain keeps `480/380/320` columns and scrolls. |
-| `≤720px` | App stacks; session `200px`; chain becomes a flex row with fixed device widths (`520/400/340`) and horizontal scroll; inspector and mixer stack. |
+| `≥1600px` | All six modules visible without scrolling. |
+| `<1600px` | The chain scrolls sideways with its navigation strip, never stacks. |
+| `≤1320px` | Dynamics and Mapper subtitles hide; jump chips drop their names to `00–05`; the wheel hint hides. |
+| `≤1180px` | Workspace becomes one column; browser becomes a fixed `272px` drawer; the chain keeps its horizontal row. |
+| `≤720px` | App stacks; transport wraps; the chain stays a horizontal scroller at Source `420px`, EQ `520px`, Dynamics `400px`, Mapper `340px`, Group bus and Color Shaper `300px`; channels narrow to `88px` (`96px` for groups). |
 
 At no breakpoint may the chain become a vertical stack. Ableton's Device View
 is a horizontal chain; the small screen keeps that metaphor and scrolls.
 
 ## Height
 
-The app fills the viewport (`100dvh`, no page scroll). On a short desktop
-viewport the fixed bands, inspector rows and Look rows compact so every zone
-stays on screen. From `1181×740` up the two-column inspector lets Look fit at
-full height; below that gate the inspector stays one column and may scroll. Do
-not hide a panel to make the column fit.
+The app fills the viewport (`100dvh`, no page scroll). Below `1000px` of
+viewport height the mixer compacts first; below `820px` the status bar and
+transport tighten. The session board, browser and device chain keep their own
+internal scroll. Do not hide a panel to make the column fit.
 
 ## Anti-patterns
 
 - Moving the chain back inside `.center` or into a sidebar.
 - Replacing the chain with cards, tabs, or a modal.
+- Duplicating EQ, Dynamics or Mapper per track or group.
 - A vertical device stack on mobile.
+- A permanent inspector column or a second direct-control surface.
 - Fixed heights that clip the EQ graph or the band strip.
 - A second copy of the chain in the mixer footer.

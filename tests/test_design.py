@@ -224,7 +224,7 @@ class ShellTests(unittest.TestCase):
 
     def test_the_chain_is_not_repeated_in_the_mixer(self):
         mixer = HTML[HTML.index('class="mixer panel"'):]
-        self.assertNotIn("EQ → COMP → MAPPER", mixer)
+        self.assertNotIn("05 Color Shaper", mixer)
 
     def test_track_popover_source_and_activity_own_the_controls(self):
         for control in (
@@ -866,7 +866,8 @@ class DesignSkillsTests(unittest.TestCase):
                 self.assertTrue(path.is_file())
         text = panel.read_text(encoding="utf-8")
         self.assertIn("docs/design.md", text)
-        self.assertIn("EQ → COMP → MAPPER", text)
+        self.assertIn("00 Source", text)
+        self.assertIn("05 Color Shaper", text)
         self.assertIn("horizontal", text.lower())
         self.assertIn("accessibility", review.read_text(encoding="utf-8").lower())
 

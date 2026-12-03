@@ -39,9 +39,9 @@ Mapping to this panel:
 | Live | Panel |
 | --- | --- |
 | Control Bar | `.transport` |
-| Browser | `.browser` with Lights / Groups / Scenes / Colors |
-| Session | `.session` scene × group × bulb board |
-| Detail / Device View | `.devices`, horizontal EQ → COMP → MAPPER |
+| Browser | `.browser` with Lights / Groups / Devices |
+| Session | `.session` scene × group × track board |
+| Detail / Device View | `.devices`, horizontal 00 Source → 01 EQ → 02 Dynamics → 03 Mapper → 04 Group bus → 05 Color Shaper |
 | Mixer | `.mixer` footer |
 | Status / Info | panel subtitles, activity note, toast |
 
@@ -61,8 +61,9 @@ Mapping to this panel:
   projections of the set, not two permanent rows. [O]
 
 For this panel the chain is global (one light-drive chain), so it is always
-visible in its own 220 px row above the mixer. The panel keeps both the chain
-and the mixer on one screen instead of toggling them.
+visible in its own 220 px row above the mixer. The last two modules follow the
+selected group or track; the rest is shared. The panel keeps both the chain and
+the mixer on one screen instead of toggling them.
 
 ## Control Bar
 

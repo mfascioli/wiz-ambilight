@@ -119,7 +119,7 @@ else.
 
 ## 3. Use it
 
-Tick **Auto Lux** in **Look** or pass `--auto-lux`. It works with every
+Tick **Auto Lux** in **00 Source** or pass `--auto-lux`. It works with every
 reaction; Equalize also shows **Target luma**, which it uses whenever no fresh
 reading exists. The target lux field and the sensor readout appear as soon as
 Auto Lux is checked, and the readout says "stale" when the bridge stops.

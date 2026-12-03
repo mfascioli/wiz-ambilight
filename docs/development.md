@@ -47,7 +47,7 @@ without loading the server for normal playback.
 | `$XDG_RUNTIME_DIR/wiz-ambilight/gui-daemon.json` | panel | the sync PID it started, for adoption |
 | `~/.config/wiz-ambilight/lights.json` | panel | bulbs, names, zones, groups, saved colors |
 | `~/.config/wiz-ambilight/scenes.json` | panel | saved looks |
-| mpv's `scripts/wiz_ambilight.lua` | panel **Install script** / `--install-script` | a copy of the Lua script for attach mode; launch mode passes the checkout copy directly |
+| mpv's `scripts/wiz_ambilight.lua` | panel **Install Lua** / `--install-script` | a copy of the Lua script for attach mode; launch mode passes the checkout copy directly |
 
 The runtime directory is `0700`; the config files and `mix.json` are written
 `0600`. When `XDG_RUNTIME_DIR` is unset the runtime files go to

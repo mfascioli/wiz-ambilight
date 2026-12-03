@@ -52,12 +52,13 @@ the feel), **polish**.
 
 ## Layout
 
-- Stable zones: transport, workspace, device chain, mixer.
+- Stable zones: transport, workspace, device chain, mixer and status.
 - The chain is horizontal at every width; it scrolls instead of stacking.
 - No horizontal overflow outside an intentional scroller.
 - No duplicated chain, band readout or scene launcher.
-- Test at 1920×1080, 1440×1000, 1180×900, 900×900 and 390×844. At desktop the
-  page itself must not scroll; only the named panel lists may.
+- Test at 1920×1080, 1600×900, 1440×1000, 1180×900, 900×900 and 390×844. At
+  desktop the page itself must not scroll; only the named panel lists and the
+  device chain may.
 
 ## Performance
 

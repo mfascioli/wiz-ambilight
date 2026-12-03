@@ -66,7 +66,7 @@ third-party assets.
   into mpv. Launch mode passes `--script=<checkout>/lua/wiz_ambilight.lua` to
   the mpv it starts; attach mode needs a one-time copy in mpv's scripts folder
   because mpv is already running when the panel appears. The panel's **Install
-  script** button and `--install-script` do that copy. Never imply
+  Lua** button and `--install-script` do that copy. Never imply
   **Getting Started** performs it, and never write "install the Lua script once"
   without saying that it is for attach mode.
 - **Panel invariants.** Bind to `127.0.0.1`; check `Host` and `Origin`; require
@@ -77,27 +77,27 @@ third-party assets.
 - **Design tokens.** Amber `#FCBE11` (values), teal `#2DD4BF` (live signal
   path), dark neutrals (`#09090A` page, `#0D0D0E` app, `#141415` / `#1A1A1C`
   panels, `#0F0F10` wells), hairlines `#1F1F1F`, shadow `#33000000`, radius at
-  most `2px`, and Merriweather Bold 700 served from `web/fonts/`. The reviewed
-  mockup in `docs/mockups/ableton-restructure/` is the canonical design;
-  `tests/test_design.py` is the contract. If a restyle breaks it, the restyle
-  is wrong.
-- **Panel ergonomics.** The shell is a transport bar, a three-column workspace
-  (browser / centre / inspector), a horizontal device chain and a mixer footer,
-  all on one screen. At desktop the page itself never scrolls: the shell fills
-  a 1920×1080 viewport and only the browser, session and inspector (on non-desktop
-  sizes) scroll internally. Every control is reachable and operable by keyboard:
+  most `2px`, and Merriweather Bold 700 served from `web/fonts/`. The current
+  contract is `docs/design.md` and `tests/test_design.py`; the reviewed mockup
+  in `docs/mockups/ableton-restructure/` is historical reference. If a restyle
+  breaks the contract, the restyle is wrong.
+- **Panel ergonomics.** The shell is a transport bar, a two-column workspace
+  (browser and Session board), a horizontal six-module Device View and a mixer
+  footer, all on one screen. At desktop the page itself never scrolls: the shell
+  fills a 1920×1080 viewport and only the browser, Session board and device
+  chain scroll internally. Every control is reachable and operable by keyboard:
   switches are buttons, browser tabs follow the tablist pattern, dialogs trap
   focus and restore it, and a closed mobile drawer is `inert`. The browser has
-  **Lights**, **Groups**, **Scenes** and **Colors** tabs behind one search field.
-  Direct control lives in the Inspector's bulb panel: the **TARGET** select
-  widens it from the selected bulb to a group or all bulbs for colour, power,
-  white temperature, WiZ scenes and sync inclusion, and the sync row holds
-  **All** / **None**. Zones are explained by the preview on each bulb row, never
-  only with the raw name; do not add a separate Zone map column. Each bulb row
-  also has
-  identify, inclusion and a two-step **Forget** action; forgetting removes the
-  row and its group membership from `lights.json`, never the bulb itself, and a
-  later scan may add it back.
+  **Lights**, **Groups** and **Devices** tabs behind one search field. Direct
+  control lives in the track popover: the **TARGET** select widens it from the
+  selected bulb to a group or all bulbs for colour, power, white temperature,
+  WiZ scenes and sync inclusion, and the sync row holds **All** / **None**. It
+  opens from the `⋯` button in the browser, the Session board or a hardware row.
+  Zones are explained by the preview on each bulb row, never only with the raw
+  name; do not add a separate Zone map column. Each bulb row also has identify,
+  inclusion and a two-step **Forget** action; forgetting removes the row and its
+  group membership from `lights.json`, never the bulb itself, and a later scan
+  may add it back.
   `--demo` uses only the eight named fixtures and never merges them into the
   saved setup: it also replaces the groups, saved colours and scenes with the
   demo library, and fills the Activity chart with a synthetic waveform where
@@ -106,28 +106,31 @@ third-party assets.
   (three taps in three seconds); do not turn it back into a visible button or
   document the gesture.
 - **Panel layout.** The workspace puts the **Session** board in the centre; the
-  fixed **EQ → COMP → MAPPER** chain is a full-width horizontal band at the base
-  of the screen, above the mixer, and scrolls sideways when it does not fit. The
-  inspector holds **Inspector**, **Look** and **Activity**; on desktop widths and
-  heights it becomes a two-column bank so Look never scrolls. **Look** keeps the
-  common reaction controls inline and moves layout, reaction profile and target,
-  manual sampling and the Auto Lux target into a **Setup** dialog, so the Look
-  body still fits at 1280×900, 1440×900 and 1920×1080 without an internal
-  scroll. The Inspector's bulb panel owns direct control: target, power, colour,
-  white temperature, WiZ scene and speed, **Apply**, **All** / **None**.
-  **Activity** opens the session log in a
-  **Log** dialog. Mixer strips stay narrow (`84px` per bulb, `96px` per group
-  and for the master) so a few bulbs do not spread across the footer. The
-  mixer's read-only **Input analyser** mirrors the same
-  `state.meter` bands the Mapper uses and adds RMS, peak, crest, capture fps and
-  resolution; it is a view, never a second analysis pass. **EQ** and **COMP**
-  are power buttons that write
-  `react_eq_enabled` / `react_comp_enabled`; a bypassed device keeps its strip,
-  its settings and its slot, is dimmed and shows a **Bypassed** tag. Teal marks
-  the live signal path and amber stays the value colour. **MAPPER** is a
-  read-only grid (bands → bulbs) with a static power lamp and a **READ ONLY**
-  tag.
-  **EQ** is the parametric device: band count (2–16), active-band detection, a
+  fixed **00 Source → 01 EQ → 02 Dynamics → 03 Mapper → 04 Group bus → 05 Color
+  Shaper** chain is a full-width horizontal band at the base of the screen,
+  above the mixer. There is exactly one instance of each module: do not clone
+  EQ, Dynamics or Mapper per track or per group. All six modules fit at 1600 px;
+  below that the band scrolls sideways with its navigation strip (chevrons,
+  `00–05` chips, `Alt+0`–`Alt+5`, wheel) and never stacks. **00 Source** keeps
+  the look: source mode and video path, profile, reaction and strength, **Auto
+  Lux**, **Color mode**, **White LEDs**, capture/fade preset, style,
+  **Brightness**, **Vibrance**, **Dry Run** and the attach **Install Lua**
+  action; layout, reaction profile/target, manual sampling and the Auto Lux
+  target live in its **Setup** dialog. **01 EQ** and **02 Dynamics** are
+  audio-only: they keep their power/bypass switch, dim and tag **AUDIO ONLY**
+  in Video mode, and never run for a video reaction. **03 Mapper** is a read-only
+  grid (bands → bulbs) with a static power lamp and a **READ ONLY** tag. **04
+  Group bus** carries the selected group's trim, tint, mute/solo and member
+  levels; **05 Color Shaper** carries the selected track's Hue, Saturation,
+  Level and Hold, with Follow/Hold, Capture/Release and the saved palette, as
+  the last stage before the lamp. **Activity** is a drawer from the status bar,
+  not a panel in the workspace, and opens the session log. Mixer strips stay
+  narrow (`84px` per bulb, `96px` per group and for the master) so a few bulbs
+  do not spread across the footer. The mixer's read-only **Input analyser**
+  mirrors the same `state.meter` bands the Mapper uses and adds RMS, peak,
+  crest, capture fps and resolution; it is a view, never a second analysis
+  pass. Teal marks the live signal path and amber stays the value colour.
+  **01 EQ** is the parametric device: band count (2–16), active-band detection, a
   response canvas with draggable numbered nodes, one fader per band, the
   selected band's shape, slope, frequency, Q, gain and lamp in a compact readout
   under the header, and a global rail with **Adapt Q**, **Solo**, **Scale** and
@@ -138,7 +141,7 @@ third-party assets.
   empty canvas to add the next free band, double-click a node or its power lamp
   to disable it (`anull`, keeping its slot). EQ bypass keeps the band plan and
   colours but sends every filter copy through `anull`.
-  **Dynamics** is the gate + envelope for the light drive: a scrolling
+  **02 Dynamics** is the gate + envelope for the light drive: a scrolling
   five-second transfer timeline on a −36…0 dBFS scale with an amber input trace,
   a red light-drive curtain attached to the top border and descending by the
   brightness the bulbs are asked for, a draggable amber gate line, a Preset
@@ -151,29 +154,30 @@ third-party assets.
   minimum sits at the left end. This stage is a gate, an envelope follower and a
   punch curve for the light drive; it is not an audio compressor and never
   touches mpv's audio. Auto release shapes only the lamp envelope, which is why
-  it lives here and not in the EQ. COMP bypass skips the gate and punch curve
-  and follows a plain −48…−6 dBFS window; Rise/Fall still smooth it.
-  **Look** keeps flat key/value rows (paired two per line on short desktops):
-  source mode, video path, the reaction
-  group (dropdown, then strength), **Auto Lux**, **Color mode**, **White
-  LEDs**, capture/fade preset, style, Brightness, **Vibrance**, **Dry Run** and
-  the attach **Install Lua script** action. **Color mode** is a mode select —
+  it lives here and not in the EQ. **02 Dynamics** bypass skips the gate and
+  punch curve and follows a plain −48…−6 dBFS window; Rise/Fall still smooth it.
+  **00 Source** keeps flat key/value rows (paired two per line on short
+  desktops): source mode, video path, the reaction group (dropdown, then
+  strength), **Auto Lux**, **Color mode**, **White LEDs**, capture/fade preset,
+  style, Brightness, **Vibrance**, **Dry Run** and the attach **Install Lua**
+  action. **Color mode** is a mode select —
   `bands`, `spectrum`, `rainbow`, `range`, `level` or `single` — plus the
   controls that mode uses: one swatch per EQ band for `bands`, a two-color
   Low/High row for `range`, a Soft/Loud row for `level`, one swatch for
   `single`, and no swatches for the generated modes. The **White LEDs** switch
   moves `min(r, g, b)` onto the bulb's `c`/`w` channels (cB-Sigma/wiz), is
   opt-in, and never changes the RGB the panel stores and shows.
-- **Groups.** Groups replace rooms. A group is a named set of known bulbs,
-  created, named, coloured and filled by the user; a bulb belongs to at most one
-  group. `groups` (name → IPs), `group_colors` (name → `#rrggbb`) and
-  `group_dims` (name → 0–100) live in `lights.json`; changing them never
-  restarts the sync. Direct control multiplies the bulb dim by the group trim:
+- **Groups and saved colours.** Groups replace rooms. A group is a named set of
+  known bulbs, created, named, coloured and filled by the user; a bulb belongs
+  to at most one group. `groups` (name → IPs), `group_colors` (name → `#rrggbb`),
+  `group_dims` (name → 0–100) and `colors` (saved `{hex, brightness}` pairs,
+  legacy bare hex at 100 %) live in `lights.json`; changing them never restarts
+  the sync. Direct control multiplies the bulb dim by the group trim:
   `bulb.dim × group.dim / 100`. The panel derives the untrimmed base first so a
   retrim never compounds. Group mute/solo and bulb mute gate every direct-control
-  send, including group-dim sends. Power is available in the Inspector's target
-  row, the mixer strip and the browser row; the bulb head reports the selected
-  bulb's state, and that is where metered watts go too
+  send, including group-dim sends. Power is available in the track popover's
+  target row, the mixer strip and the browser row; the track popover also
+  reports the selected bulb's state, and that is where metered watts go too
   (`pc` from `getPilot`, then `getPower` on older metering firmware, following
   cB-Sigma/wiz). Bulbs without metering show `On` with no number; never invent a
   draw or claim a reading for a model that did not answer.
@@ -220,7 +224,7 @@ third-party assets.
   and adds an all-pass phase shift. Never describe either graph as
   bit-identical. No audio dependency, no separate process, no microphone.
   **Auto Lux** is an optional measured-light layer over every reaction, on by a
-  checkbox in **Look** or `--auto-lux`: `contrib/lux-bridge.py` writes
+  checkbox in **00 Source** or `--auto-lux`: `contrib/lux-bridge.py` writes
   `lux.json`, and `--lux-file` / `--lux-target` consume it only while the file
   is under `LUX_STALE_SECONDS` old. The `contrib/esp32-lux/` sketch drives a
   BH1750, VEML7700, MAX44009, OPT3001 or TSL2591 over raw I2C (`SENSOR_MODEL`
@@ -239,11 +243,19 @@ third-party assets.
   resolution, read fps and the process count stay visible above the chart, not
   only in a tooltip. mpv is sampled by the pid the Lua script writes into its
   state file, so attach mode works without a parent link.
-- **Groups and saved colors.** A group is a named set of known bulbs,
-  created/filled by the user, and steers direct control and the session board.
-  `groups`, `group_colors`, `group_dims` and `colors` live in `lights.json`;
-  changing them never restarts the sync. A saved color is `{hex, brightness}`;
-  legacy bare hex loads at 100 %.
+- **Live mix and clips.** The panel and the running sync share the runtime
+  `mix.json` (version 2). The panel writes it atomically through `/api/mix`;
+  the sync re-reads it by mtime every 250 ms, so gains, mutes and clips apply
+  without restarting playback. `tracks[ip]` owns `gain`, `hue`, `sat`,
+  mute/solo, group and a `hold` (`rgb`/`dim` or `off`); `tracks[ip].clip` only
+  exists beside a hold, and the global `clip` is derived from the held tracks,
+  never stored as a second source of truth. A scene launched while the sync
+  runs becomes one hold per targeted lamp; **Stop** releases one lamp, one
+  group or all, and the board shows partial group states. **Capture scene**
+  stores the effective colour after hold, shaper and group bus without
+  releasing or rewriting holds. The sync never reads the clip label. The
+  contract and migration are in `docs/development.md#mix-bus`; do not invent
+  client-side playback state.
 
 ## Terminology
 
@@ -254,8 +266,12 @@ third-party assets.
 - **zone** — what one bulb shows; **layout** — the rule that assigns zones;
   **style** — a preset for capture/fade/send; **reaction** — how the bulbs
   react and to what (video or audio); **scene** — a saved look, or a WiZ scene
-  id (say which); **group** — a named set of bulbs the user creates and fills,
-  used as a direct-control and session-board target. Never call a group a room.
+  id (say which); **clip** — the scene name attached to a lamp's hold;
+  **hold** — the per-lamp RGB/dimming that wins over the source while it
+  exists; **mix bus** — the live `mix.json` document that carries per-track
+  gains, holds and group buses; **group** — a named set of bulbs the user
+  creates and fills, used as a direct-control and session-board target. Never
+  call a group a room.
 - **Ambilight** is the effect, capitalised as a proper-style name; `wiz-hack`
   is the upstream project, `mpv-config` the design source.
 
@@ -283,10 +299,13 @@ third-party assets.
   all, and link **Attach to your own mpv** for the attach-only copy. Its
   **First run** subsection is a numbered panel walkthrough (scan, choose,
   launch), not a list of commands.
-- **Web Panel & Operating Modes** explains the panel first and keeps **Launch
-  a video**, **Attach to mpv** and direct control. **Attach** explains why the
-  Lua copy exists, uses the panel's **Install script** button and mentions
-  reinstalling after an update. The systemd user service lives in `docs/cli.md`.
+- **Web Panel & Operating Modes** explains the panel first: transport, browser
+  with **Lights** / **Groups** / **Devices**, the **Session** board, the
+  six-module Device View, the track popover and the mixer, with **The six
+  devices** and **Clips, holds and the live mix** under it. It keeps **Launch a
+  video**, **Attach to mpv** and direct control. **Attach** explains why the Lua
+  copy exists, uses the panel's **Install Lua** button and mentions reinstalling
+  after an update. The systemd user service lives in `docs/cli.md`.
 - **Command Line** is a short pointer to `docs/cli.md` with the `control.png`
   strip. No command blocks in the README except `--gui` (and `--gui-port`);
   everything else — discovery, launch and attach, `--set`, style, reaction and
@@ -369,6 +388,10 @@ Before calling a change done:
 - `--demo` shows the panel and never sends UDP;
 - `--set` rejects bad input with status `2` and an unreachable bulb with `1`;
 - a config written by an older version still loads and is range-checked;
+- `mix.json` version 1 migrates its global clip onto the held tracks, a clip
+  without a hold is dropped, and a partial stop clears only its scope;
+- capturing a scene while clips play leaves every hold and clip reference
+  intact;
 - `--install-script` is idempotent and needs `--force` to replace;
 - the panel still refuses a foreign `Host`, a foreign `Origin` and a wrong
   token;
@@ -392,11 +415,12 @@ Before calling a change done:
 | Path | Purpose |
 | --- | --- |
 | `mpv_ambilight.py` | CLI, discovery, style/layout/reaction resolution, fade loop, UDP sender, `--discover`, `--set`, `--attach`, `--install-script` |
-| `webui.py` | panel server, session control, bulb control, scenes, config, file picker |
-| `web/index.html` `web/style.css` `web/app.js` | panel UI, no build step |
+| `webui.py` | panel server, session control, bulb control, scenes, clips, mix bus, config, file picker |
+| `web/index.html` `web/style.css` `web/app.js` | panel UI (browser, Session, Device View, mixer), no build step |
 | `web/fonts/` | Merriweather Bold + SIL OFL licence, served to the panel |
 | `lua/wiz_ambilight.lua` | runs inside mpv, samples the frame, manages the optional audio analyser and writes the state file, including mpv's pid |
-| `tests/test_design.py` | pins the design tokens, the transport/workspace/mixer shell, Groups, the EQ → COMP → MAPPER rack, CSP-safe markup, responsive rules and the activity chart |
+| `tests/test_design.py` | pins the design tokens, the transport/workspace/mixer shell, browser tabs, Session clips, the six-module Device View and navigation, CSP-safe markup, responsive rules and the activity chart |
+| `tests/test_mix.py` | pins the `mix.json` v2 schema, migration, clip/hold invariants and decode rules |
 | `tests/test_security.py` | pins loopback, process and architecture-doc invariants |
 | `tests/test_mpv_ambilight.py` | CLI, parsing, colors, discovery helpers |
 | `tests/test_webui.py` | config shape, panel handlers, ranges, token |
@@ -406,7 +430,7 @@ Before calling a change done:
 | `docs/architecture.mmd` | architecture source, kept next to the render |
 | `docs/architecture.svg` | architecture diagram linked from README and SECURITY |
 | `docs/cli.md` | user-facing command line reference: discovery, launch/attach, `--set`, flags, service, scripts |
-| `docs/design.md` | panel design language, layout and chart contract |
+| `docs/design.md` | panel design language, layout, clips and the device chain contract |
 | `docs/development.md` | repository layout, runtime/config files, reactions and audio internals |
 | `docs/gui.png` | the one panel screenshot in the README |
 | `contrib/` | optional systemd units and env examples, the lux bridge, and the ESP32 sensor sketch (BH1750, VEML7700, MAX44009, OPT3001, TSL2591) |

@@ -53,7 +53,7 @@ from `--style`; the style table is in the [README](../README.md#-styles).
 `auto` means 1 bulb → `all`, 2 → `left-right`, 3 → `thirds`, 4 or more →
 `cycle`. With exactly two bulbs, `thirds` uses the outer thirds (`t1`, `t3`).
 
-### Look, styles and capture
+### Source, styles and capture
 
 | Flag | Default | Values | Effect |
 | --- | --- | --- | --- |
@@ -232,8 +232,8 @@ If you are already running a daemon, updating the checkout requires:
 
 Then restart mpv so it loads the new copy. Only one mpv instance can be
 followed; the control file is global. In the panel, the same install is the
-**Install script** button and the same mode is **Attach to mpv** under
-**Session**.
+**Install Lua** button in **00 Source**, and the same mode is **Attach to
+mpv**.
 
 ## Styles, reactions and sampling
 

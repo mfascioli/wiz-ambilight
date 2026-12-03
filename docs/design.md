@@ -52,7 +52,7 @@ meters).
 
 ## Layout
 
-The app is a four-row grid, then a three-column workspace:
+The app is a five-row grid, then a two-column workspace:
 
 - **Row 1 — transport** (`52px`): brand and status square, **Browse**, sync
   state, stop/start, the media name, live CPU/RAM/UDP figures, the version and
@@ -64,6 +64,8 @@ The app is a four-row grid, then a three-column workspace:
   View.
 - **Row 4 — mixer** (`192px`): group and bulb channel strips and the master
   fader, pinned to the right like a DAW master.
+- **Row 5 — status** (`24px`): run state, rates, live UDP/CPU/RAM, reachable
+  bulbs, **Activity**, **Log** and the version.
 
 The workspace is `248px | 1fr`. The centre column is the **Session** board
 alone, so it keeps the whole workspace height. The device chain is a sibling of
