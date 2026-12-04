@@ -166,12 +166,14 @@ EQ gestures:
 effective Q with gain (baked into the Lua plan only). **Solo** isolates the
 selected band so its colour can be checked alone. **Scale** sets the percentage
 applied to every gain, and band enable, scale and adaptive Q are persisted with
-the band plan. **A/B** stores the band plan, scale and adaptive flag in local
-storage and recalls it, so two EQ shapes can be compared without touching the
-sync; it is a memory of light-relevant fields, not an audio-console rail. There
-is no processing-mode or output-trim rail: those controls never reached the
-lights. EQ bypass keeps the band plan, colours and assignments but sends every
-filter copy through `anull`, so each band reports the full mix.
+the band plan. **A/B** stores the band plan, scale and adaptive flag in the
+browser's `localStorage`; the memory is not part of `mix.json` or the persisted
+motor configuration. Storing does not touch Sync; recalling sends the values
+through the normal `/api/config` path. It is a memory of light-relevant fields,
+not an audio-console rail. There is no processing-mode or output-trim rail:
+those controls never reached the lights. EQ bypass keeps the band plan, colours
+and assignments but sends every filter copy through `anull`, so each band
+reports the full mix.
 
 Low cut is the `highpass` shape and high cut is the `lowpass` shape; the ids and
 the CLI stay backward compatible, only the labels changed.
@@ -218,7 +220,9 @@ lamps and colours elsewhere.
   leaks into another group.
 - **05 · Color Shaper** works on the selected track: **Follow** or **Hold**
   mode, Hue, Saturation, Level and Hold, a live fill swatch, Capture/Release
-  and the saved palette. It is the last stage before the lamp.
+  and the saved palette. Hue, Saturation and Level are `tracks[ip].hue`,
+  `tracks[ip].sat` and `tracks[ip].gain` in `mix.json`; Hold is
+  `tracks[ip].hold`. It is the last stage before the lamp.
 
 Direct bulb control — power, colour, white temperature, WiZ scene and speed,
 group move, sync inclusion, **Forget**, metered watts and RSSI — lives in the
@@ -231,11 +235,18 @@ the master pinned to the right. A channel has a colour dot, name, power, its
 zone/IP line, a fader beside a level meter, the value and its buttons. Strips
 stay narrow so a few bulbs do not spread across the footer: `84px` per bulb,
 `96px` per group and for the master.
-Group dim multiplies the bulb dim for direct control
-(`bulb.dim × group.dim / 100`): the panel derives the untrimmed base dim from
-the live value and re-sends `base × trim / 100`, so a retrim never compounds.
+Group gain multiplies track output in the running Sync; the panel writes it only
+to `groups[name].gain` in `mix.json`. With Sync stopped the value is stored and
+will apply when Sync resumes; the panel does not send per-lamp brightness
+commands as a fallback.
+The individual bulb fader writes that track's `gain` to `mix.json`; it is not a
+direct brightness command. Direct bulb dimming remains available in the track
+popover and is a physical, non-mix control.
+The Master fader writes `master.gain` and Master power writes `master.mute`;
+both are applied after the track and group buses. Master mute silences output
+without changing individual tracks, holds or clips.
 Mute, solo and bulb mute gate every direct-control send, including group-dim
-sends. **ALL** snaps the master to every bulb. The read-only **Input analyser**
+sends. **RESET** returns the Master gain to unity. The read-only **Input analyser**
 sits between the channel list and the master: one bar per EQ band driven by the
 same `state.meter.bands` the Mapper consumes, plus RMS, peak, crest, capture fps
 and resolution. It is a view of the existing meter, never a second audio

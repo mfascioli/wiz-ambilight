@@ -1784,7 +1784,10 @@ class Panel:
                 self._mix_cache = self.core.read_mix(path)
                 self._mix_error = None
             except (OSError, ValueError) as exc:
-                self._mix_cache = self.core.empty_mix()
+                # Keep the last complete bus, matching MixBus's all-or-nothing
+                # behaviour. A later panel write must not overwrite valid
+                # state merely because a transient or corrupt document was
+                # observed.
                 self._mix_error = str(exc) or "invalid mix.json"
         return self._mix_cache or self.core.empty_mix(), self._mix_error
 
@@ -1857,6 +1860,14 @@ class Panel:
                     for field in ("gain", "hue", "sat", "mute", "solo"):
                         if field in entry:
                             target[field] = entry[field]
+            if "master" in patch:
+                entry = patch["master"]
+                if not isinstance(entry, dict):
+                    raise ValueError("master must be an object")
+                target = merged.setdefault("master", {})
+                for field in ("gain", "mute"):
+                    if field in entry:
+                        target[field] = entry[field]
             if "clip" in patch:
                 merged.pop("clip", None)
             # The panel config owns membership, so every write stamps it and
@@ -2479,10 +2490,15 @@ class Panel:
                 bus = mix["groups"].get(membership.get(ip) or "") or {}
                 hold = track.get("hold") or {}
                 params = {}
-                if "state" in info:
-                    params["state"] = bool(info["state"])
-                if hold.get("off"):
+                silenced = bool(mix["master"].get("mute")) or self.core.mix_silenced(
+                    track, bus, mix["tracks"], mix["groups"]
+                )
+                if silenced or hold.get("off"):
                     params = {"state": False}
+                elif "state" in info:
+                    params["state"] = bool(info["state"])
+                if silenced or hold.get("off"):
+                    pass
                 elif info.get("sceneId") is not None and not hold:
                     params["sceneId"] = int(info["sceneId"])
                     if info.get("speed") is not None:
@@ -2494,7 +2510,11 @@ class Panel:
                         # Recompute from the hold so a capture is correct even
                         # before the next poll refreshes the live reading.
                         rgb, dimming, _silent = self.core.apply_mix(
-                            tuple(hold["rgb"]), float(hold["dim"]), track, bus
+                            tuple(hold["rgb"]),
+                            float(hold["dim"]),
+                            track,
+                            bus,
+                            mix["master"],
                         )
                     else:
                         # The live reading already carries the track and bus

@@ -290,6 +290,63 @@ class ShellTests(unittest.TestCase):
         master = CSS[CSS.index("\n.master {"):CSS.index("}", CSS.index("\n.master {"))]
         self.assertIn("margin-left: auto", master)
 
+    def test_mixer_track_fader_writes_the_mix_gain(self):
+        self.assertIn("function setTrackGain", JS)
+        commit = JS[JS.index("function commitVf"):JS.index("const FOCUSABLE")]
+        self.assertIn("setTrackGain(vf.dataset.faderIp, value)", commit)
+        self.assertNotIn("setBulbDim(vf.dataset.faderIp, value)", commit)
+        self.assertIn('tracks: { [ip]: { gain: gain / 100 } }', JS)
+        self.assertIn('data-gain-val', JS)
+        self.assertIn("function setDirectDim", JS)
+        self.assertIn('setDirectDim(state.popoverIp', JS)
+
+    def test_color_shaper_reads_and_writes_track_values(self):
+        shaper = JS[JS.index("function renderShaper"):JS.index("function setSwitch")]
+        self.assertIn("track?.hue", shaper)
+        self.assertIn("track?.sat", shaper)
+        self.assertIn("track?.gain", shaper)
+        self.assertNotIn("track?.level", shaper)
+        binding = JS[JS.index('on("shaperHue"'):JS.index("function bindMixer")]
+        self.assertIn("tracks: { [lamp.ip]: { hue: value } }", binding)
+        self.assertIn("tracks: { [lamp.ip]: { sat: value } }", binding)
+        self.assertIn("tracks: { [lamp.ip]: { gain: value } }", binding)
+
+    def test_master_controls_write_the_mix_master(self):
+        self.assertIn('{ master: { gain: clamp(value, 0, 200) / 100 } }', JS)
+        self.assertIn('{ master: { mute: !muted } }', JS)
+        self.assertIn('updateMix({ master: { gain: 1 } }, "Master reset")', JS)
+        self.assertNotIn('sendControl("all", { brightness:', JS)
+        self.assertIn('data-min="0" data-max="200"', HTML)
+        self.assertIn('id="masterAll" title="Reset master gain">RESET', HTML)
+
+    def test_palette_marks_only_the_colours_the_mode_reads(self):
+        # `single` uses A, `range` and `level` blend A into B, and the generated
+        # modes ignore both, so the palette must not keep two outlines there.
+        self.assertIn("const PALETTE_SLOTS", JS)
+        for mode, slot in (
+            ('single: { a: "single color", b: null }', "single"),
+            ('range: { a: "low end", b: "high end" }', "range"),
+            ('level: { a: "soft color", b: "loud color" }', "level"),
+        ):
+            with self.subTest(mode=slot):
+                self.assertIn(mode, JS)
+        palette = JS[JS.index("function renderPalette"):JS.index("function savedColors")]
+        self.assertIn("react_color_mode", palette)
+        self.assertIn('row.classList.toggle("hidden", !slots)', palette)
+        self.assertIn("Alt-click sets the ${slots.b}", palette)
+
+    def test_mapper_text_truncates_instead_of_widening_cells(self):
+        mapper = JS[JS.index("function renderMapper"):JS.index("function updateMapper")]
+        self.assertIn('class="map-name"', mapper)
+        self.assertIn('class="map-freq"', mapper)
+        self.assertIn("minmax(56px, 4.3fr)", mapper)
+        self.assertNotIn("150px repeat(", mapper)
+        self.assertIn(".map-cell.name .map-name", CSS)
+        self.assertIn(".map-cell.freq .map-freq", CSS)
+        # A narrow column hides the index instead of shrinking it into an
+        # illegible glyph; the number stays in the cell tooltip.
+        self.assertIn("@container (max-width: 6px) { .map-cell.freq small { display: none; } }", CSS)
+
 
 class RestoredControlTests(unittest.TestCase):
     def test_direct_control_targets_all_groups_or_one_bulb(self):
@@ -468,9 +525,12 @@ class GroupTests(unittest.TestCase):
         self.assertIn('data-group-dim', JS)
         self.assertIn('data-group-val', JS)
         self.assertIn("setGroupDim", JS)
-        # The group fader writes the bus and the legacy config together.
-        self.assertIn("/api/mix", JS)
+        # The group fader writes only the persistent bus.
+        group_setter = JS[JS.index("async function setGroupDim"):JS.index("async function setGroupPower")]
+        self.assertIn("updateMix(", group_setter)
         self.assertIn("gain: dim / 100", JS)
+        self.assertNotIn("/api/group", group_setter)
+        self.assertNotIn("/api/control", group_setter)
         self.assertIn("group bus multiplies the bulb level", HTML)
 
     def test_group_config_is_backward_compatible(self):
@@ -519,7 +579,8 @@ class EqTests(unittest.TestCase):
             with self.subTest(count=count):
                 self.assertIn(f'data-count="{count}"', HTML)
         self.assertEqual(HTML.count('data-eqknob="'), 3)
-        self.assertIn("grid-template-columns: 76px minmax(0, 1fr) 104px", CSS)
+        self.assertIn("grid-template-columns: 42px minmax(0, 1fr) 104px", CSS)
+        self.assertIn("width: 32px; height: 32px", CSS)
         self.assertIn(".eq-knob", CSS)
         self.assertIn(".eq-global", CSS)
         self.assertIn(".eq-bands", CSS)
@@ -574,6 +635,8 @@ class EqTests(unittest.TestCase):
         self.assertIn("EQ_MEMORY_KEY", JS)
         self.assertIn("function storeEqMemory", JS)
         self.assertIn("function recallEqMemory", JS)
+        self.assertIn("localStorage", JS)
+        self.assertIn("EQ_MEMORY_KEY", JS)
         memory = JS[JS.index("function storeEqMemory"):JS.index("function recallEqMemory")]
         for field in ("bands:", "scale:", "adaptive:"):
             with self.subTest(field=field):

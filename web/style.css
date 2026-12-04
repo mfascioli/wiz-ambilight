@@ -568,28 +568,28 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .eq-main {
   flex: 1;
   display: grid;
-  grid-template-columns: 76px minmax(0, 1fr) 104px;
+  grid-template-columns: 42px minmax(0, 1fr) 104px;
   min-height: 0;
 }
 .eq-controls {
   display: grid;
   grid-template-rows: repeat(3, minmax(0, 1fr));
   gap: 1px;
-  padding: 2px 3px;
+  padding: 2px 2px;
   border-right: 1px solid var(--line);
   background: #131315;
 }
 .eq-knob {
   position: relative;
   display: grid; justify-items: center; align-content: center; gap: 1px;
-  padding: 1px 0;
+  padding: 0;
   cursor: ns-resize; touch-action: none; user-select: none;
 }
 .eq-knob:focus-visible { outline: 1px solid var(--teal); outline-offset: 1px; }
 .eq-knob.disabled { cursor: not-allowed; opacity: .32; }
 .eq-knob .dial {
   position: relative;
-  width: 28px; height: 28px;
+  width: 32px; height: 32px;
   border-radius: 50%;
   background: conic-gradient(from 225deg,
     var(--amber) 0 calc(var(--turn) * 270deg),
@@ -599,9 +599,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .eq-knob .dial::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--panel-3); }
 .eq-knob .needle {
   position: absolute; left: 50%; top: 4px;
-  width: 1px; height: 11px;
+  width: 1px; height: 13px;
   background: var(--text);
-  transform-origin: 50% 10px;
+  transform-origin: 50% 12px;
   transform: translateX(-.5px) rotate(calc(-135deg + var(--turn) * 270deg));
   z-index: 2; opacity: .85;
 }
@@ -797,10 +797,19 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 }
 .map-cell.corner .corner-title { color: var(--dim); }
 .map-cell.corner .map-legend { color: var(--muted); letter-spacing: 0; }
-.map-cell.freq { background: var(--panel-2); color: var(--muted); font-size: 7px; }
-.map-cell.freq small { margin-right: 3px; color: var(--dim); font-size: 6px; }
+.map-cell.freq { background: var(--panel-2); color: var(--muted); flex-direction: column; gap: 1px; font-size: 6.5px; line-height: 1; container-type: inline-size; }
+.map-cell.freq small { margin-right: 0; color: var(--dim); font-size: 6px; }
+.map-cell.freq .map-freq { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* With 16 bands a header cell is barely 10px wide: the number still reads, the
+   frequency would be an ellipsis, so it stays in the cell tooltip instead. */
+@container (max-width: 12px) { .map-cell.freq .map-freq { display: none; } }
+/* 16 bands in a 200px module leave ~7px per column: the frequency is already
+   hidden and a two-digit index would be clipped, so the index is dropped too.
+   The full band number and frequency stay in the cell tooltip. */
+@container (max-width: 6px) { .map-cell.freq small { display: none; } }
 .map-cell.name { background: var(--panel-2); justify-content: flex-start; gap: 5px; font-size: 7.5px; color: var(--muted); }
 .map-cell.name .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c); flex: 0 0 auto; }
+.map-cell.name .map-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .map-cell.name .count { margin-left: auto; color: var(--dim); font-size: 6.5px; }
 .map-cell.hit { background: color-mix(in srgb, var(--c) 9%, #141415); }
 .map-cell.hit::after {

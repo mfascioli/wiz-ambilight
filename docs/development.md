@@ -73,10 +73,28 @@ playback. `GET /api/mix` returns `{mix, path, error}`.
   },
   "groups": {
     "Walls": {"gain": 1, "hue": 0, "sat": 1, "mute": false, "solo": false}
-  }
+  },
+  "master": {"gain": 1, "mute": false}
 }
 ```
 
+- The Mixer bulb fader writes `tracks[ip].gain` through `POST /api/mix`; it
+  does not send a separate physical brightness command. Direct bulb dimming in
+  the track popover remains a non-persistent physical control.
+- `master` is a retrocompatible v2 extension. Its absence means
+  `{"gain": 1, "mute": false}`. Master gain is applied after track and group
+  gain; master mute sends one power-off per lamp and later resends the full
+  colour when released without changing track, group, hold or clip state.
+- Color Shaper values are track fields: `hue`, `sat` and `gain` are normalized
+  and applied after the group bus; `hold` replaces the source colour and
+  dimming before those transforms. The UI reconstructs them from `mix.json`,
+  not from a second local state.
+- Group gain and hue are written only to `groups[name]` through `POST /api/mix`;
+  the running Group Bus has no parallel per-lamp brightness route. The legacy
+  `group_dims` value in `lights.json` is used only as a direct-control fallback
+  when no Mix Bus exists; once `mix.json` has a group entry, its `gain` is the
+  source of truth. If Sync is stopped, Group Bus values remain persisted and
+  take effect when it resumes.
 - A missing file is identity: every lamp keeps the source colour at gain 1.
 - An invalid or partial file is rejected as a whole; the sync keeps the last
   valid mix and the panel reports `mix_error` in `/api/state`.
@@ -94,9 +112,10 @@ playback. `GET /api/mix` returns `{mix, path, error}`.
 - A scene applied while the sync runs becomes per-lamp holds. A native WiZ
   scene, or a scene with a white-temperature lamp, is refused as a whole
   instead of applying a partial look.
-- Capturing a scene reads the effective colour (hold, track shaper and group
-  bus) without modifying the mix: a capture while clips play is WYSIWYG and
-  leaves every hold and clip reference in place.
+- Capturing a scene reads the effective colour (hold, track shaper, group bus
+  and master when a hold must be recomputed) without modifying the mix. A
+  muted or solo-suppressed lamp is captured as `state: false`. A capture while
+  clips play is WYSIWYG and leaves every hold and clip reference in place.
 
 ## Config format
 
@@ -254,7 +273,7 @@ panel always writes an explicit list; a `Reaction` built directly without one
 keeps the classic 5-band layout for compatibility.
 
 `react_eq_scale` (0–200 %, default 100) scales every band gain before the
-detector sees it; `react_eq_adaptive` (default `false`) widens the effective Q
+detector sees it; `react_eq_adaptive` (default `true`) widens the effective Q
 with gain. Both are persisted by the panel and baked into the Lua plan. The EQ
 **Output** gain and the **Stereo / L / R / Mid-Side** processing mode are
 display-only and never reach the plan.

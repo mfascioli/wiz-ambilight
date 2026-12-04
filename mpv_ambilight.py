@@ -484,7 +484,13 @@ def mix_path() -> Path:
 
 
 def empty_mix() -> dict:
-    return {"version": MIX_VERSION, "clip": None, "tracks": {}, "groups": {}}
+    return {
+        "version": MIX_VERSION,
+        "clip": None,
+        "tracks": {},
+        "groups": {},
+        "master": {"gain": 1.0, "mute": False},
+    }
 
 
 def _mix_bool(value, field: str) -> bool:
@@ -594,6 +600,19 @@ def _normalize_group(raw, name: str) -> dict:
     return group
 
 
+def _normalize_master(raw) -> dict:
+    if raw is None:
+        return {"gain": 1.0, "mute": False}
+    if not isinstance(raw, dict):
+        raise ValueError("master must be an object")
+    master = {"gain": 1.0, "mute": False}
+    if "gain" in raw:
+        master["gain"] = _mix_number(raw["gain"], "master: gain", 0.0, MIX_GAIN_MAX)
+    if "mute" in raw:
+        master["mute"] = _mix_bool(raw["mute"], "master: mute")
+    return master
+
+
 def _normalize_clip(raw):
     if raw is None:
         return None
@@ -671,12 +690,14 @@ def normalize_mix(raw) -> dict:
         if not name or len(name) > 40:
             raise ValueError("group names must be 1..40 characters")
         groups[name] = _normalize_group(entry, name)
+    master = _normalize_master(raw.get("master"))
 
     return {
         "version": MIX_VERSION,
         "clip": _mix_clip(tracks),
         "tracks": tracks,
         "groups": groups,
+        "master": master,
     }
 
 
@@ -685,7 +706,7 @@ def read_mix(path: Path) -> dict:
         return normalize_mix(json.load(handle))
 
 
-def apply_mix(rgb, dimming: float, track, group):
+def apply_mix(rgb, dimming: float, track, group, master=None):
     """Apply the group bus and the track shaper to one lamp.
 
     Returns ``(rgb, dimming, silent)``. A hold replaces the source colour and
@@ -695,6 +716,7 @@ def apply_mix(rgb, dimming: float, track, group):
     """
     track = track or {}
     group = group or {}
+    master = master or {}
     hold = track.get("hold")
     if hold:
         if hold.get("off"):
@@ -708,8 +730,9 @@ def apply_mix(rgb, dimming: float, track, group):
         rgb = adjust_color(rgb, saturation, 1.0)
     if hue:
         rgb = hue_shift(rgb, hue)
-    dimming = max(10, min(100, int(round(dimming * gain))))
-    return rgb, dimming, False
+    master_gain = float(master.get("gain", 1.0))
+    dimming = max(10, min(100, int(round(dimming * gain * master_gain))))
+    return rgb, dimming, bool(master.get("mute"))
 
 
 def mix_silenced(track, group, tracks, groups) -> bool:
@@ -737,8 +760,8 @@ class MixOutput:
         self.sender = sender
         self.silenced = set()
 
-    def send(self, ip, rgb, dimming, track, group, tracks, groups) -> bool:
-        rgb, dimming, silent = apply_mix(rgb, dimming, track, group)
+    def send(self, ip, rgb, dimming, track, group, tracks, groups, master=None) -> bool:
+        rgb, dimming, silent = apply_mix(rgb, dimming, track, group, master)
         silent = silent or mix_silenced(track, group, tracks, groups)
         if silent:
             if ip not in self.silenced:
@@ -2839,6 +2862,7 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
                 bus.refresh(now)
                 tracks = bus.mix["tracks"]
                 groups = bus.mix["groups"]
+                master = bus.mix["master"]
                 for ip in lights:
                     cur = current.get(ip)
                     if cur is None:
@@ -2853,6 +2877,7 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
                         group,
                         tracks,
                         groups,
+                        master,
                     )
 
             if now - last_stats >= 1.0:

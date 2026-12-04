@@ -40,6 +40,22 @@ class NormalizeMixTests(unittest.TestCase):
         self.assertEqual(mix["tracks"], {})
         self.assertEqual(mix["groups"], {})
         self.assertIsNone(mix["clip"])
+        self.assertEqual(mix["master"], {"gain": 1.0, "mute": False})
+
+    def test_master_is_normalized_and_previous_v2_documents_keep_identity(self):
+        old = m.normalize_mix({"version": 2, "tracks": {}, "groups": {}})
+        self.assertEqual(old["master"], {"gain": 1.0, "mute": False})
+        mix = m.normalize_mix({"master": {"gain": 0.5, "mute": True}})
+        self.assertEqual(mix["master"], {"gain": 0.5, "mute": True})
+
+    def test_invalid_master_rejects_the_whole_document(self):
+        for raw in (
+            {"master": []},
+            {"master": {"gain": 3}},
+            {"master": {"mute": 1}},
+        ):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                m.normalize_mix(raw)
 
     def test_track_defaults(self):
         mix = m.normalize_mix({"tracks": {"10.0.0.2": {}}})
@@ -198,6 +214,27 @@ class ApplyMixTests(unittest.TestCase):
         )
         self.assertEqual(dimming, 25)
 
+    def test_master_gain_is_applied_after_track_and_group_gain(self):
+        _rgb, dimming, silent = m.apply_mix(
+            (10, 20, 30),
+            100,
+            make_track(gain=0.5),
+            make_group(gain=0.5),
+            {"gain": 0.5, "mute": False},
+        )
+        self.assertEqual(dimming, 12)
+        self.assertFalse(silent)
+
+    def test_master_mute_is_silent_without_changing_track_state(self):
+        track = make_track(gain=0.5, hold={"rgb": [1, 2, 3], "dim": 80})
+        before = dict(track)
+        _rgb, dimming, silent = m.apply_mix(
+            (10, 20, 30), 100, track, make_group(), {"gain": 0.5, "mute": True}
+        )
+        self.assertEqual(dimming, 20)
+        self.assertTrue(silent)
+        self.assertEqual(track, before)
+
     def test_hold_replaces_colour_and_dimming(self):
         rgb, dimming, silent = m.apply_mix(
             (0, 0, 0),
@@ -312,6 +349,34 @@ class MixOutputTests(unittest.TestCase):
         self.assertEqual(
             sender.calls[-2:],
             [("forget", "10.0.0.2"), ("color", "10.0.0.2", (9, 8, 7), 60)],
+        )
+
+    def test_master_unmute_resends_every_lamp(self):
+        sender = FakeSender()
+        out = m.MixOutput(sender)
+        track = make_track()
+        tracks = {"10.0.0.2": track}
+        muted_master = {"gain": 1.0, "mute": True}
+        self.assertFalse(
+            out.send(
+                "10.0.0.2", (1, 2, 3), 50, track, None, tracks, {}, muted_master
+            )
+        )
+        self.assertTrue(
+            out.send(
+                "10.0.0.2",
+                (1, 2, 3),
+                50,
+                track,
+                None,
+                tracks,
+                {},
+                {"gain": 1.0, "mute": False},
+            )
+        )
+        self.assertEqual(
+            sender.calls[-2:],
+            [("forget", "10.0.0.2"), ("color", "10.0.0.2", (1, 2, 3), 50)],
         )
 
     def test_a_held_off_lamp_comes_back_when_the_hold_is_released(self):

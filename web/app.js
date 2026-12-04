@@ -767,11 +767,36 @@
     return state.snapshot?.scenes || [];
   }
 
+  // Which A/B slots each colour mode actually reads. `single` uses A, `range`
+  // blends A (low) into B (high) and `level` blends A (soft) into B (loud); the
+  // generated modes ignore both, so their palette is hidden instead of showing
+  // two colours that never reach the bulbs.
+  const PALETTE_SLOTS = {
+    single: { a: "single color", b: null },
+    range: { a: "low end", b: "high end" },
+    level: { a: "soft color", b: "loud color" },
+  };
+
   function renderPalette() {
     const cfg = config();
-    const active = new Set([String(cfg.react_color_a || "").toLowerCase(), String(cfg.react_color_b || "").toLowerCase()]);
-    const html = PALETTE.map((color) => `<i data-palette="${color}" class="${active.has(color) ? "active" : ""}" data-c="${color}" title="${color} — click for color A, Alt-click for color B"></i>`).join("");
-    const key = `${PALETTE.join(",")}|${cfg.react_color_a || ""}|${cfg.react_color_b || ""}`;
+    const mode = String(cfg.react_color_mode || "bands");
+    const slots = PALETTE_SLOTS[mode];
+    const row = $("palette")?.parentElement;
+    if (row) row.classList.toggle("hidden", !slots);
+    if (!slots) {
+      mountHTML($("palette"), "", `hidden|${mode}`);
+      return;
+    }
+    const colorA = String(cfg.react_color_a || "").toLowerCase();
+    const colorB = slots.b ? String(cfg.react_color_b || "").toLowerCase() : "";
+    const hint = slots.b
+      ? `click sets the ${slots.a} (A) · Alt-click sets the ${slots.b} (B)`
+      : `click sets the ${slots.a} (A)`;
+    const html = PALETTE.map((color) => {
+      const active = color === colorA || (slots.b ? color === colorB : false);
+      return `<i data-palette="${color}" class="${active ? "active" : ""}" data-c="${color}" title="${color} — ${hint}"></i>`;
+    }).join("");
+    const key = `${mode}|${PALETTE.join(",")}|${colorA}|${colorB}`;
     if (mountHTML($("palette"), html, key)) paintColors($("palette"));
   }
 
@@ -1302,7 +1327,7 @@
     });
     const hue = Math.round(Number(track?.hue) || 0);
     const sat = Number.isFinite(Number(track?.sat)) ? Number(track.sat) * 100 : 100;
-    const level = Number.isFinite(Number(track?.level)) ? Number(track.level) : 100;
+    const level = Number.isFinite(Number(track?.gain)) ? Number(track.gain) * 100 : 100;
     if ($("shaperHue") && document.activeElement !== $("shaperHue")) $("shaperHue").value = String(hue);
     setText($("shaperHueOut"), `${hue > 0 ? "+" : ""}${hue}°`);
     if ($("shaperSat") && document.activeElement !== $("shaperSat")) $("shaperSat").value = String(Math.round(clamp(sat, 0, 300)));
@@ -1413,8 +1438,8 @@
 
   function channelStrip(light) {
     const group = groupOfIp(light.ip);
-    const base = baseDim(light);
     const track = trackByIp(light.ip) || {};
+    const gain = clamp(Math.round(Number(track.gain ?? 1) * 100), 0, 200);
     const channel = document.createElement("div");
     channel.className = "channel child" + (light.ip === state.selectedIp ? " selected" : "") + (light.enabled ? "" : " off");
     channel.dataset.ip = light.ip;
@@ -1428,9 +1453,9 @@
       <div class="ch-zone">${group ? `${esc(group.name)} · ` : ""}${esc(light.zone || "auto")} · ${esc(light.ip)}</div>
       <div class="fader-row">
         <div class="meter"><i data-meter-ip="${esc(light.ip)}"></i></div>
-        ${vfMarkup({ min: 10, max: 100, step: 1, value: base, reset: 62, label: `${light.name || light.ip} dimming`, mix: true, ip: light.ip })}
+        ${vfMarkup({ min: 0, max: 200, step: 1, value: gain, reset: 100, label: `${light.name || light.ip} track gain`, mix: true, ip: light.ip })}
       </div>
-      <div class="ch-val" data-dim-val="${esc(light.ip)}">${base}</div>
+      <div class="ch-val" data-gain-val="${esc(light.ip)}">${gain}</div>
       <div class="ch-btns">
         <button class="${track.solo ? "on" : ""}" data-bulb-solo="${esc(light.ip)}" aria-pressed="${Boolean(track.solo)}" title="Solo ${esc(light.name || light.ip)}" aria-label="Solo ${esc(light.name || light.ip)}">S</button>
         <button class="${track.mute ? "on" : ""}" data-bulb-mute="${esc(light.ip)}" aria-pressed="${Boolean(track.mute)}" title="Mute ${esc(light.name || light.ip)}" aria-label="Mute ${esc(light.name || light.ip)}">M</button>
@@ -1477,7 +1502,8 @@
     root.querySelectorAll(".channel.child[data-ip]").forEach((channel) => {
       const light = lightByIp(channel.dataset.ip);
       if (!light) return;
-      const base = baseDim(light);
+      const track = trackByIp(light.ip) || {};
+      const gain = clamp(Math.round(Number(track.gain ?? 1) * 100), 0, 200);
       channel.classList.toggle("selected", light.ip === state.selectedIp);
       channel.classList.toggle("off", !light.enabled);
       setColor(channel.querySelector(".ch-dot"), colorOf(light));
@@ -1486,19 +1512,17 @@
         power.classList.toggle("on", Boolean(light.state));
         setAttr(power, "aria-pressed", String(Boolean(light.state)));
       }
-      syncFader(channel.querySelector(".vf"), base);
-      const val = channel.querySelector("[data-dim-val]");
-      if (val && val.textContent !== String(base)) val.textContent = String(base);
+      syncFader(channel.querySelector(".vf"), gain);
+      const val = channel.querySelector("[data-gain-val]");
+      if (val && val.textContent !== String(gain)) val.textContent = String(gain);
       const solo = channel.querySelector("[data-bulb-solo]");
       if (solo) {
-        const track = trackByIp(light.ip) || {};
         const on = Boolean(track.solo);
         solo.classList.toggle("on", on);
         setAttr(solo, "aria-pressed", String(on));
       }
       const mute = channel.querySelector("[data-bulb-mute]");
       if (mute) {
-        const track = trackByIp(light.ip) || {};
         const on = Boolean(track.mute);
         mute.classList.toggle("on", on);
         setAttr(mute, "aria-pressed", String(on));
@@ -1591,12 +1615,18 @@
     }
     syncChannelValues(root);
     const master = $("masterFader");
-    const dims = lights().map((light) => baseDim(light));
-    const average = dims.length ? Math.round(dims.reduce((sum, value) => sum + value, 0) / dims.length) : 100;
+    const masterMix = mix().master || {};
+    const gain = clamp(Math.round(Number(masterMix.gain ?? 1) * 100), 0, 200);
+    const muted = Boolean(masterMix.mute);
     if (!vfDrag || vfDrag.dataset.faderMaster !== "1") {
-      syncFader(master, average);
+      syncFader(master, gain);
       const out = $("masterVal");
-      if (out.textContent !== String(average)) out.textContent = String(average);
+      if (out.textContent !== String(gain)) out.textContent = String(gain);
+    }
+    const power = $("masterPower");
+    if (power) {
+      power.classList.toggle("on", !muted);
+      setAttr(power, "aria-pressed", String(!muted));
     }
   }
 
@@ -1627,31 +1657,28 @@
     return data;
   }
 
-  async function setBulbDim(ip, base) {
+  async function setDirectDim(ip, base) {
     const light = lightByIp(ip);
     if (!light) return;
     const effective = effectiveDim(light, base);
-    const node = document.querySelector(`[data-dim-val="${CSS.escape(ip)}"]`);
-    if (node) node.textContent = String(base);
+    if ($("bulbDimOut")) $("bulbDimOut").value = String(base);
     await sendControl(ip, { brightness: effective });
+  }
+
+  async function setTrackGain(ip, value) {
+    const track = trackByIp(ip);
+    if (!track) return;
+    const gain = clamp(Math.round(Number(value) || 0), 0, 200);
+    await updateMix(
+      { tracks: { [ip]: { gain: gain / 100 } } },
+      `${track.name || ip} gain ${gain}`,
+    );
   }
 
   async function setGroupDim(name, value) {
     const group = groupByName(name);
     if (!group) return;
     const dim = clamp(Math.round(Number(value) || 0), 0, 100);
-    // Capture the untrimmed bulb dims before the new trim lands in the
-    // snapshot, or baseDim would divide the old output by the new trim.
-    const bases = new Map();
-    for (const ip of group.ips) {
-      const light = lightByIp(ip);
-      if (light) bases.set(ip, baseDim(light));
-    }
-    const snapshot = state.snapshot;
-    if (snapshot) {
-      snapshot.config.group_dims = snapshot.config.group_dims || {};
-      snapshot.config.group_dims[name] = dim;
-    }
     document.querySelectorAll(`[data-group-val="${CSS.escape(name)}"]`).forEach((node) => { node.textContent = String(dim); });
     document.querySelectorAll(`[data-group-dim="${CSS.escape(name)}"]`).forEach((node) => {
       if (node !== document.activeElement) node.value = String(dim);
@@ -1661,17 +1688,12 @@
       fader.dataset.value = String(dim);
       vfPaint(fader);
     }
-    await action("/api/group", { name, dim }, null);
-    // The group fader and the Group Bus device edit the same trim: the bus
-    // carries it into the running sync, the config keeps the panel fallback.
-    await action("/api/mix", { groups: { [name]: { gain: dim / 100 } } }, null);
-    for (const ip of group.ips) {
-      const light = lightByIp(ip);
-      if (!light || !canSend(ip)) continue;
-      const base = bases.get(ip) ?? baseDim(light);
-      const effective = clamp(Math.round(base * dim / 100), 10, 100);
-      await api("/api/control", { target: ip, brightness: effective }).catch(() => {});
-    }
+    // The Mix Bus is the only persistent and runtime route. With Sync stopped
+    // the value is still stored and will apply when Sync resumes.
+    await updateMix(
+      { groups: { [name]: { gain: dim / 100 } } },
+      `${name} trim ${dim}`,
+    );
   }
 
   async function setGroupPower(name, on) {
@@ -1694,8 +1716,12 @@
   }
 
   async function toggleMasterPower() {
-    const on = !lights().some((light) => light.state);
-    await action("/api/control", { target: "all", power: on }, `All bulbs ${on ? "on" : "off"}`, $("masterPower"));
+    const muted = Boolean(mix().master?.mute);
+    await updateMix(
+      { master: { mute: !muted } },
+      `Master ${muted ? "on" : "off"}`,
+      $("masterPower"),
+    );
   }
 
   let vfDrag = null;
@@ -1721,7 +1747,7 @@
   function commitVf(vf) {
     const value = Number(vf.dataset.value);
     if (vf.dataset.faderIp) {
-      setBulbDim(vf.dataset.faderIp, value);
+      setTrackGain(vf.dataset.faderIp, value);
       return;
     }
     if (vf.dataset.faderGroup) {
@@ -1729,8 +1755,10 @@
       return;
     }
     if (vf.dataset.faderMaster) {
-      $("masterVal").textContent = String(value);
-      sendControl("all", { brightness: value }, null);
+      updateMix(
+        { master: { gain: clamp(value, 0, 200) / 100 } },
+        `Master gain ${value}`,
+      );
     }
   }
 
@@ -1831,7 +1859,6 @@
       previous: dialog.previous || "",
       ips,
       color: dialog.color,
-      dim: groupByName(dialog.previous || name)?.dim ?? 100,
     }, null, $("groupSave"));
     if (!data) return;
     if (dialog.previous && dialog.previous !== name) {
@@ -2768,7 +2795,8 @@
     bands.forEach((band, index) => {
       const cell = document.createElement("div");
       cell.className = "map-cell freq";
-      cell.innerHTML = `<small>${index + 1}</small>${esc(fmtFreq(band.freq))}`;
+      cell.title = `Band ${index + 1} · ${fmtFreq(band.freq)} Hz`;
+      cell.innerHTML = `<small>${index + 1}</small><span class="map-freq">${esc(fmtFreq(band.freq))}</span>`;
       cells.push(cell);
     });
     const total = lamps.length;
@@ -2778,7 +2806,7 @@
       name.className = "map-cell name";
       name.dataset.mapLamp = String(lampIndex);
       name.style.setProperty("--c", "#2dd4bf");
-      name.innerHTML = `<span class="dot" data-c="${colorOf(lightByIp(lamp.ip))}"></span>${esc(label)}`;
+      name.innerHTML = `<span class="dot" data-c="${colorOf(lightByIp(lamp.ip))}"></span><span class="map-name">${esc(label)}</span>`;
       cells.push(name);
       const start = total ? Math.floor((lampIndex * bands.length) / total) : 0;
       const end = total ? Math.max(start + 1, Math.floor(((lampIndex + 1) * bands.length) / total)) : bands.length;
@@ -2804,7 +2832,7 @@
       active: Boolean(config().react_active_bands),
     });
     if (mountNodes(grid, cells, key)) {
-      grid.style.gridTemplateColumns = `150px repeat(${Math.max(1, bands.length)}, minmax(0, 1fr))`;
+      grid.style.gridTemplateColumns = `minmax(56px, 4.3fr) repeat(${Math.max(1, bands.length)}, minmax(0, 1fr))`;
       paintColors(grid);
     }
     syncMapperColors();
@@ -3387,7 +3415,7 @@
     on("bulbDim", "input", () => { $("bulbDimOut").value = $("bulbDim").value; });
     on("bulbDim", "change", () => {
       if (!state.popoverIp) return;
-      setBulbDim(state.popoverIp, Number($("bulbDim").value));
+      setDirectDim(state.popoverIp, Number($("bulbDim").value));
     });
     on("bulbZone", "change", () => {
       if (!state.popoverIp) return;
@@ -3605,7 +3633,7 @@
       if (channel) selectIp(channel.dataset.ip);
     });
     on("masterPower", "click", toggleMasterPower);
-    on("masterAll", "click", () => sendControl("all", { brightness: Number($("masterFader").dataset.value) }, "All bulbs set"));
+    on("masterAll", "click", () => updateMix({ master: { gain: 1 } }, "Master reset"));
   }
 
   function bindDevices() {

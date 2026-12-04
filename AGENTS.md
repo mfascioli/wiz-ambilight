@@ -162,20 +162,22 @@ third-party assets.
   style, Brightness, **Vibrance**, **Dry Run** and the attach **Install Lua**
   action. **Color mode** is a mode select —
   `bands`, `spectrum`, `rainbow`, `range`, `level` or `single` — plus the
-  controls that mode uses: one swatch per EQ band for `bands`, a two-color
-  Low/High row for `range`, a Soft/Loud row for `level`, one swatch for
-  `single`, and no swatches for the generated modes. The **White LEDs** switch
+  swatches that mode reads: a two-color Low/High row for `range`, a Soft/Loud
+  row for `level`, one swatch for `single`, and no swatch row for the generated
+  modes (`bands`, `spectrum`, `rainbow`), whose colours come from the bands and
+  the spectrum. A swatch is outlined only when it is the colour actually
+  applied, so `single` never shows two outlines. The **White LEDs** switch
   moves `min(r, g, b)` onto the bulb's `c`/`w` channels (cB-Sigma/wiz), is
   opt-in, and never changes the RGB the panel stores and shows.
 - **Groups and saved colours.** Groups replace rooms. A group is a named set of
   known bulbs, created, named, coloured and filled by the user; a bulb belongs
   to at most one group. `groups` (name → IPs), `group_colors` (name → `#rrggbb`),
-  `group_dims` (name → 0–100) and `colors` (saved `{hex, brightness}` pairs,
-  legacy bare hex at 100 %) live in `lights.json`; changing them never restarts
-  the sync. Direct control multiplies the bulb dim by the group trim:
-  `bulb.dim × group.dim / 100`. The panel derives the untrimmed base first so a
-  retrim never compounds. Group mute/solo and bulb mute gate every direct-control
-  send, including group-dim sends. Power is available in the track popover's
+  `group_dims` (name → 0–100, legacy direct-control fallback) and `colors`
+  (saved `{hex, brightness}` pairs, legacy bare hex at 100 %) live in
+  `lights.json`; changing them never restarts the sync. The running Group Bus
+  uses `mix.json → groups[name].gain` and multiplies the track output; when no
+  Mix Bus exists, direct-control UI falls back to `group_dims`. Group mute/solo
+  and bulb mute gate every direct-control send. Power is available in the track popover's
   target row, the mixer strip and the browser row; the track popover also
   reports the selected bulb's state, and that is where metered watts go too
   (`pc` from `getPilot`, then `getPower` on older metering firmware, following

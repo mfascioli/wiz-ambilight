@@ -1229,6 +1229,32 @@ class MixPanelTests(unittest.TestCase):
         self.assertFalse(track["solo"])
         self.assertIsNone(snapshot["mix_error"])
 
+    def test_eq_and_dynamics_config_changes_restart_a_running_sync(self):
+        panel = self.make_panel()
+        panel.session.running = lambda: True
+        with mock.patch.object(panel, "restart") as restart:
+            panel.update_config(
+                {
+                    "react_eq_scale": 150,
+                    "react_eq_adaptive": False,
+                    "react_eq_enabled": False,
+                    "react_threshold": -24,
+                    "react_attack": 8,
+                    "react_release": 120,
+                    "react_punch": 3.5,
+                    "react_comp_enabled": False,
+                }
+            )
+        restart.assert_called_once_with()
+        self.assertEqual(panel.config["react_eq_scale"], 150.0)
+        self.assertFalse(panel.config["react_eq_adaptive"])
+        self.assertFalse(panel.config["react_eq_enabled"])
+        self.assertEqual(panel.config["react_threshold"], -24.0)
+        self.assertEqual(panel.config["react_attack"], 8.0)
+        self.assertEqual(panel.config["react_release"], 120.0)
+        self.assertEqual(panel.config["react_punch"], 3.5)
+        self.assertFalse(panel.config["react_comp_enabled"])
+
     def test_update_mix_writes_a_valid_file(self):
         panel = self.make_panel()
         result = panel.update_mix({"tracks": {"10.0.0.2": {"gain": 0.5}}})
@@ -1247,6 +1273,35 @@ class MixPanelTests(unittest.TestCase):
         bus = m.MixBus(self.mix_file())
         bus.refresh(0.0)
         self.assertEqual(bus.mix["tracks"]["10.0.0.2"]["gain"], 0.5)
+
+    def test_corrupt_mix_keeps_the_last_valid_panel_bus(self):
+        panel = self.make_panel()
+        panel.update_mix(
+            {
+                "tracks": {"10.0.0.2": {"gain": 0.5}},
+                "master": {"gain": 0.75},
+            }
+        )
+        path = self.mix_file()
+        path.write_text("{not valid json", encoding="utf-8")
+        broken = panel.get_mix()
+        self.assertIsNotNone(broken["error"])
+        self.assertEqual(broken["mix"]["tracks"]["10.0.0.2"]["gain"], 0.5)
+        self.assertEqual(broken["mix"]["master"]["gain"], 0.75)
+
+        panel.update_mix({"tracks": {"10.0.0.3": {"gain": 0.25}}})
+        recovered = m.read_mix(path)
+        self.assertEqual(recovered["tracks"]["10.0.0.2"]["gain"], 0.5)
+        self.assertEqual(recovered["tracks"]["10.0.0.3"]["gain"], 0.25)
+        self.assertEqual(recovered["master"]["gain"], 0.75)
+
+    def test_update_mix_persists_master_and_the_engine_reads_it(self):
+        panel = self.make_panel()
+        result = panel.update_mix({"master": {"gain": 0.5, "mute": True}})
+        self.assertIsNone(result["error"])
+        bus = m.MixBus(self.mix_file())
+        bus.refresh(0.0)
+        self.assertEqual(bus.mix["master"], {"gain": 0.5, "mute": True})
 
     def test_a_rejected_patch_leaves_the_file_untouched(self):
         panel = self.make_panel()
@@ -1333,6 +1388,54 @@ class MixPanelTests(unittest.TestCase):
         self.assertEqual(mix["groups"]["Desk"]["gain"], 0.5)
         for ip in ("10.0.0.2", "10.0.0.3"):
             self.assertEqual(mix["tracks"][ip]["group"], "Desk")
+
+    def test_group_bus_values_persist_without_touching_tracks(self):
+        panel = self.make_panel()
+        panel.update_mix(
+            {
+                "tracks": {
+                    "10.0.0.2": {
+                        "hold": {"rgb": [10, 20, 30], "dim": 60},
+                        "clip": "Cinema",
+                        "gain": 0.5,
+                    }
+                },
+                "groups": {
+                    "Desk": {
+                        "gain": 0.5,
+                        "hue": 120,
+                        "mute": True,
+                        "solo": True,
+                    }
+                },
+            }
+        )
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(
+            mix["groups"]["Desk"],
+            {"gain": 0.5, "hue": 120.0, "sat": 1.0, "mute": True, "solo": True},
+        )
+        self.assertEqual(mix["tracks"]["10.0.0.2"]["hold"]["rgb"], [10, 20, 30])
+        self.assertEqual(mix["tracks"]["10.0.0.2"]["clip"], "Cinema")
+        self.assertEqual(mix["tracks"]["10.0.0.2"]["gain"], 0.5)
+
+    def test_color_shaper_values_persist_on_the_track(self):
+        panel = self.make_panel()
+        panel.update_mix(
+            {
+                "tracks": {
+                    "10.0.0.2": {
+                        "hue": 120,
+                        "sat": 1.5,
+                        "gain": 0.4,
+                    }
+                }
+            }
+        )
+        track = panel.get_mix()["mix"]["tracks"]["10.0.0.2"]
+        self.assertEqual(track["hue"], 120.0)
+        self.assertEqual(track["sat"], 1.5)
+        self.assertEqual(track["gain"], 0.4)
 
     def test_group_rename_carries_the_bus_values(self):
         panel = self.make_panel()
@@ -1464,6 +1567,67 @@ class MixPanelTests(unittest.TestCase):
             (captured["r"], captured["g"], captured["b"]), (0, 255, 0)
         )
         self.assertEqual(captured["dimming"], 70)
+
+    def test_capture_recomputes_hold_with_shaper_group_and_master(self):
+        panel = webui.Panel(m, demo=True)
+        panel.config["lights"] = {
+            "10.0.0.2": {"name": "Desk", "enabled": True, "zone": "left"},
+            "10.0.0.3": {"name": "Sofa", "enabled": False, "zone": "right"},
+        }
+        panel.config["groups"] = {"Desk": ["10.0.0.2"]}
+        ip = "10.0.0.2"
+        panel.control(ip, {"hex": "#112233", "brightness": 90})
+        panel.update_mix(
+            {
+                "tracks": {
+                    ip: {
+                        "hold": {"rgb": [200, 80, 20], "dim": 80},
+                        "hue": 30,
+                        "sat": 1.4,
+                        "gain": 0.5,
+                    }
+                },
+                "groups": {"Desk": {"hue": 60, "sat": 0.8, "gain": 0.5}},
+                "master": {"gain": 0.5, "mute": False},
+            }
+        )
+        before = json.loads(json.dumps(panel.get_mix()["mix"]))
+        panel.save_scene("Effective")
+        captured = panel.scenes["Effective"][ip]
+        track = before["tracks"][ip]
+        group = before["groups"]["Desk"]
+        expected = m.apply_mix(
+            tuple(track["hold"]["rgb"]),
+            track["hold"]["dim"],
+            track,
+            group,
+            before["master"],
+        )
+        self.assertEqual(
+            (captured["r"], captured["g"], captured["b"], captured["dimming"]),
+            (*expected[0], expected[1]),
+        )
+        self.assertEqual(panel.get_mix()["mix"], before)
+
+    def test_capture_of_master_or_group_silence_saves_an_off_scene(self):
+        panel = webui.Panel(m, demo=True)
+        panel.config["lights"] = {
+            "10.0.0.2": {"name": "Desk", "enabled": True, "zone": "left"},
+            "10.0.0.3": {"name": "Sofa", "enabled": False, "zone": "right"},
+        }
+        panel.config["groups"] = {"Desk": ["10.0.0.2"]}
+        ip = "10.0.0.2"
+        panel.control(ip, {"hex": "#112233", "brightness": 90})
+        panel.update_mix(
+            {
+                "tracks": {ip: {"hold": {"rgb": [200, 80, 20], "dim": 80}}},
+                "groups": {"Desk": {"mute": True}},
+            }
+        )
+        before = json.loads(json.dumps(panel.get_mix()["mix"]))
+        panel.save_scene("Muted")
+        self.assertEqual(panel.scenes["Muted"][ip], {"state": False})
+        self.assertEqual(panel.get_mix()["mix"], before)
 
     def test_capture_of_an_unheld_lamp_keeps_the_processed_reading(self):
         panel = webui.Panel(m, demo=True)
