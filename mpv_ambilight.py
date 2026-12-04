@@ -54,6 +54,9 @@ import time
 from collections import deque
 from pathlib import Path
 
+from paths import PathResolutionError
+from paths import runtime_dir as shared_runtime_dir
+
 VERSION = "1.13.0"
 DEFAULT_PORT = 38899
 ZONE_NAMES = {"all", "left", "right", "top", "bottom", "t1", "t2", "t3"}
@@ -2741,10 +2744,7 @@ def zone_color(zones: dict, name: str):
 
 
 def runtime_dir() -> Path:
-    base = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
-    path = Path(base) / "wiz-ambilight"
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return path
+    return shared_runtime_dir()
 
 
 def write_json_atomic(path: Path, payload: dict) -> None:
@@ -3092,6 +3092,7 @@ def run_launcher(args, lights, zone_names, mpv_extra):
     link = runtime / f"{SCRIPT_NAME}_run_{pid}.lua"
 
     try:
+        state_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         if link.is_symlink() or link.exists():
             link.unlink()
         link.symlink_to(LUA_SCRIPT)
@@ -3202,6 +3203,7 @@ def run_attach(args, lights, zone_names):
     runtime = runtime_dir()
     state_path = Path(args.state) if args.state else runtime / "state.json"
     control_path = runtime / "control.json"
+    state_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     if not installed_script_path().exists():
         print(
@@ -3553,7 +3555,7 @@ def main(argv=None) -> int:
         default=None,
         help=(
             "with --auto-lux: read measured lux from this JSON file "
-            "(default: $XDG_RUNTIME_DIR/wiz-ambilight/lux.json)"
+            "(default: the shared wiz-ambilight runtime directory/lux.json)"
         ),
     )
     parser.add_argument(
@@ -4010,3 +4012,6 @@ if __name__ == "__main__":
         sys.exit(main())
     except BrokenPipeError:
         sys.exit(0)
+    except PathResolutionError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)

@@ -64,9 +64,12 @@ mpv start. Nothing downloads code, and no installer fetches anything at all.
   other reaction the audio chain is untouched.
 - **Files written.** The state file (`state-<pid>.json` in launch mode,
   `state.json` in attach), `stats-<pid>.json` and `control.json` under
-  `$XDG_RUNTIME_DIR/wiz-ambilight/` (`/tmp` fallback, `0700`), the optional
-  `lux.json` written by the bridge beside them, the `gui-daemon.json` PID file,
-  `lights.json` and `scenes.json` in `~/.config/wiz-ambilight/` (`0600`), and
+  `$XDG_RUNTIME_DIR/wiz-ambilight/` (`/tmp` fallback on Linux/macOS,
+  `%LOCALAPPDATA%/wiz-ambilight` on Windows, `0700`), the optional `lux.json`
+  written by the bridge beside them, the `gui-daemon.json` PID file,
+  `lights.json` and `scenes.json` in the platform config directory
+  (`~/.config/wiz-ambilight/` on Linux/macOS, `%APPDATA%/wiz-ambilight/` on
+  Windows, `0600`), and
   the Lua copy in mpv's scripts folder. Nothing else is created, renamed or
   deleted.
 
@@ -146,8 +149,8 @@ What has **not** been done:
 - no fuzzing of the UDP parsers or of the panel's JSON bodies;
 - no test against a physical sensor or ESP32: the bridge, the parser and the
   Auto Lux fallback are covered by unit tests, the sketch is not;
-- no test on Windows, where the runtime directory, the Lua install path and
-  the file picker still assume Unix — see the roadmap in the
+- no test on Windows, where the Lua install path, process inspection and file
+  picker still need native implementations — see the roadmap in the
   [README](README.md#-roadmap).
 
 ## Limits

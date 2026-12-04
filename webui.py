@@ -24,12 +24,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+from paths import config_dir as shared_config_dir
+from paths import runtime_dir as shared_runtime_dir
+
 HERE = Path(__file__).resolve().parent
 WEB_DIR = HERE / "web"
 SCRIPT = HERE / "mpv_ambilight.py"
 DEFAULT_PORT = 8765
-APP_NAME = "wiz-ambilight"
-
 # Crazy mode streams a rainbow straight to the bulbs for a short burst. WiZ
 # firmware starts dropping datagrams when you go much faster than this, so 20
 # updates/s is the practical ceiling, not an arbitrary limit.
@@ -300,8 +301,7 @@ DEMO_SCENES = {
 
 
 def config_dir() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / APP_NAME
+    return shared_config_dir()
 
 
 def config_path() -> Path:
@@ -315,10 +315,7 @@ def scenes_path() -> Path:
 
 
 def runtime_dir() -> Path:
-    base = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
-    path = Path(base) / APP_NAME
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return path
+    return shared_runtime_dir()
 
 
 def read_json(path: Path, default):

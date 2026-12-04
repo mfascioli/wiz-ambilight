@@ -42,16 +42,21 @@ without loading the server for normal playback.
 | `$XDG_RUNTIME_DIR/wiz-ambilight/state-<pid>.json` (launch) or `state.json` (attach) | Lua | zone colors, capture rate, mpv pid, and audio levels in audio modes |
 | `$XDG_RUNTIME_DIR/wiz-ambilight/stats-<pid>.json` | sync | UDP throughput, rewritten once a second |
 | `$XDG_RUNTIME_DIR/wiz-ambilight/control.json` | sync | makes the Lua script wake up in attach mode |
-| `$XDG_RUNTIME_DIR/wiz-ambilight/lux.json` | lux bridge (optional) | the latest measured illuminance, `0600` |
+| shared runtime directory `/wiz-ambilight/lux.json` | lux bridge (optional) | the latest measured illuminance, `0600` |
 | `$XDG_RUNTIME_DIR/wiz-ambilight/mix.json` | panel | live gain, hue, saturation, mute/solo, group membership and clip holds |
 | `$XDG_RUNTIME_DIR/wiz-ambilight/gui-daemon.json` | panel | the sync PID it started, for adoption |
-| `~/.config/wiz-ambilight/lights.json` | panel | bulbs, names, zones, groups, saved colors |
-| `~/.config/wiz-ambilight/scenes.json` | panel | saved looks |
-| mpv's `scripts/wiz_ambilight.lua` | panel **Install Lua** / `--install-script` | a copy of the Lua script for attach mode; launch mode passes the checkout copy directly |
+| platform config directory `/wiz-ambilight/lights.json` | panel | bulbs, names, zones, groups, saved colors |
+| platform config directory `/wiz-ambilight/scenes.json` | panel | saved looks |
+| mpv's platform scripts directory | panel **Install Lua** / `--install-script` | a copy of the Lua script for attach mode; the Windows destination remains future work |
 
-The runtime directory is `0700`; the config files and `mix.json` are written
-`0600`. When `XDG_RUNTIME_DIR` is unset the runtime files go to
-`/tmp/wiz-ambilight`.
+The platform config directory is `~/.config` on Linux/macOS and `%APPDATA%` on
+Windows. The runtime directory is `0700`; the config files and `mix.json` are written
+`0600`. When `XDG_RUNTIME_DIR` is unset, runtime files go to
+`%LOCALAPPDATA%/wiz-ambilight` on Windows and `/tmp/wiz-ambilight` on Linux
+and macOS. The Python application creates the directory before starting mpv.
+Direct use of the installed Lua script with only `--script-opts` still requires
+its output directory to exist; the script reports an error instead of invoking
+a shell to create it.
 
 ## Mix bus
 

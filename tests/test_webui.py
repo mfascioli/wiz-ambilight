@@ -16,6 +16,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import mpv_ambilight as m  # noqa: E402
+import paths  # noqa: E402
 import webui  # noqa: E402
 
 
@@ -31,6 +32,134 @@ def make_config(**overrides):
     }
     config.update(overrides)
     return config
+
+
+class PathContractTests(unittest.TestCase):
+    def setUp(self):
+        self.env = mock.patch.dict(os.environ, {}, clear=True)
+        self.env.start()
+        self.windows = mock.patch.object(paths, "is_windows", return_value=True)
+        self.windows_mock = self.windows.start()
+        self.home = mock.patch.object(paths.Path, "home", return_value=Path("C:/Users/tester"))
+        self.home.start()
+        self.mkdir = mock.patch.object(paths.Path, "mkdir")
+        self.mkdir.start()
+
+    def tearDown(self):
+        self.mkdir.stop()
+        self.home.stop()
+        self.windows.stop()
+        self.env.stop()
+
+    def test_windows_defaults_use_native_application_directories(self):
+        os.environ["APPDATA"] = r"C:\Users\tester\AppData\Roaming"
+        os.environ["LOCALAPPDATA"] = r"C:\Users\tester\AppData\Local"
+        self.assertEqual(
+            paths.config_dir(),
+            Path(r"C:\Users\tester\AppData\Roaming") / "wiz-ambilight",
+        )
+        self.assertEqual(
+            paths.runtime_dir(),
+            Path(r"C:\Users\tester\AppData\Local") / "wiz-ambilight",
+        )
+
+    def test_xdg_runtime_and_config_override_windows_defaults(self):
+        os.environ["XDG_CONFIG_HOME"] = r"C:\custom config"
+        os.environ["XDG_RUNTIME_DIR"] = r"C:\custom runtime"
+        os.environ["APPDATA"] = r"C:\ignored"
+        os.environ["LOCALAPPDATA"] = r"C:\ignored"
+        self.assertEqual(paths.config_dir(), Path(r"C:\custom config") / "wiz-ambilight")
+        self.assertEqual(paths.runtime_dir(), Path(r"C:\custom runtime") / "wiz-ambilight")
+
+    def test_empty_xdg_variables_fall_back_to_windows_defaults(self):
+        os.environ["XDG_CONFIG_HOME"] = ""
+        os.environ["XDG_RUNTIME_DIR"] = ""
+        os.environ["APPDATA"] = r"C:\Users\tester\AppData\Roaming"
+        os.environ["LOCALAPPDATA"] = r"C:\Users\tester\AppData\Local"
+        self.assertEqual(
+            paths.config_dir(),
+            Path(r"C:\Users\tester\AppData\Roaming") / "wiz-ambilight",
+        )
+        self.assertEqual(
+            paths.runtime_dir(),
+            Path(r"C:\Users\tester\AppData\Local") / "wiz-ambilight",
+        )
+
+    def test_posix_fallbacks_remain_unchanged(self):
+        self.windows_mock.return_value = False
+        self.assertEqual(paths.config_dir(), Path("C:/Users/tester") / ".config" / "wiz-ambilight")
+        self.assertEqual(paths.runtime_dir(), Path("/tmp") / "wiz-ambilight")
+
+    def test_empty_windows_variables_use_home_fallbacks(self):
+        os.environ["APPDATA"] = ""
+        os.environ["LOCALAPPDATA"] = ""
+        os.environ["USERPROFILE"] = r"C:\Users\tester"
+        expected = Path(r"C:\Users\tester") / "AppData"
+        self.assertEqual(paths.config_dir(), expected / "Roaming" / "wiz-ambilight")
+        self.assertEqual(paths.runtime_dir(), expected / "Local" / "wiz-ambilight")
+
+    def test_windows_home_drive_fallback_is_supported(self):
+        os.environ["LOCALAPPDATA"] = ""
+        os.environ["HOMEDRIVE"] = "C:"
+        os.environ["HOMEPATH"] = r"\Users\tester"
+        self.assertEqual(
+            paths.runtime_dir(),
+            Path(r"C:\Users\tester\AppData\Local") / "wiz-ambilight",
+        )
+
+    def test_windows_home_failure_is_explicit(self):
+        with self.assertRaisesRegex(RuntimeError, "cannot resolve the Windows home"):
+            paths.runtime_dir()
+
+    def test_runtime_creation_failure_identifies_the_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["LOCALAPPDATA"] = tmp
+            with mock.patch.object(paths.Path, "mkdir", side_effect=OSError("denied")):
+                with self.assertRaisesRegex(
+                    RuntimeError, "could not create runtime directory"
+                ):
+                    paths.runtime_dir()
+
+    def test_panel_and_core_use_the_same_runtime_resolver(self):
+        os.environ["LOCALAPPDATA"] = r"C:\Users\tester\AppData\Local"
+        self.assertEqual(webui.runtime_dir(), m.runtime_dir())
+
+    def test_explicit_config_file_overrides_are_preserved(self):
+        os.environ["WIZ_AMBILIGHT_GUI_CONFIG"] = r"C:\private config\lights.json"
+        os.environ["WIZ_AMBILIGHT_SCENES_CONFIG"] = r"C:\private config\scenes.json"
+        self.assertEqual(webui.config_path(), Path(r"C:\private config\lights.json"))
+        self.assertEqual(webui.scenes_path(), Path(r"C:\private config\scenes.json"))
+
+    def test_runtime_directory_is_created(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["LOCALAPPDATA"] = tmp
+            self.mkdir.stop()
+            path = paths.runtime_dir()
+            try:
+                self.assertTrue(path.is_dir())
+            finally:
+                self.mkdir.start()
+
+
+class LuaPathContractTests(unittest.TestCase):
+    def test_lua_mirrors_python_runtime_precedence(self):
+        source = (
+            Path(__file__).resolve().parents[1] / "lua" / "wiz_ambilight.lua"
+        ).read_text(encoding="utf-8")
+        for fragment in (
+            'local base = env("XDG_RUNTIME_DIR")',
+            'base = env("LOCALAPPDATA")',
+            '"/AppData/Local"',
+            '"/tmp"',
+            '"/" .. APP_NAME',
+            'gsub("\\\\", "/")',
+            'value ~= ""',
+            'cannot resolve the Windows home directory',
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, source)
+        self.assertNotIn('"mkdir", "-p"', source)
+        self.assertIn("output directory does not exist", source)
 
 
 class NormalizeTests(unittest.TestCase):

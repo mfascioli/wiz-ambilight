@@ -27,14 +27,19 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from paths import runtime_dir as shared_runtime_dir
+
 MAX_BODY = 512
 MAX_LUX = 65535.0  # ceiling the sync accepts; the sketch clamps brighter sensors.
 DEFAULT_PORT = 8766
 
 
 def runtime_dir() -> Path:
-    base = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
-    return Path(base) / "wiz-ambilight"
+    return shared_runtime_dir()
 
 
 def write_lux(path: Path, value: float) -> None:
@@ -176,7 +181,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--path",
         default=None,
-        help="lux.json to write (default: $XDG_RUNTIME_DIR/wiz-ambilight/lux.json)",
+        help="lux.json to write (default: the shared wiz-ambilight runtime directory)",
     )
     parser.add_argument(
         "--token",

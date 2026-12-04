@@ -17,9 +17,10 @@
 
         --script-opts=wiz_ambilight-autostart=yes,wiz_ambilight-output=/path/state.json
 
-    or, for an already running mpv (script installed in ~/.config/mpv/scripts),
-    by creating "$XDG_RUNTIME_DIR/wiz-ambilight/control.json". This makes it
-    safe to install globally.
+    or, for an already running mpv (script installed in the platform mpv
+    scripts folder), by creating "$XDG_RUNTIME_DIR/wiz-ambilight/control.json".
+    Without XDG_RUNTIME_DIR, Linux/macOS use /tmp/wiz-ambilight and Windows
+    uses %LOCALAPPDATA%/wiz-ambilight. This makes it safe to install globally.
 
     Options (--script-opts):
         wiz_ambilight-autostart=yes     start capturing right away
@@ -49,8 +50,60 @@
 local utils = require("mp.utils")
 local msg = require("mp.msg")
 
-local CONTROL_PATH = (os.getenv("XDG_RUNTIME_DIR") or "/tmp")
-    .. "/wiz-ambilight/control.json"
+local APP_NAME = "wiz-ambilight"
+local PATH_SEPARATOR = package.config:sub(1, 1)
+
+local function env(name)
+    local value = os.getenv(name)
+    if value and value ~= "" then
+        return value
+    end
+    return nil
+end
+
+local function normalize_path(path)
+    if PATH_SEPARATOR == "\\" then
+        return (path:gsub("\\", "/"))
+    end
+    return path
+end
+
+local function windows_home()
+    local userprofile = env("USERPROFILE")
+    if userprofile then
+        return userprofile
+    end
+    local drive = env("HOMEDRIVE")
+    local homepath = env("HOMEPATH")
+    if drive and homepath then
+        return drive .. homepath
+    end
+    return nil
+end
+
+local function runtime_dir()
+    local base = env("XDG_RUNTIME_DIR")
+    if not base or base == "" then
+        if PATH_SEPARATOR == "\\" then
+            base = env("LOCALAPPDATA")
+            if not base then
+                local home = windows_home()
+                if not home then
+                    error(
+                        "cannot resolve the Windows home directory: set "
+                        .. "USERPROFILE or both HOMEDRIVE and HOMEPATH"
+                    )
+                end
+                base = home .. "/AppData/Local"
+            end
+        else
+            base = "/tmp"
+        end
+    end
+    return normalize_path(base) .. "/" .. APP_NAME
+end
+
+local CONTROL_PATH = runtime_dir() .. "/control.json"
 local ENV_CONFIG = "WIZ_AMBILIGHT_CONFIG"
 local ENV_CONFIG_LEGACY = "WIZ_AMIBLIGHT_CONFIG" -- typo kept for old installs
 
@@ -111,15 +164,14 @@ local function write_json(path, text)
 end
 
 local function ensure_parent_dir(path)
+    path = normalize_path(path)
     local dir = path:match("^(.*)/[^/]+$")
     if dir and dir ~= "" and not utils.file_info(dir) then
-        utils.subprocess({
-            args = { "mkdir", "-p", dir },
-            playback_only = false,
-            capture_stdout = true,
-            capture_stderr = true,
-        })
+        msg.error("output directory does not exist: " .. dir)
+        msg.error("start mpv_ambilight.py first so it can create the runtime directory")
+        return false
     end
+    return true
 end
 
 local function round(x)
@@ -1031,7 +1083,9 @@ local function start(cfg, from_control)
         msg.error("no output path for wiz-ambilight")
         return
     end
-    ensure_parent_dir(path)
+    if not ensure_parent_dir(path) then
+        return
+    end
 
     if S.active and S.path == path then
         -- Already running with this destination, just refresh the knobs.
