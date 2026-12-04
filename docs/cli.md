@@ -87,8 +87,9 @@ from `--style`; the style table is in the [README](../README.md#-styles).
 | `--react-auto` | `off` | `off`, `ssl`, `api`, `hybrid` | Light-envelope auto release; `ssl` uses dual program-dependent release, `api` adds a soft knee and low-end thrust. Lives in the Dynamics strip, not the EQ. |
 | `--react-active-bands` | off | flag | Only bands above their own noise floor (4 dB, 180 ms hold) light a bulb. |
 | `--react-color-mode` | `bands` | `bands`, `spectrum`, `rainbow`, `range`, `level`, `single` | Where audio bulb colors come from. |
-| `--react-color-a` | `#fcbe11` | `#rrggbb` | Low color for `range`, soft color for `level`, only color for `single`. |
-| `--react-color-b` | `#38bdf8` | `#rrggbb` | High color for `range`, loud color for `level`. |
+| `--react-color-a` | `#fcbe11` | `#rrggbb` | Soft color for `level`, only color for `single`. |
+| `--react-color-b` | `#38bdf8` | `#rrggbb` | Loud color for `level`. |
+| `--react-color-range` | eight bass-to-treble stops | JSON array of eight `#rrggbb` | Independent gradient stops for `range`; bulbs sample the full ramp by position. |
 | `--react-threshold` | profile (`-18` dBFS on `balanced`) | −36–0 dBFS | Audio gate where the bulbs start to open. |
 | `--react-attack` | profile (`1` ms on `balanced`) | 0–200 ms | Envelope attack. |
 | `--react-release` | profile (`55` ms on `balanced`) | 20–1000 ms | Envelope release. |
@@ -268,7 +269,8 @@ in [Flags](#flags). These are the flags in use:
 ./mpv_ambilight.py --react vu --react-active-bands --react-auto ssl concert.mkv
 ./mpv_ambilight.py --react vu --react-color-mode rainbow concert.mkv
 ./mpv_ambilight.py --react vu --react-color-mode range \
-  --react-color-a '#ff3b30' --react-color-b '#5ac8fa' concert.mkv
+  --react-color-range '["#e53935","#fb8c00","#fdd835","#7cb342","#00acc1","#1e88e5","#5e35b1","#8e24aa"]' \
+  concert.mkv
 ```
 
 The four dynamics values also have flags: `--react-threshold`,

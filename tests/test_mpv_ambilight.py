@@ -634,14 +634,18 @@ class ReactionMathTests(unittest.TestCase):
             "balanced",
             bands,
             color_mode="range",
-            color_a="#112233",
-            color_b="#445566",
         )
         self.assertEqual(reaction.color_mode, "range")
-        self.assertEqual(reaction.audio_color(0, 0.0, 100.0), (0x11, 0x22, 0x33))
-        self.assertEqual(reaction.audio_color(4, 1.0, 100.0), (0x44, 0x55, 0x66))
+        stops = m.normalize_audio_color_range(None)
+        # `range` samples eight independent stops by bulb position, not by the
+        # two legacy A/B colours.
+        self.assertEqual(reaction.audio_color(0, 0.0, 100.0, 0.0), stops[0])
+        self.assertEqual(reaction.audio_color(4, 1.0, 100.0, 1.0), stops[-1])
+        self.assertEqual(reaction.audio_color(7, 1.0, 100.0, 3 / 7), stops[3])
 
         reaction.color_mode = "level"
+        reaction.color_a = m.hex_to_rgb("#112233")
+        reaction.color_b = m.hex_to_rgb("#445566")
         self.assertEqual(reaction.audio_color(2, 0.0, 100.0), (0x11, 0x22, 0x33))
         self.assertEqual(reaction.audio_color(2, 1.0, 100.0), (0x44, 0x55, 0x66))
 
@@ -669,6 +673,139 @@ class ReactionMathTests(unittest.TestCase):
         self.assertEqual(bad.color_mode, "bands")
         self.assertEqual(bad.color_a, m.hex_to_rgb(m.DEFAULT_AUDIO_COLOR_A))
         self.assertEqual(bad.color_b, m.hex_to_rgb(m.DEFAULT_AUDIO_COLOR_B))
+        self.assertEqual(bad.color_range, m.normalize_audio_color_range(None))
+
+    def test_range_gradient_keeps_eight_independent_stops(self):
+        self.assertEqual(len(m.DEFAULT_AUDIO_COLOR_RANGE), 8)
+        self.assertEqual(
+            [m.hex_to_rgb(color) for color in m.DEFAULT_AUDIO_COLOR_RANGE],
+            list(m.normalize_audio_color_range(None)),
+        )
+        stops = m.normalize_audio_color_range(None)
+        # Eight lamps land on the eight exact stops, in bass-to-treble order.
+        for index, stop in enumerate(stops):
+            with self.subTest(index=index):
+                self.assertEqual(m.gradient_rgb(stops, index / 7), stop)
+
+        # One edited stop changes only that position.
+        edited = list(stops)
+        edited[3] = m.hex_to_rgb("#123456")
+        normalized = m.normalize_audio_color_range(
+            [m.rgb_to_hex(color) for color in edited]
+        )
+        self.assertEqual(normalized[3], (0x12, 0x34, 0x56))
+        self.assertEqual(
+            [color for i, color in enumerate(normalized) if i != 3],
+            [color for i, color in enumerate(stops) if i != 3],
+        )
+
+        # Strict parsing accepts the full list and rejects partial or malformed
+        # input instead of silently replacing it.
+        self.assertEqual(
+            m.parse_audio_color_range(
+                json.dumps(list(m.DEFAULT_AUDIO_COLOR_RANGE))
+            ),
+            stops,
+        )
+        for bad in ("#010203", json.dumps(["#000000"] * 7), "nope"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    m.parse_audio_color_range(bad)
+
+    def test_range_gradient_spreads_across_any_lamp_count(self):
+        stops = m.normalize_audio_color_range(None)
+        for count in (1, 2, 4, 8, 12, 16):
+            with self.subTest(count=count):
+                positions = (
+                    [0.5]
+                    if count == 1
+                    else [index / (count - 1) for index in range(count)]
+                )
+                samples = [m.gradient_rgb(stops, position) for position in positions]
+                if count > 1:
+                    self.assertEqual(samples[0], stops[0])
+                    self.assertEqual(samples[-1], stops[-1])
+                else:
+                    self.assertNotEqual(samples[0], stops[0])
+
+        # Refining the lamp count shrinks the largest step instead of jumping:
+        # the ramp is continuous, only the sampling density changes.
+        previous = None
+        for count in (8, 16, 32, 64):
+            samples = [
+                m.gradient_rgb(stops, index / (count - 1))
+                for index in range(count)
+            ]
+            step = max(
+                max(abs(a - b) for a, b in zip(first, second))
+                for first, second in zip(samples, samples[1:])
+            )
+            if previous is not None:
+                self.assertLess(step, previous)
+            previous = step
+
+        # Fewer than eight lamps still reach the treble end of the palette.
+        two = [m.gradient_rgb(stops, 0.0), m.gradient_rgb(stops, 1.0)]
+        self.assertEqual(two[0], stops[0])
+        self.assertEqual(two[-1], stops[-1])
+
+    def test_range_gradient_survives_the_band_assignment(self):
+        # Eight bulbs with sixteen EQ bands still hit the eight stops: `range`
+        # reads the bulb's position, not its analysis band.
+        reaction = m.Reaction(
+            "vu",
+            color_mode="range",
+            eq=m.normalize_eq_bands(None, 16),
+        )
+        lights = [f"10.0.0.{index}" for index in range(1, 9)]
+        audio = {
+            "rms": -12.0,
+            "peak": -6.0,
+            "bands": [-10.0] * 16,
+            "band_peaks": [-6.0] * 16,
+        }
+        raw = {ip: (0, 0, 0) for ip in lights}
+        reaction._read_audio(100.0, audio, raw, lights, beat=False)
+        self.assertEqual(
+            [raw[ip] for ip in lights], list(reaction.color_range)
+        )
+
+        # Four bulbs spread over the full ramp instead of stopping at the first
+        # four stops.
+        short = lights[:4]
+        raw_short = {ip: (0, 0, 0) for ip in short}
+        reaction._read_audio(100.0, audio, raw_short, short, beat=False)
+        expected = [
+            m.gradient_rgb(reaction.color_range, position)
+            for position in (0.0, 1 / 3, 2 / 3, 1.0)
+        ]
+        self.assertEqual([raw_short[ip] for ip in short], expected)
+
+        # One bulb samples the middle of the ramp.
+        single = lights[:1]
+        raw_single = {ip: (0, 0, 0) for ip in single}
+        reaction._read_audio(100.0, audio, raw_single, single, beat=False)
+        self.assertEqual(
+            raw_single[single[0]],
+            m.gradient_rgb(reaction.color_range, 0.5),
+        )
+
+    def test_range_gradient_interpolates_in_oklab(self):
+        # Raw sRGB lerp muddies saturated midpoints; the gradient must not use
+        # it for the stops.
+        first, second = (229, 57, 53), (251, 140, 0)
+        self.assertNotEqual(
+            m.blend_oklab(first, second, 0.5),
+            m.blend_rgb(first, second, 0.5),
+        )
+        self.assertEqual(
+            m.rgb_to_hex(m.oklab_to_rgb(m.rgb_to_oklab(first))), "#e53935"
+        )
+        stops = m.normalize_audio_color_range(None)
+        midpoint = m.gradient_rgb(stops, 0.5)
+        self.assertGreater(midpoint[0], 0)
+        self.assertGreater(midpoint[1], 0)
+        self.assertGreater(midpoint[2], 0)
 
     def test_profiles_cover_every_reactive_mode(self):
         self.assertEqual(

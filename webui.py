@@ -58,6 +58,7 @@ CONFIG_KEYS = (
     "react_color_mode",
     "react_color_a",
     "react_color_b",
+    "react_color_range",
     "react_threshold",
     "react_attack",
     "react_release",
@@ -99,6 +100,16 @@ DEFAULT_CONFIG = {
     "react_color_mode": "bands",
     "react_color_a": "#fcbe11",
     "react_color_b": "#38bdf8",
+    "react_color_range": [
+        "#e53935",
+        "#fb8c00",
+        "#fdd835",
+        "#7cb342",
+        "#00acc1",
+        "#1e88e5",
+        "#5e35b1",
+        "#8e24aa",
+    ],
     "react_threshold": -18.0,
     "react_attack": 1.0,
     "react_release": 55.0,
@@ -408,6 +419,18 @@ def normalize_config(raw, core) -> dict:
         config[key] = core.rgb_to_hex(
             core.normalize_audio_color(config.get(key), fallback)
         )
+    raw_range = config.get("react_color_range")
+    if not isinstance(raw_range, (list, tuple)):
+        raw_range = []
+    config["react_color_range"] = [
+        core.rgb_to_hex(
+            core.normalize_audio_color(
+                raw_range[index] if index < len(raw_range) else None,
+                core.DEFAULT_AUDIO_COLOR_RANGE[index],
+            )
+        )
+        for index in range(core.AUDIO_COLOR_RANGE_STOPS)
+    ]
     try:
         config["react_threshold"] = max(
             -36.0, min(0.0, float(config["react_threshold"]))
@@ -738,6 +761,12 @@ def build_command(config: dict, core, demo: bool = False):
         config.get("react_color_a") or core.DEFAULT_AUDIO_COLOR_A,
         "--react-color-b",
         config.get("react_color_b") or core.DEFAULT_AUDIO_COLOR_B,
+        "--react-color-range",
+        json.dumps(
+            config.get("react_color_range")
+            or [color.lower() for color in core.DEFAULT_AUDIO_COLOR_RANGE],
+            separators=(",", ":"),
+        ),
         "--react-threshold",
         f"{config.get('react_threshold', -18.0):g}",
         "--react-attack",

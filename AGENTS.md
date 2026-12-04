@@ -162,7 +162,8 @@ third-party assets.
   style, Brightness, **Vibrance**, **Dry Run** and the attach **Install Lua**
   action. **Color mode** is a mode select —
   `bands`, `spectrum`, `rainbow`, `range`, `level` or `single` — plus the
-  swatches that mode reads: a two-color Low/High row for `range`, a Soft/Loud
+  swatches that mode reads: an eight-stop gradient row for `range` (one
+  numbered, directly editable colour per stop, bass to treble), a Soft/Loud
   row for `level`, one swatch for `single`, and no swatch row for the generated
   modes (`bands`, `spectrum`, `rainbow`), whose colours come from the bands and
   the spectrum. A swatch is outlined only when it is the colour actually
@@ -214,14 +215,16 @@ third-party assets.
   release and API-style soft knee plus low-end thrust, and
   `react_active_bands` holds a band dark until it rises 4 dB above its own
   noise floor for 180 ms. `react_color_mode` can instead use a fixed spectrum, a
-  time-rotating rainbow, a two-color range across the bands, a two-color blend
-  driven by the live level, or one fixed color; the colors come from
-  `react_color_a` and `react_color_b` and `Reaction.audio_color` is the single
-  decision point. Audio modes are `beat` and `vu` only: the Lua script builds a
-  labelled `lavfi`/`astats` analyser from the EQ band plan while one is
-  selected, removes all its labels on exit and never touches a user's `af`
-  chain. Each band filters a copy of the mix (2N+2 channels), the untouched mix
-  is merged back and `pan` selects only it, so the audio path stays transparent;
+  time-rotating rainbow, an eight-stop gradient spread from bass to treble
+  across the bulbs, a two-color blend driven by the live level, or one fixed
+  color; `range` reads `react_color_range`, `level` reads `react_color_a` and
+  `react_color_b`, `single` reads `react_color_a`, and `Reaction.audio_color`
+  is the single decision point. Audio modes are `beat` and `vu` only: the Lua
+  script builds a labelled `lavfi`/`astats` analyser from the EQ band plan while
+  one is selected, removes all its labels on exit and never touches a user's
+  `af` chain. Each band filters a copy of the mix (2N+2 channels), the
+  untouched mix is merged back and `pan` selects only it, so the audio path stays
+  transparent;
   configs without an EQ keep the `acrossover` fallback, which recombines slices
   and adds an all-pass phase shift. Never describe either graph as
   bit-identical. No audio dependency, no separate process, no microphone.

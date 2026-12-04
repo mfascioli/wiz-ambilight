@@ -328,19 +328,26 @@ is a detector rather than the brightness curve.
 
 `react_color_mode` picks where an audio bulb's colour comes from:
 `bands` (the list above), `spectrum` (a fixed hue per band), `rainbow` (a hue
-that rotates with time and is offset per band), `range` (a blend from
-`react_color_a` to `react_color_b` across the bands), `level` (the same blend
-driven by the bulb's live level) or `single` (`react_color_a` everywhere).
-`Reaction.audio_color(band, level, now)` is the single decision point, so every
-mode shares the band assignment and brightness path. Colour A and B default to
-`#fcbe11` and `#38bdf8`; malformed hex falls back to the default. The CLI flags
-are `--react-color-mode`, `--react-color-a` and `--react-color-b`.
+that rotates with time and is offset per band), `range` (an eight-stop gradient
+spread from bass to treble across the bulbs), `level` (a blend from
+`react_color_a` to `react_color_b` driven by the bulb's live level) or `single`
+(`react_color_a` everywhere). `range` reads `react_color_range`, eight
+independent `#rrggbb` stops; bulb `i` samples `i / (count - 1)` across them, so
+eight bulbs land on the eight exact stops and any other count interpolates the
+full ramp in OKLab. `Reaction.audio_color(band, level, now, position)` is the
+single decision point, so every mode shares the band assignment and brightness
+path. Colour A and B default to `#fcbe11` and `#38bdf8`; malformed hex falls
+back to the default. The CLI flags are `--react-color-mode`,
+`--react-color-a`, `--react-color-b` and `--react-color-range` (a JSON list of
+eight colours).
 
 The pure helpers are in `mpv_ambilight.py`: `scene_luma`, `rgb_distance`,
 `hue_shift`, `hsv_rgb`, `blend_rgb`, `equalize_gain`, `pulse_level`,
 `direct_level`, `vu_level`, `hot_db`, `beat_pulse`, `cut_pulse`, `finite_float`, `band_for`,
-`normalize_band_colors`, `parse_band_colors`, `normalize_audio_color` and the
-`Reaction` state class. `Reaction.update()` runs when Lua writes a state frame;
+`normalize_band_colors`, `parse_band_colors`, `normalize_audio_color`,
+`normalize_audio_color_range`, `parse_audio_color_range`, `blend_oklab`,
+`gradient_rgb` and the `Reaction` state class. `Reaction.update()` runs when Lua
+writes a state frame;
 `Reaction.dimming()` runs on every send tick so a 120 ms flash is not lost
 between frames. Colour changes happen before saturation/gamma; brightness is
 per bulb.

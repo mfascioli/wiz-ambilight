@@ -568,14 +568,16 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .eq-main {
   flex: 1;
   display: grid;
-  grid-template-columns: 42px minmax(0, 1fr) 104px;
+  /* The rail is sized by its content (the 32px dial) instead of a fixed
+     column, so the graph keeps every pixel the knobs do not need. */
+  grid-template-columns: max-content minmax(0, 1fr) 104px;
   min-height: 0;
 }
 .eq-controls {
   display: grid;
   grid-template-rows: repeat(3, minmax(0, 1fr));
   gap: 1px;
-  padding: 2px 2px;
+  padding: 2px 1px;
   border-right: 1px solid var(--line);
   background: #131315;
 }
@@ -1441,6 +1443,58 @@ button.scene-cell.name:hover { color: var(--amber); }
 }
 .src-row .look-palette { flex: 1; margin: 0; }
 .src-row .look-palette i { width: 13px; height: 13px; }
+
+/* Range gradient: eight numbered stops in the existing palette row. Each stop
+   is a native colour input with its index on the chip and an abbreviated name
+   underneath; the full name and Hz span live in the tooltip and aria-label. */
+.range-strip {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 2px;
+  width: 100%;
+  align-items: start;
+}
+.range-stop {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 1px;
+  min-width: 0;
+  cursor: pointer;
+}
+.range-stop input[type="color"] {
+  width: 100%;
+  height: 13px;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid #0009;
+  background: var(--well);
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.range-stop input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.range-stop input[type="color"]::-webkit-color-swatch { border: 0; }
+.range-stop input[type="color"]::-moz-color-swatch { border: 0; }
+.range-stop b {
+  position: absolute;
+  top: 0;
+  right: 1px;
+  padding: 1px 1.5px;
+  border-radius: 1px;
+  background: #000c;
+  font: 600 5.5px/1 var(--mono);
+  color: #fff;
+  pointer-events: none;
+}
+.range-stop span {
+  max-width: 100%;
+  font: 5.5px/1.1 var(--mono);
+  color: #a8a59d;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* ------------------------------------------------------------- group bus */
 .group-device .group-body {

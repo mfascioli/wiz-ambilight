@@ -320,20 +320,60 @@ class ShellTests(unittest.TestCase):
         self.assertIn('id="masterAll" title="Reset master gain">RESET', HTML)
 
     def test_palette_marks_only_the_colours_the_mode_reads(self):
-        # `single` uses A, `range` and `level` blend A into B, and the generated
-        # modes ignore both, so the palette must not keep two outlines there.
+        # `single` uses A, `level` blends A into B, and the generated modes
+        # ignore both. `range` no longer uses A/B at all: it owns eight
+        # independent stops, so it renders its own editor instead of two chips.
         self.assertIn("const PALETTE_SLOTS", JS)
         for mode, slot in (
             ('single: { a: "single color", b: null }', "single"),
-            ('range: { a: "low end", b: "high end" }', "range"),
             ('level: { a: "soft color", b: "loud color" }', "level"),
         ):
             with self.subTest(mode=slot):
                 self.assertIn(mode, JS)
+        self.assertNotIn('range: { a: "low end"', JS)
         palette = JS[JS.index("function renderPalette"):JS.index("function savedColors")]
         self.assertIn("react_color_mode", palette)
+        self.assertIn('if (mode === "range")', palette)
         self.assertIn('row.classList.toggle("hidden", !slots)', palette)
         self.assertIn("Alt-click sets the ${slots.b}", palette)
+
+    def test_range_editor_exposes_eight_independent_stops(self):
+        block = JS[JS.index("const RANGE_STOPS"):JS.index("function renderPalette")]
+        for name in (
+            "Sub-bass",
+            "Bass",
+            "Low-mid",
+            "Mid",
+            "High-mid",
+            "Presence",
+            "Brilliance",
+            "Air",
+        ):
+            with self.subTest(stop=name):
+                self.assertIn(name, block)
+        self.assertIn("const RANGE_FALLBACK", block)
+        for color in (
+            "#e53935",
+            "#fb8c00",
+            "#fdd835",
+            "#7cb342",
+            "#00acc1",
+            "#1e88e5",
+            "#5e35b1",
+            "#8e24aa",
+        ):
+            with self.subTest(color=color):
+                self.assertIn(color, block)
+        self.assertIn('data-range-stop="${index}"', JS)
+        self.assertIn('type="color"', JS)
+        self.assertIn("Range stop ${index + 1}", JS)
+        # One change writes one index; the other seven come from the snapshot.
+        self.assertIn("colors[index] = String(stop.value", JS)
+        self.assertIn("patchConfig({ react_color_range: colors }", JS)
+        self.assertIn(".range-strip", CSS)
+        self.assertIn(".range-stop", CSS)
+        self.assertIn("grid-template-columns: repeat(8, minmax(0, 1fr))", CSS)
+        self.assertIn('input[type="color"]', CSS)
 
     def test_mapper_text_truncates_instead_of_widening_cells(self):
         mapper = JS[JS.index("function renderMapper"):JS.index("function updateMapper")]
@@ -579,7 +619,13 @@ class EqTests(unittest.TestCase):
             with self.subTest(count=count):
                 self.assertIn(f'data-count="{count}"', HTML)
         self.assertEqual(HTML.count('data-eqknob="'), 3)
-        self.assertIn("grid-template-columns: 42px minmax(0, 1fr) 104px", CSS)
+        eq_main = CSS[CSS.index(".eq-main {"):CSS.index(".eq-controls {")]
+        self.assertIn("grid-template-columns: max-content minmax(0, 1fr) 104px", eq_main)
+        self.assertNotIn("42px", eq_main)
+        controls = CSS[CSS.index(".eq-controls {"):CSS.index(".eq-knob {")]
+        self.assertIn("padding: 2px 1px", controls)
+        knob = CSS[CSS.index(".eq-knob {"):CSS.index(".eq-knob:focus-visible")]
+        self.assertIn("padding: 0", knob)
         self.assertIn("width: 32px; height: 32px", CSS)
         self.assertIn(".eq-knob", CSS)
         self.assertIn(".eq-global", CSS)

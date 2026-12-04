@@ -172,6 +172,10 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(config["react_color_mode"], "bands")
         self.assertEqual(config["react_color_a"], m.DEFAULT_AUDIO_COLOR_A)
         self.assertEqual(config["react_color_b"], m.DEFAULT_AUDIO_COLOR_B)
+        self.assertEqual(
+            config["react_color_range"],
+            [color.lower() for color in m.DEFAULT_AUDIO_COLOR_RANGE],
+        )
 
         bad = webui.normalize_config(
             {
@@ -186,6 +190,7 @@ class NormalizeTests(unittest.TestCase):
                 "react_color_mode": "neon",
                 "react_color_a": "nope",
                 "react_color_b": "#ABCDEF",
+                "react_color_range": ["#FF0000", "nope", "#00FF00"],
             },
             m,
         )
@@ -204,6 +209,16 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(bad["react_color_mode"], "bands")
         self.assertEqual(bad["react_color_a"], m.DEFAULT_AUDIO_COLOR_A)
         self.assertEqual(bad["react_color_b"], "#abcdef")
+        self.assertEqual(bad["react_color_range"][0], "#ff0000")
+        self.assertEqual(
+            bad["react_color_range"][1],
+            m.DEFAULT_AUDIO_COLOR_RANGE[1].lower(),
+        )
+        self.assertEqual(bad["react_color_range"][2], "#00ff00")
+        self.assertEqual(
+            bad["react_color_range"][3:],
+            [color.lower() for color in m.DEFAULT_AUDIO_COLOR_RANGE[3:]],
+        )
 
         self.assertEqual(
             webui.normalize_config({"react_amount": -3}, m)["react_amount"], 0.0
@@ -501,6 +516,10 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--react-color-mode") + 1], "rainbow")
         self.assertEqual(argv[argv.index("--react-color-a") + 1], "#112233")
         self.assertEqual(argv[argv.index("--react-color-b") + 1], "#445566")
+        self.assertEqual(
+            json.loads(argv[argv.index("--react-color-range") + 1]),
+            [color.lower() for color in m.DEFAULT_AUDIO_COLOR_RANGE],
+        )
         self.assertEqual(argv[argv.index("--react-threshold") + 1], "-24")
         self.assertEqual(argv[argv.index("--react-attack") + 1], "2")
         self.assertEqual(argv[argv.index("--react-release") + 1], "60")
@@ -594,6 +613,10 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(
             argv[argv.index("--react-color-b") + 1], m.DEFAULT_AUDIO_COLOR_B
         )
+        self.assertEqual(
+            json.loads(argv[argv.index("--react-color-range") + 1]),
+            [color.lower() for color in m.DEFAULT_AUDIO_COLOR_RANGE],
+        )
         self.assertEqual(argv[argv.index("--react-threshold") + 1], "-18")
         self.assertEqual(argv[argv.index("--react-attack") + 1], "1")
         self.assertEqual(argv[argv.index("--react-release") + 1], "55")
@@ -668,6 +691,30 @@ class DemoPanelTests(unittest.TestCase):
         else:
             os.environ["XDG_RUNTIME_DIR"] = self.old_runtime
         self.tmp.cleanup()
+
+    def test_range_colors_round_trip_through_disk(self):
+        colors = [
+            "#101010",
+            "#202020",
+            "#303030",
+            "#404040",
+            "#505050",
+            "#606060",
+            "#707070",
+            "#808080",
+        ]
+        saved = webui.save_config(
+            make_config(react_color_mode="range", react_color_range=colors),
+            m,
+        )
+        self.assertEqual(saved["react_color_range"], colors)
+        path = Path(os.environ["WIZ_AMBILIGHT_GUI_CONFIG"])
+        on_disk = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(on_disk["react_color_range"], colors)
+        panel = webui.Panel(m, demo=True)
+        self.assertEqual(
+            panel.snapshot()["config"]["react_color_range"], colors
+        )
 
     def test_snapshot_shape(self):
         panel = webui.Panel(m, demo=True)
@@ -813,6 +860,16 @@ class DemoPanelTests(unittest.TestCase):
                     "react_color_mode": "level",
                     "react_color_a": "#224466",
                     "react_color_b": "#88aacc",
+                    "react_color_range": [
+                        "#101010",
+                        "#202020",
+                        "#303030",
+                        "#404040",
+                        "#505050",
+                        "#606060",
+                        "#707070",
+                        "#808080",
+                    ],
                 }
             ),
             encoding="utf-8",
@@ -836,6 +893,19 @@ class DemoPanelTests(unittest.TestCase):
         self.assertEqual(snapshot["config"]["react_color_mode"], "level")
         self.assertEqual(snapshot["config"]["react_color_a"], "#224466")
         self.assertEqual(snapshot["config"]["react_color_b"], "#88aacc")
+        self.assertEqual(
+            snapshot["config"]["react_color_range"],
+            [
+                "#101010",
+                "#202020",
+                "#303030",
+                "#404040",
+                "#505050",
+                "#606060",
+                "#707070",
+                "#808080",
+            ],
+        )
 
     def test_mpv_pid_comes_from_a_fresh_state_file(self):
         panel = webui.Panel(m, demo=True)

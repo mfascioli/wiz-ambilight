@@ -767,21 +767,67 @@
     return state.snapshot?.scenes || [];
   }
 
-  // Which A/B slots each colour mode actually reads. `single` uses A, `range`
-  // blends A (low) into B (high) and `level` blends A (soft) into B (loud); the
-  // generated modes ignore both, so their palette is hidden instead of showing
-  // two colours that never reach the bulbs.
+  // `single` uses A and `level` blends A (soft) into B (loud). `range` has its
+  // own eight-stop editor below; the generated modes ignore both colours, so
+  // their palette row is hidden instead of showing swatches that never reach
+  // the bulbs.
   const PALETTE_SLOTS = {
     single: { a: "single color", b: null },
-    range: { a: "low end", b: "high end" },
     level: { a: "soft color", b: "loud color" },
   };
+
+  // Order and labels of the `range` gradient. The colours live in
+  // `react_color_range`; these names only describe where each stop sits.
+  const RANGE_STOPS = [
+    ["SUB", "Sub-bass", "20–60 Hz"],
+    ["BASS", "Bass", "60–250 Hz"],
+    ["LOW", "Low-mid", "250–500 Hz"],
+    ["MID", "Mid", "500 Hz–2 kHz"],
+    ["HIMID", "High-mid", "2–4 kHz"],
+    ["PRES", "Presence", "4–6 kHz"],
+    ["BRILL", "Brilliance", "6–12 kHz"],
+    ["AIR", "Air", "12–20 kHz"],
+  ];
+  // Only a fallback for a malformed snapshot; the panel always sends eight
+  // normalised stops. Kept in step with DEFAULT_AUDIO_COLOR_RANGE by a test.
+  const RANGE_FALLBACK = [
+    "#e53935", "#fb8c00", "#fdd835", "#7cb342",
+    "#00acc1", "#1e88e5", "#5e35b1", "#8e24aa",
+  ];
+
+  function rangeColors() {
+    const raw = config().react_color_range;
+    const list = Array.isArray(raw) ? raw : [];
+    return RANGE_STOPS.map((_stop, index) => {
+      const value = String(list[index] || "").toLowerCase();
+      return /^#[0-9a-f]{6}$/.test(value) ? value : RANGE_FALLBACK[index];
+    });
+  }
+
+  function renderRangeEditor() {
+    const colors = rangeColors();
+    const html = `<div class="range-strip">${RANGE_STOPS.map(([short, name, hz], index) => {
+      const color = colors[index];
+      return `<label class="range-stop" title="${index + 1} · ${name} · ${hz} · ${color}">
+        <input type="color" data-range-stop="${index}" value="${color}" aria-label="Range stop ${index + 1}, ${name}, ${hz}">
+        <b aria-hidden="true">${index + 1}</b>
+        <span>${short}</span>
+      </label>`;
+    }).join("")}</div>`;
+    return { html, key: `range|${colors.join(",")}` };
+  }
 
   function renderPalette() {
     const cfg = config();
     const mode = String(cfg.react_color_mode || "bands");
-    const slots = PALETTE_SLOTS[mode];
     const row = $("palette")?.parentElement;
+    if (mode === "range") {
+      if (row) row.classList.remove("hidden");
+      const { html, key } = renderRangeEditor();
+      if (mountHTML($("palette"), html, key)) paintColors($("palette"));
+      return;
+    }
+    const slots = PALETTE_SLOTS[mode];
     if (row) row.classList.toggle("hidden", !slots);
     if (!slots) {
       mountHTML($("palette"), "", `hidden|${mode}`);
@@ -3349,6 +3395,16 @@
       if (!chip) return;
       const key = event.altKey ? "react_color_b" : "react_color_a";
       patchConfig({ [key]: chip.dataset.palette }, `${event.altKey ? "B" : "A"} color ${chip.dataset.palette}`);
+    });
+    // Each gradient stop owns one index: editing stop 3 writes a copy of the
+    // list with only that position replaced, so the other seven never move.
+    on("palette", "change", (event) => {
+      const stop = event.target.closest("[data-range-stop]");
+      if (!stop) return;
+      const index = Number(stop.dataset.rangeStop);
+      const colors = rangeColors();
+      colors[index] = String(stop.value || "").toLowerCase();
+      patchConfig({ react_color_range: colors }, `Range stop ${index + 1}`);
     });
   }
 

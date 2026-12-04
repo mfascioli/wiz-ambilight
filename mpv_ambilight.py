@@ -1139,12 +1139,35 @@ AUDIO_COLOR_HINTS = {
     "bands": "One bulb follows the mix; more bulbs split the EQ bands.",
     "spectrum": "A fixed spectral spread across the EQ bands.",
     "rainbow": "Hue drifts over time with an offset for every bulb.",
-    "range": "Blend from the low color to the high color across the bands.",
+    "range": "Eight independent colours spread from bass to treble across the bulbs.",
     "level": "Blend from the soft color to the loud color as the level rises.",
     "single": "Every bulb uses one fixed color.",
 }
 DEFAULT_AUDIO_COLOR_A = "#fcbe11"
 DEFAULT_AUDIO_COLOR_B = "#38bdf8"
+# `range` is an eight-stop gradient, not a two-colour blend. The stops run
+# from bass to treble and are independent of the EQ's own band count.
+DEFAULT_AUDIO_COLOR_RANGE = (
+    "#E53935",  # 1 sub-bass
+    "#FB8C00",  # 2 bass
+    "#FDD835",  # 3 low-mid
+    "#7CB342",  # 4 mid
+    "#00ACC1",  # 5 high-mid
+    "#1E88E5",  # 6 presence
+    "#5E35B1",  # 7 brilliance
+    "#8E24AA",  # 8 air
+)
+AUDIO_COLOR_RANGE_STOPS = len(DEFAULT_AUDIO_COLOR_RANGE)
+RANGE_COLOR_LABELS = (
+    ("SUB", "Sub-bass", "20–60 Hz"),
+    ("GRAV", "Bass", "60–250 Hz"),
+    ("LOW", "Low-mid", "250–500 Hz"),
+    ("MID", "Mid", "500 Hz–2 kHz"),
+    ("HIMID", "High-mid", "2–4 kHz"),
+    ("PRES", "Presence", "4–6 kHz"),
+    ("BRT", "Brilliance", "6–12 kHz"),
+    ("AIR", "Air", "12–20 kHz"),
+)
 PROFILE_LABELS = {
     "soft": "Soft",
     "balanced": "Balanced",
@@ -1656,6 +1679,125 @@ def blend_rgb(first, second, ratio: float):
     )
 
 
+def normalize_audio_color_range(value):
+    """Eight RGB stops for the `range` gradient, with per-stop fallbacks.
+
+    A missing, short or malformed list keeps whatever valid stops it has and
+    fills the rest from ``DEFAULT_AUDIO_COLOR_RANGE``. This is the lenient path
+    used by configs and by direct ``Reaction`` users; the CLI has a strict
+    parser below so a typo in a flag is reported instead of hidden.
+    """
+    raw = list(value) if isinstance(value, (list, tuple)) else []
+    stops = []
+    for index in range(AUDIO_COLOR_RANGE_STOPS):
+        fallback = DEFAULT_AUDIO_COLOR_RANGE[index]
+        item = raw[index] if index < len(raw) else fallback
+        stops.append(normalize_audio_color(item, fallback))
+    return tuple(stops)
+
+
+def parse_audio_color_range(value):
+    """Strict eight-stop parser for the CLI flag."""
+    raw = value
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError as error:
+            raise ValueError("expected a JSON list of eight hex colors") from error
+    if not isinstance(raw, (list, tuple)) or len(raw) != AUDIO_COLOR_RANGE_STOPS:
+        raise ValueError(
+            f"expected {AUDIO_COLOR_RANGE_STOPS} comma-separated hex colors"
+        )
+    return tuple(hex_to_rgb(item) for item in raw)
+
+
+def _srgb_to_linear(channel: float) -> float:
+    value = max(0.0, min(1.0, float(channel) / 255.0))
+    if value <= 0.04045:
+        return value / 12.92
+    return ((value + 0.055) / 1.055) ** 2.4
+
+
+def _linear_to_srgb(value: float) -> float:
+    value = max(0.0, min(1.0, float(value)))
+    if value <= 0.0031308:
+        return value * 12.92 * 255.0
+    return (1.055 * value ** (1.0 / 2.4) - 0.055) * 255.0
+
+
+def rgb_to_oklab(rgb):
+    """Convert an sRGB triplet to OKLab for perceptually even blends.
+
+    The engine stores and sends 8-bit sRGB, but interpolating those channels
+    directly darkens and muddies the midpoints between saturated hues. OKLab
+    keeps the gradient's lightness and chroma continuous, so the eight stops
+    read as one smooth ramp on the bulbs.
+    """
+    r, g, b = (_srgb_to_linear(channel) for channel in rgb)
+    l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b
+    m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b
+    s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b
+    l_, m_, s_ = (math.cbrt(value) for value in (l, m, s))
+    return (
+        0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
+        1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
+        0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_,
+    )
+
+
+def oklab_to_rgb(lab):
+    """Convert OKLab back to a clamped 8-bit sRGB triplet."""
+    lightness, a, b = (float(value) for value in lab)
+    l_ = lightness + 0.3963377774 * a + 0.2158037573 * b
+    m_ = lightness - 0.1055613458 * a - 0.0638541728 * b
+    s_ = lightness - 0.0894841775 * a - 1.2914855480 * b
+    l, m, s = (value**3 for value in (l_, m_, s_))
+    r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+    g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+    blue = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+    return tuple(clamp8(_linear_to_srgb(value)) for value in (r, g, blue))
+
+
+def blend_oklab(first, second, ratio: float):
+    """Perceptual blend between two sRGB triplets in OKLab."""
+    t = max(0.0, min(1.0, float(ratio)))
+    if t <= 0.0:
+        return tuple(first)
+    if t >= 1.0:
+        return tuple(second)
+    start = rgb_to_oklab(first)
+    end = rgb_to_oklab(second)
+    return oklab_to_rgb(
+        tuple(a + (b - a) * t for a, b in zip(start, end))
+    )
+
+
+def gradient_rgb(stops, position: float):
+    """Sample an evenly spaced OKLab gradient.
+
+    ``position`` runs 0..1 from the first stop to the last. With eight stops
+    and eight bulbs the callers pass 0, 1/7 … 1, which returns the eight
+    configured colours exactly; with any other bulb count the same function
+    interpolates the full ramp instead of truncating it.
+    """
+    colors = tuple(stops)
+    if not colors:
+        return (0, 0, 0)
+    if len(colors) == 1:
+        return tuple(colors[0])
+    t = max(0.0, min(1.0, float(position)))
+    scaled = t * (len(colors) - 1)
+    index = int(math.floor(scaled))
+    if index >= len(colors) - 1:
+        return tuple(colors[-1])
+    fraction = scaled - index
+    if fraction <= 1e-9:
+        return tuple(colors[index])
+    if fraction >= 1.0 - 1e-9:
+        return tuple(colors[index + 1])
+    return blend_oklab(colors[index], colors[index + 1], fraction)
+
+
 def parse_band_colors(value, count: int = len(BANDS)):
     """Parse comma-separated hex colors for the configured band count."""
     parts = [part.strip() for part in str(value).split(",") if part.strip()]
@@ -1859,6 +2001,7 @@ class Reaction:
         color_mode: str = "bands",
         color_a=None,
         color_b=None,
+        color_range=None,
         eq=None,
         auto: str = "off",
         active_bands: bool = False,
@@ -1895,6 +2038,7 @@ class Reaction:
         self.color_mode = color_mode if color_mode in AUDIO_COLOR_MODES else "bands"
         self.color_a = normalize_audio_color(color_a, DEFAULT_AUDIO_COLOR_A)
         self.color_b = normalize_audio_color(color_b, DEFAULT_AUDIO_COLOR_B)
+        self.color_range = normalize_audio_color_range(color_range)
         self.auto = auto if auto in AUTO_MODES else "off"
         self.active_bands = bool(active_bands)
         self.eq_on = bool(eq_on)
@@ -2064,8 +2208,13 @@ class Reaction:
             if self.amount > 0:
                 self._read_audio(now, audio, raw_colors, lights, beat=False)
 
-    def audio_color(self, band: int, level: float, now: float):
-        """One bulb's colour for the selected audio colour mode."""
+    def audio_color(self, band: int, level: float, now: float, position=None):
+        """One bulb's colour for the selected audio colour mode.
+
+        ``position`` is the bulb's place in the gradient (0..1). `range` uses
+        it so the eight stops stay spread across the lamps even when the EQ
+        band count differs; every other mode ignores it.
+        """
         band = max(0, min(self.band_count - 1, int(band)))
         mode = self.color_mode
         if mode == "bands":
@@ -2076,9 +2225,9 @@ class Reaction:
             # A full turn every ~12 seconds, offset so nearby bulbs differ.
             return hsv_rgb(now * 0.0833 + band / self.band_count, 0.9, 1.0)
         if mode == "range":
-            return blend_rgb(
-                self.color_a, self.color_b, band / max(1, self.band_count - 1)
-            )
+            if position is None:
+                position = band / max(1, self.band_count - 1)
+            return gradient_rgb(self.color_range, position)
         if mode == "level":
             return blend_rgb(self.color_a, self.color_b, level)
         return self.color_a
@@ -2279,6 +2428,7 @@ class Reaction:
             self.beat_base, self.beat_at = self._transient(
                 now, overall_db, self.beat_base, self.beat_at
             )
+        count = len(lights)
         for index, ip in enumerate(lights):
             assigned = assignments[ip]
             if assigned:
@@ -2312,7 +2462,11 @@ class Reaction:
                 pulse = self.beat_at
             self.levels[ip] = level
             self.pulse_at[ip] = pulse
-            raw_colors[ip] = self.audio_color(color_band, level, now)
+            # `range` follows the bulb's place in the strip, not its analysis
+            # band, so the eight control points stay evenly spread. One bulb
+            # gets the middle of the ramp; two or more span both ends.
+            position = 0.5 if count <= 1 else index / (count - 1)
+            raw_colors[ip] = self.audio_color(color_band, level, now, position)
 
     def _transient(self, now, value, base, at):
         """One band's beat detector: a jump over the running average."""
@@ -2634,6 +2788,7 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
         color_mode=getattr(args, "react_color_mode", "bands"),
         color_a=getattr(args, "react_color_a", None),
         color_b=getattr(args, "react_color_b", None),
+        color_range=getattr(args, "react_color_range", None),
         eq=getattr(args, "react_eq", None),
         auto=getattr(args, "react_auto", "off"),
         active_bands=getattr(args, "react_active_bands", False),
@@ -3457,16 +3612,24 @@ def main(argv=None) -> int:
         "--react-color-a",
         default=None,
         help=(
-            "audio color A as #rrggbb: low end of range, soft of level or the "
-            f"only color (default: {DEFAULT_AUDIO_COLOR_A})"
+            "audio color A as #rrggbb: soft end of level or the only color "
+            f"(default: {DEFAULT_AUDIO_COLOR_A})"
         ),
     )
     parser.add_argument(
         "--react-color-b",
         default=None,
         help=(
-            "audio color B as #rrggbb: high end of range or loud of level "
+            "audio color B as #rrggbb: loud end of level "
             f"(default: {DEFAULT_AUDIO_COLOR_B})"
+        ),
+    )
+    parser.add_argument(
+        "--react-color-range",
+        default=None,
+        help=(
+            "range only: JSON list of eight hex colors from bass to treble "
+            f"(default: {','.join(DEFAULT_AUDIO_COLOR_RANGE)})"
         ),
     )
     parser.add_argument(
@@ -3772,6 +3935,13 @@ def main(argv=None) -> int:
                 setattr(args, flag, hex_to_rgb(value))
             except ValueError as error:
                 parser.error(f"--{flag.replace('_', '-')}: {error}")
+    if args.react_color_range is None:
+        args.react_color_range = normalize_audio_color_range(None)
+    else:
+        try:
+            args.react_color_range = parse_audio_color_range(args.react_color_range)
+        except ValueError as error:
+            parser.error(f"--react-color-range: {error}")
     resolve_sampling(args, explicit)
 
     if args.attach:
