@@ -351,6 +351,18 @@ class ShellTests(unittest.TestCase):
         ):
             with self.subTest(stop=name):
                 self.assertIn(name, block)
+        for frequency in (
+            '"20–60"',
+            '"60–250"',
+            '"250–500"',
+            '"500–2k"',
+            '"2–4k"',
+            '"4–6k"',
+            '"6–12k"',
+            '"12–20k"',
+        ):
+            with self.subTest(frequency=frequency):
+                self.assertIn(frequency, block)
         self.assertIn("const RANGE_FALLBACK", block)
         for color in (
             "#e53935",
@@ -367,11 +379,14 @@ class ShellTests(unittest.TestCase):
         self.assertIn('data-range-stop="${index}"', JS)
         self.assertIn('type="color"', JS)
         self.assertIn("Range stop ${index + 1}", JS)
+        self.assertIn('data-range-move="${esc(light.ip)}"', JS)
+        self.assertIn('"/api/range-order"', JS)
         # One change writes one index; the other seven come from the snapshot.
         self.assertIn("colors[index] = String(stop.value", JS)
         self.assertIn("patchConfig({ react_color_range: colors }", JS)
         self.assertIn(".range-strip", CSS)
         self.assertIn(".range-stop", CSS)
+        self.assertIn(".range-order", CSS)
         self.assertIn("grid-template-columns: repeat(8, minmax(0, 1fr))", CSS)
         self.assertIn('input[type="color"]', CSS)
 

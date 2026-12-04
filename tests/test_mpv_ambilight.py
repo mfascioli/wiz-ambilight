@@ -790,6 +790,29 @@ class ReactionMathTests(unittest.TestCase):
             m.gradient_rgb(reaction.color_range, 0.5),
         )
 
+    def test_range_gradient_uses_explicit_order_without_reordering_other_modes(self):
+        lights = ["a", "b", "c"]
+        audio = {
+            "rms": -12.0,
+            "peak": -6.0,
+            "bands": [-10.0] * 8,
+            "band_peaks": [-6.0] * 8,
+        }
+        reaction = m.Reaction(
+            "vu",
+            color_mode="range",
+            range_order=["c", "a", "b"],
+        )
+        raw = {ip: (0, 0, 0) for ip in lights}
+        reaction._read_audio(100.0, audio, raw, lights, beat=False)
+        self.assertEqual(raw["c"], reaction.color_range[0])
+        self.assertEqual(raw["b"], reaction.color_range[-1])
+
+        reaction.color_mode = "bands"
+        raw = {ip: (0, 0, 0) for ip in lights}
+        reaction._read_audio(100.0, audio, raw, lights, beat=False)
+        self.assertEqual(list(reaction.assignments), lights)
+
     def test_range_gradient_interpolates_in_oklab(self):
         # Raw sRGB lerp muddies saturated midpoints; the gradient must not use
         # it for the stops.

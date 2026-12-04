@@ -90,6 +90,7 @@ from `--style`; the style table is in the [README](../README.md#-styles).
 | `--react-color-a` | `#fcbe11` | `#rrggbb` | Soft color for `level`, only color for `single`. |
 | `--react-color-b` | `#38bdf8` | `#rrggbb` | Loud color for `level`. |
 | `--react-color-range` | eight bass-to-treble stops | JSON array of eight `#rrggbb` | Independent gradient stops for `range`; bulbs sample the full ramp by position. |
+| `--react-range-order` | `--lights` order | JSON array of bulb IPs | `range` only: physical bulb order, independent of the order used by other modes. |
 | `--react-threshold` | profile (`-18` dBFS on `balanced`) | −36–0 dBFS | Audio gate where the bulbs start to open. |
 | `--react-attack` | profile (`1` ms on `balanced`) | 0–200 ms | Envelope attack. |
 | `--react-release` | profile (`55` ms on `balanced`) | 20–1000 ms | Envelope release. |

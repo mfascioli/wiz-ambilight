@@ -217,7 +217,8 @@ third-party assets.
   noise floor for 180 ms. `react_color_mode` can instead use a fixed spectrum, a
   time-rotating rainbow, an eight-stop gradient spread from bass to treble
   across the bulbs, a two-color blend driven by the live level, or one fixed
-  color; `range` reads `react_color_range`, `level` reads `react_color_a` and
+  color; `range` reads `react_color_range` and the per-bulb `range_order`
+  supplied by the panel, while `level` reads `react_color_a` and
   `react_color_b`, `single` reads `react_color_a`, and `Reaction.audio_color`
   is the single decision point. Audio modes are `beat` and `vu` only: the Lua
   script builds a labelled `lavfi`/`astats` analyser from the EQ band plan while

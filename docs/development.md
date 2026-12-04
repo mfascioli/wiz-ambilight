@@ -332,14 +332,18 @@ that rotates with time and is offset per band), `range` (an eight-stop gradient
 spread from bass to treble across the bulbs), `level` (a blend from
 `react_color_a` to `react_color_b` driven by the bulb's live level) or `single`
 (`react_color_a` everywhere). `range` reads `react_color_range`, eight
-independent `#rrggbb` stops; bulb `i` samples `i / (count - 1)` across them, so
-eight bulbs land on the eight exact stops and any other count interpolates the
-full ramp in OKLab. `Reaction.audio_color(band, level, now, position)` is the
-single decision point, so every mode shares the band assignment and brightness
-path. Colour A and B default to `#fcbe11` and `#38bdf8`; malformed hex falls
-back to the default. The CLI flags are `--react-color-mode`,
-`--react-color-a`, `--react-color-b` and `--react-color-range` (a JSON list of
-eight colours).
+independent `#rrggbb` stops. The panel keeps each bulb's `range_order` in
+`lights.json` and passes the resulting IP list through `--react-range-order`;
+only `range` uses that list, while every other mode keeps the normal
+enabled-light order. Bulb `i` in that physical order samples `i / (count - 1)`
+across the stops, so eight bulbs land on the eight exact stops and any other
+count interpolates the full ramp in OKLab. `Reaction.audio_color(band, level,
+now, position)` is the single decision point, so every mode shares the band
+assignment and brightness path. Colour A and B default to `#fcbe11` and
+`#38bdf8`; malformed hex falls back to the default. The CLI flags are
+`--react-color-mode`, `--react-color-a`, `--react-color-b`,
+`--react-color-range` (a JSON list of eight colours) and
+`--react-range-order` (a JSON list of active bulb IPs).
 
 The pure helpers are in `mpv_ambilight.py`: `scene_luma`, `rgb_distance`,
 `hue_shift`, `hsv_rgb`, `blend_rgb`, `equalize_gain`, `pulse_level`,

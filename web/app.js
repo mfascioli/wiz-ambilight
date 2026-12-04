@@ -225,6 +225,33 @@
     return lights().find((light) => light.ip === ip) || null;
   }
 
+  function rangeOrderedLights() {
+    return lights()
+      .map((light, index) => ({ light, index }))
+      .sort((a, b) => {
+        const order = Number(a.light.range_order) - Number(b.light.range_order);
+        return Number.isFinite(order) && order !== 0 ? order : a.index - b.index;
+      })
+      .map(({ light }) => light);
+  }
+
+  function rangeRank(ip) {
+    return rangeOrderedLights().findIndex((light) => light.ip === ip);
+  }
+
+  async function moveRangeLight(ip, direction) {
+    const order = rangeOrderedLights().map((light) => light.ip);
+    const index = order.indexOf(ip);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= order.length) return;
+    [order[index], order[target]] = [order[target], order[index]];
+    await action(
+      "/api/range-order",
+      { order },
+      `Range order ${target < index ? "moved up" : "moved down"}`,
+    );
+  }
+
   function selectedLight() {
     return lightByIp(state.selectedIp) || lights()[0] || null;
   }
@@ -594,8 +621,9 @@
     }
     for (const light of ungrouped()) rows.push(lightRow(light, false));
     const key = JSON.stringify({
-      groups: uiGroups().map((group) => [group.name, group.color, group.ui.collapsed, group.ips, group.dim]),
-      rest: ungrouped().map((light) => [light.ip, light.name || light.ip, light.zone || "auto", light.enabled, light.state, light.online]),
+      groups: uiGroups().map((group) => [group.name, group.color, group.ui.collapsed, group.ips, group.dim, group.ips.map((ip) => lightByIp(ip)?.range_order)]),
+      rest: ungrouped().map((light) => [light.ip, light.name || light.ip, light.zone || "auto", light.enabled, light.state, light.online, light.range_order]),
+      rangeMode: cfg.react_color_mode === "range",
       selected: state.selectedIp,
       selectedGroup: state.selectedGroup,
     });
@@ -621,12 +649,22 @@
     const suffix = group ? ` · ${group.name}` : "";
     const stateText = light.online ? (light.state ? "on" : "standby") : "offline";
     const current = light.ip === state.selectedIp ? ' aria-current="true"' : "";
+    const rangeMode = config().react_color_mode === "range";
+    const rank = rangeRank(light.ip);
+    const rangeControls = rangeMode
+      ? `<span class="range-order" title="Range position ${rank + 1}">
+          <b>${rank + 1}</b>
+          <button type="button" data-range-move="${esc(light.ip)}" data-range-direction="-1" aria-label="Move ${esc(light.name || light.ip)} up" ${rank <= 0 ? "disabled" : ""}>↑</button>
+          <button type="button" data-range-move="${esc(light.ip)}" data-range-direction="1" aria-label="Move ${esc(light.name || light.ip)} down" ${rank >= lights().length - 1 ? "disabled" : ""}>↓</button>
+        </span>`
+      : "";
     return `<div class="light-row${nested ? " nested" : ""}${light.ip === state.selectedIp ? " selected" : ""}" data-ip="${esc(light.ip)}">
       <button type="button" class="pick" data-select-ip="${esc(light.ip)}" aria-label="Select ${esc(light.name || light.ip)}"${current}>
         <span class="dot" data-c="${colorOf(light)}"></span>
         <span class="text"><span class="name">${esc(light.name || light.ip)}</span><span class="meta">${esc(light.ip)} · ${esc(light.zone || "auto")}${esc(suffix)} · ${stateText}</span></span>
       </button>
       <span class="mini-meter"><i data-meter-ip="${esc(light.ip)}"></i></span>
+      ${rangeControls}
       <button class="track-menu" data-track-menu="${esc(light.ip)}" title="Track details, zone and hardware" aria-label="Track details for ${esc(light.name || light.ip)}">⋯</button>
       <button class="power ${light.state ? "on" : ""}" data-power-ip="${esc(light.ip)}" aria-label="Power ${esc(light.name || light.ip)}" aria-pressed="${Boolean(light.state)}"><i></i></button>
     </div>`;
@@ -777,16 +815,17 @@
   };
 
   // Order and labels of the `range` gradient. The colours live in
-  // `react_color_range`; these names only describe where each stop sits.
+  // `react_color_range`; compact frequency ranges identify each stop while
+  // the tooltip and aria label retain the full musical description.
   const RANGE_STOPS = [
-    ["SUB", "Sub-bass", "20–60 Hz"],
-    ["BASS", "Bass", "60–250 Hz"],
-    ["LOW", "Low-mid", "250–500 Hz"],
-    ["MID", "Mid", "500 Hz–2 kHz"],
-    ["HIMID", "High-mid", "2–4 kHz"],
-    ["PRES", "Presence", "4–6 kHz"],
-    ["BRILL", "Brilliance", "6–12 kHz"],
-    ["AIR", "Air", "12–20 kHz"],
+    ["20–60", "Sub-bass", "20–60 Hz"],
+    ["60–250", "Bass", "60–250 Hz"],
+    ["250–500", "Low-mid", "250–500 Hz"],
+    ["500–2k", "Mid", "500 Hz–2 kHz"],
+    ["2–4k", "High-mid", "2–4 kHz"],
+    ["4–6k", "Presence", "4–6 kHz"],
+    ["6–12k", "Brilliance", "6–12 kHz"],
+    ["12–20k", "Air", "12–20 kHz"],
   ];
   // Only a fallback for a malformed snapshot; the panel always sends eight
   // normalised stops. Kept in step with DEFAULT_AUDIO_COLOR_RANGE by a test.
@@ -811,7 +850,7 @@
       return `<label class="range-stop" title="${index + 1} · ${name} · ${hz} · ${color}">
         <input type="color" data-range-stop="${index}" value="${color}" aria-label="Range stop ${index + 1}, ${name}, ${hz}">
         <b aria-hidden="true">${index + 1}</b>
-        <span>${short}</span>
+        <span>${short.replace("–", "–<wbr>")}</span>
       </label>`;
     }).join("")}</div>`;
     return { html, key: `range|${colors.join(",")}` };
@@ -3269,6 +3308,14 @@
       });
     });
     on("lightList", "click", (event) => {
+      const rangeMove = event.target.closest("[data-range-move]");
+      if (rangeMove) {
+        event.stopPropagation();
+        return moveRangeLight(
+          rangeMove.dataset.rangeMove,
+          Number(rangeMove.dataset.rangeDirection),
+        );
+      }
       const menu = event.target.closest("[data-track-menu]");
       if (menu) {
         event.stopPropagation();

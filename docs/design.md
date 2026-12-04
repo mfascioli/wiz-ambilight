@@ -211,7 +211,9 @@ lamps and colours elsewhere.
 
 - **00 · Source** is the look stage: media path and attach mode, profile, style,
   brightness, vibrance, reaction and strength, **Auto Lux**, **Color mode** and
-  its palette (eight numbered gradient stops for `range`), **White LEDs**,
+  its palette (eight numbered gradient stops for `range`); when `range` is
+  selected, bulb rows expose the persisted physical rank and compact move
+  controls, **White LEDs**,
   **Dry Run** and the Lua install action.
   **Setup** opens the dialog for the advanced fields (layout, reaction profile
   and target, manual sampling, Auto Lux target); the readout shows the live lux

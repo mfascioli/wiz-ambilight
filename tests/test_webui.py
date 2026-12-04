@@ -322,6 +322,23 @@ class NormalizeTests(unittest.TestCase):
 
 
 class DiscoveryMergeTests(unittest.TestCase):
+    def test_range_order_migrates_old_and_invalid_entries(self):
+        config = webui.normalize_config(
+            {
+                "lights": {
+                    "10.0.0.8": {},
+                    "10.0.0.2": {"range_order": 4},
+                    "10.0.0.3": {"range_order": 4},
+                    "10.0.0.4": {"range_order": "bad"},
+                }
+            },
+            m,
+        )
+        orders = [entry["range_order"] for entry in config["lights"].values()]
+        self.assertEqual(config["lights"]["10.0.0.2"]["range_order"], 4)
+        self.assertEqual(len(orders), len(set(orders)))
+        self.assertTrue(all(isinstance(order, int) and order >= 0 for order in orders))
+
     def test_new_bulb_is_added(self):
         config = make_config()
         webui.merge_discovered(
@@ -341,6 +358,7 @@ class DiscoveryMergeTests(unittest.TestCase):
                     "model": "",
                     "mac": "d8a01154f818",
                     "firmware": "",
+                    "range_order": 3,
                 }
             }
         )
@@ -353,6 +371,22 @@ class DiscoveryMergeTests(unittest.TestCase):
         self.assertEqual(moved["name"], "Sofa")
         self.assertEqual(moved["zone"], "left")
         self.assertFalse(moved["enabled"])
+        self.assertEqual(moved["range_order"], 3)
+
+    def test_new_bulb_is_appended_without_reordering_existing_lights(self):
+        config = make_config(
+            lights={
+                "10.0.0.2": {"range_order": 7},
+                "10.0.0.1": {"range_order": 2},
+            }
+        )
+        webui.merge_discovered(
+            config,
+            {"10.0.0.9": {"model": "ESP24", "mac": "aabbccddeeff"}},
+        )
+        self.assertEqual(config["lights"]["10.0.0.1"]["range_order"], 2)
+        self.assertEqual(config["lights"]["10.0.0.2"]["range_order"], 7)
+        self.assertEqual(config["lights"]["10.0.0.9"]["range_order"], 8)
 
 
 class ZoneTests(unittest.TestCase):
@@ -403,6 +437,26 @@ class CommandTests(unittest.TestCase):
         self.assertIn("--dry-run", argv)
         self.assertEqual(argv[argv.index("--zones") + 1], "left,right")
         self.assertEqual(argv[argv.index("--sampling") + 1], "auto")
+
+    def test_range_order_is_transmitted_without_reordering_normal_lights(self):
+        config = make_config(
+            react_color_mode="range",
+            lights={
+                "10.0.0.2": {"enabled": True, "range_order": 1},
+                "10.0.0.1": {"enabled": True, "range_order": 0},
+            },
+        )
+        argv, ips, _zones = webui.build_command(config, m, demo=True)
+        self.assertEqual(ips, ["10.0.0.2", "10.0.0.1"])
+        self.assertEqual(
+            json.loads(argv[argv.index("--react-range-order") + 1]),
+            ["10.0.0.1", "10.0.0.2"],
+        )
+
+        config["react_color_mode"] = "single"
+        argv, ips, _zones = webui.build_command(config, m, demo=True)
+        self.assertEqual(ips, ["10.0.0.2", "10.0.0.1"])
+        self.assertNotIn("--react-range-order", argv)
 
     def test_device_power_flags(self):
         base = make_config(lights={"10.0.0.1": {"enabled": True}})
@@ -715,6 +769,68 @@ class DemoPanelTests(unittest.TestCase):
         self.assertEqual(
             panel.snapshot()["config"]["react_color_range"], colors
         )
+
+    def test_old_lights_config_persists_range_order_migration(self):
+        path = Path(os.environ["WIZ_AMBILIGHT_GUI_CONFIG"])
+        path.write_text(
+            json.dumps(
+                {
+                    "lights": {
+                        "10.0.0.2": {"name": "Second"},
+                        "10.0.0.1": {"name": "First"},
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        config = webui.load_config(m)
+        self.assertEqual(config["lights"]["10.0.0.2"]["range_order"], 0)
+        self.assertEqual(config["lights"]["10.0.0.1"]["range_order"], 1)
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["lights"]["10.0.0.2"]["range_order"], 0)
+        self.assertEqual(saved["lights"]["10.0.0.1"]["range_order"], 1)
+
+    def test_range_order_reorders_and_persists_without_changing_light_keys(self):
+        webui.save_config(
+            make_config(
+                lights={
+                    "10.0.0.1": {"range_order": 0},
+                    "10.0.0.2": {"range_order": 1},
+                    "10.0.0.3": {"range_order": 2},
+                }
+            ),
+            m,
+        )
+        panel = webui.Panel(m)
+        original = list(panel.config["lights"])
+        order = list(reversed(original))
+        panel.reorder_range(order)
+        self.assertEqual(
+            [
+                ip
+                for ip, entry in sorted(
+                    panel.config["lights"].items(),
+                    key=lambda item: item[1]["range_order"],
+                )
+            ],
+            order,
+        )
+        self.assertEqual(list(panel.config["lights"]), original)
+        saved = json.loads(
+            Path(os.environ["WIZ_AMBILIGHT_GUI_CONFIG"]).read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            [
+                ip
+                for ip, entry in sorted(
+                    saved["lights"].items(),
+                    key=lambda item: item[1]["range_order"],
+                )
+            ],
+            order,
+        )
+        with self.assertRaises(ValueError):
+            panel.reorder_range([order[0], order[0], order[2]])
 
     def test_snapshot_shape(self):
         panel = webui.Panel(m, demo=True)

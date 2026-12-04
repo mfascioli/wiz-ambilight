@@ -1159,14 +1159,14 @@ DEFAULT_AUDIO_COLOR_RANGE = (
 )
 AUDIO_COLOR_RANGE_STOPS = len(DEFAULT_AUDIO_COLOR_RANGE)
 RANGE_COLOR_LABELS = (
-    ("SUB", "Sub-bass", "20–60 Hz"),
-    ("GRAV", "Bass", "60–250 Hz"),
-    ("LOW", "Low-mid", "250–500 Hz"),
-    ("MID", "Mid", "500 Hz–2 kHz"),
-    ("HIMID", "High-mid", "2–4 kHz"),
-    ("PRES", "Presence", "4–6 kHz"),
-    ("BRT", "Brilliance", "6–12 kHz"),
-    ("AIR", "Air", "12–20 kHz"),
+    ("20–60", "Sub-bass", "20–60 Hz"),
+    ("60–250", "Bass", "60–250 Hz"),
+    ("250–500", "Low-mid", "250–500 Hz"),
+    ("500–2k", "Mid", "500 Hz–2 kHz"),
+    ("2–4k", "High-mid", "2–4 kHz"),
+    ("4–6k", "Presence", "4–6 kHz"),
+    ("6–12k", "Brilliance", "6–12 kHz"),
+    ("12–20k", "Air", "12–20 kHz"),
 )
 PROFILE_LABELS = {
     "soft": "Soft",
@@ -2002,6 +2002,7 @@ class Reaction:
         color_a=None,
         color_b=None,
         color_range=None,
+        range_order=None,
         eq=None,
         auto: str = "off",
         active_bands: bool = False,
@@ -2039,6 +2040,7 @@ class Reaction:
         self.color_a = normalize_audio_color(color_a, DEFAULT_AUDIO_COLOR_A)
         self.color_b = normalize_audio_color(color_b, DEFAULT_AUDIO_COLOR_B)
         self.color_range = normalize_audio_color_range(color_range)
+        self.range_order = tuple(range_order) if isinstance(range_order, (list, tuple)) else None
         self.auto = auto if auto in AUTO_MODES else "off"
         self.active_bands = bool(active_bands)
         self.eq_on = bool(eq_on)
@@ -2428,7 +2430,19 @@ class Reaction:
             self.beat_base, self.beat_at = self._transient(
                 now, overall_db, self.beat_base, self.beat_at
             )
-        count = len(lights)
+        range_lights = list(lights)
+        if self.range_order:
+            present = set(lights)
+            range_lights = []
+            seen = set()
+            for ip in self.range_order:
+                if ip in present and ip not in seen:
+                    range_lights.append(ip)
+                    seen.add(ip)
+            range_lights.extend(ip for ip in lights if ip not in seen)
+        range_positions = {
+            ip: index for index, ip in enumerate(range_lights)
+        }
         for index, ip in enumerate(lights):
             assigned = assignments[ip]
             if assigned:
@@ -2465,7 +2479,13 @@ class Reaction:
             # `range` follows the bulb's place in the strip, not its analysis
             # band, so the eight control points stay evenly spread. One bulb
             # gets the middle of the ramp; two or more span both ends.
-            position = 0.5 if count <= 1 else index / (count - 1)
+            range_index = range_positions.get(ip, index)
+            range_count = len(range_lights)
+            position = (
+                0.5
+                if range_count <= 1
+                else range_index / (range_count - 1)
+            )
             raw_colors[ip] = self.audio_color(color_band, level, now, position)
 
     def _transient(self, now, value, base, at):
@@ -2789,6 +2809,7 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
         color_a=getattr(args, "react_color_a", None),
         color_b=getattr(args, "react_color_b", None),
         color_range=getattr(args, "react_color_range", None),
+        range_order=getattr(args, "react_range_order", None),
         eq=getattr(args, "react_eq", None),
         auto=getattr(args, "react_auto", "off"),
         active_bands=getattr(args, "react_active_bands", False),
@@ -3427,6 +3448,23 @@ def parse_lights(value: str):
     return result
 
 
+def parse_range_order(value: str, lights):
+    """Validate a JSON physical order against the active bulb list."""
+    if value is None:
+        return list(lights)
+    try:
+        order = json.loads(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError("expected a JSON list of bulb IPs") from error
+    if not isinstance(order, list) or any(not isinstance(ip, str) for ip in order):
+        raise ValueError("expected a JSON list of bulb IPs")
+    if len(order) != len(lights) or len(set(order)) != len(order):
+        raise ValueError("range order must list every active bulb exactly once")
+    if set(order) != set(lights):
+        raise ValueError("range order must match the active bulb list")
+    return order
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
 
@@ -3630,6 +3668,14 @@ def main(argv=None) -> int:
         help=(
             "range only: JSON list of eight hex colors from bass to treble "
             f"(default: {','.join(DEFAULT_AUDIO_COLOR_RANGE)})"
+        ),
+    )
+    parser.add_argument(
+        "--react-range-order",
+        default=None,
+        help=(
+            "range only: JSON list of bulb IPs in physical order; omitted "
+            "uses the --lights order"
         ),
     )
     parser.add_argument(
@@ -3850,6 +3896,14 @@ def main(argv=None) -> int:
             return 1
         for ip in lights:
             print(f"  found {ip}", file=sys.stderr)
+
+    if args.react_color_mode == "range":
+        try:
+            args.react_range_order = parse_range_order(args.react_range_order, lights)
+        except ValueError as error:
+            parser.error(f"--react-range-order: {error}")
+    else:
+        args.react_range_order = None
 
     if args.zones:
         requested = split_list(args.zones)

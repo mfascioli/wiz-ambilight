@@ -352,6 +352,22 @@ def write_json(path: Path, payload) -> None:
 _IP_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
 
 
+def _valid_range_order(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _range_order_needs_migration(raw_lights) -> bool:
+    if not isinstance(raw_lights, dict) or not raw_lights:
+        return False
+    seen = set()
+    for entry in raw_lights.values():
+        value = entry.get("range_order") if isinstance(entry, dict) else None
+        if not _valid_range_order(value) or value in seen:
+            return True
+        seen.add(value)
+    return False
+
+
 def normalize_config(raw, core) -> dict:
     """Return a config that always has the expected shape and sane values."""
     raw = raw if isinstance(raw, dict) else {}
@@ -486,6 +502,7 @@ def normalize_config(raw, core) -> dict:
 
     lights = {}
     raw_lights = raw.get("lights") if isinstance(raw.get("lights"), dict) else {}
+    pending_lights = []
     for ip, entry in raw_lights.items():
         ip = str(ip).strip()
         if not _IP_RE.match(ip):
@@ -494,6 +511,25 @@ def normalize_config(raw, core) -> dict:
         zone = entry.get("zone") or ""
         if zone not in core.ZONE_NAMES:
             zone = ""
+        pending_lights.append((ip, entry, zone))
+
+    used_orders = {
+        entry.get("range_order")
+        for _ip, entry, _zone in pending_lights
+        if _valid_range_order(entry.get("range_order"))
+    }
+    next_order = max(used_orders, default=-1) + 1
+    assigned_orders = set()
+    for ip, entry, zone in pending_lights:
+        requested_order = entry.get("range_order")
+        if _valid_range_order(requested_order) and requested_order not in assigned_orders:
+            range_order = requested_order
+        else:
+            while next_order in assigned_orders:
+                next_order += 1
+            range_order = next_order
+            next_order += 1
+        assigned_orders.add(range_order)
         lights[ip] = {
             "name": "".join(ch for ch in str(entry.get("name") or "") if ch.isprintable())[:40],
             "enabled": bool(entry.get("enabled", True)),
@@ -501,6 +537,7 @@ def normalize_config(raw, core) -> dict:
             "model": str(entry.get("model") or "")[:40],
             "mac": re.sub(r"[^0-9a-f]", "", str(entry.get("mac") or "").lower())[:12],
             "firmware": str(entry.get("firmware") or "")[:20],
+            "range_order": range_order,
         }
     config["lights"] = lights
 
@@ -571,7 +608,12 @@ def normalize_config(raw, core) -> dict:
 
 
 def load_config(core) -> dict:
-    return normalize_config(read_json(config_path(), {}), core)
+    raw = read_json(config_path(), {})
+    clean = normalize_config(raw, core)
+    raw_lights = raw.get("lights") if isinstance(raw, dict) else None
+    if _range_order_needs_migration(raw_lights):
+        write_json(config_path(), clean)
+    return clean
 
 
 def save_config(config: dict, core) -> dict:
@@ -647,6 +689,14 @@ def merge_discovered(config: dict, found: dict) -> dict:
         if entry.get("mac"):
             by_mac[entry["mac"]] = ip
 
+    next_order = max(
+        (
+            entry.get("range_order", -1)
+            for entry in config["lights"].values()
+            if _valid_range_order(entry.get("range_order"))
+        ),
+        default=-1,
+    ) + 1
     for ip, info in found.items():
         mac = re.sub(r"[^0-9a-f]", "", str(info.get("mac") or "").lower())[:12]
         old_ip = by_mac.get(mac) if mac else None
@@ -663,8 +713,11 @@ def merge_discovered(config: dict, found: dict) -> dict:
                 "model": "",
                 "mac": "",
                 "firmware": "",
+                "range_order": next_order,
             },
         )
+        if entry.get("range_order") == next_order:
+            next_order += 1
         entry["model"] = str(info.get("model") or entry.get("model") or "")[:40]
         entry["firmware"] = str(info.get("firmware") or entry.get("firmware") or "")[:20]
         if mac:
@@ -683,6 +736,18 @@ def enabled_lights(config: dict):
         for ip, entry in config["lights"].items()
         if entry.get("enabled", True)
     ]
+
+
+def range_lights(config: dict):
+    """Enabled bulbs in the user-defined order used only by `range`."""
+    indexed = list(enumerate(enabled_lights(config)))
+    indexed.sort(
+        key=lambda item: (
+            item[1][1].get("range_order", item[0]),
+            item[0],
+        )
+    )
+    return [pair[0] for _index, pair in indexed]
 
 
 def effective_zones(config: dict, core):
@@ -766,6 +831,14 @@ def build_command(config: dict, core, demo: bool = False):
             config.get("react_color_range")
             or [color.lower() for color in core.DEFAULT_AUDIO_COLOR_RANGE],
             separators=(",", ":"),
+        ),
+        *(
+            [
+                "--react-range-order",
+                json.dumps(range_lights(config), separators=(",", ":")),
+            ]
+            if config.get("react_color_mode") == "range"
+            else []
         ),
         "--react-threshold",
         f"{config.get('react_threshold', -18.0):g}",
@@ -1258,7 +1331,7 @@ class Panel:
             self.config["colors"] = json.loads(json.dumps(DEMO_COLORS))
             self.scenes = normalize_scenes(DEMO_SCENES)
             self._prune_group_meta()
-            for ip, info in self.live.items():
+            for range_order, (ip, info) in enumerate(self.live.items()):
                 self.config["lights"][ip] = {
                     "name": info.get("name") or "",
                     "enabled": True,
@@ -1266,6 +1339,7 @@ class Panel:
                     "model": info.get("model") or "",
                     "mac": info.get("mac") or "",
                     "firmware": info.get("firmware") or "",
+                    "range_order": range_order,
                 }
 
     # -- discovery -------------------------------------------------------- #
@@ -1396,6 +1470,7 @@ class Panel:
                         "ip": ip,
                         "name": entry.get("name") or "",
                         "enabled": bool(entry.get("enabled", True)),
+                        "range_order": entry.get("range_order", 0),
                         "zone": entry.get("zone") or "",
                         "effective_zone": zones.get(ip, "all"),
                         "model": info.get("model") or entry.get("model") or "",
@@ -2009,6 +2084,23 @@ class Panel:
             for field in ("name", "enabled", "zone"):
                 if field in fields:
                     self.config["lights"][ip][field] = fields[field]
+            self._persist()
+        if self.session.running():
+            self.restart()
+        return self.snapshot()
+
+    def reorder_range(self, order) -> dict:
+        """Persist the complete range order without changing normal light order."""
+        if not isinstance(order, list):
+            raise ValueError("range order must be a list")
+        if any(not isinstance(ip, str) for ip in order):
+            raise ValueError("range order must contain bulb IP strings")
+        with self.lock:
+            known = set(self.config["lights"])
+            if len(order) != len(known) or set(order) != known:
+                raise ValueError("range order must contain every known bulb once")
+            for index, ip in enumerate(order):
+                self.config["lights"][ip]["range_order"] = index
             self._persist()
         if self.session.running():
             self.restart()
@@ -2905,6 +2997,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(
                     self.panel.set_light(str(payload.get("ip") or ""), payload)
                 )
+            elif path == "/api/range-order":
+                self._json(self.panel.reorder_range(payload.get("order")))
             elif path == "/api/light/delete":
                 self._json(self.panel.delete_light(str(payload.get("ip") or "")))
             elif path == "/api/group":

@@ -227,7 +227,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .light-row {
   width: 100%;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-columns: minmax(0, 1fr) auto auto auto auto;
   align-items: center; gap: 6px;
   min-height: 34px;
   padding: 3px 8px;
@@ -257,6 +257,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .light-row .meta { display: block; margin-top: 2px; font: 7px/1 var(--mono); color: var(--dim); letter-spacing: .04em; }
 .light-row .mini-meter { width: 4px; height: 18px; background: #0c0c0d; display: flex; align-items: flex-end; }
 .light-row .mini-meter i { width: 100%; height: 0%; background: var(--teal); opacity: .8; }
+.range-order { display: inline-flex; align-items: center; gap: 1px; color: var(--dim); font: 7px/1 var(--mono); }
+.range-order b { min-width: 10px; color: var(--amber); text-align: right; font-weight: 400; }
+.range-order button { width: 12px; height: 14px; padding: 0; border: 0; background: transparent; color: var(--muted); font: 9px/1 var(--mono); cursor: pointer; }
+.range-order button:hover:not(:disabled), .range-order button:focus-visible { color: var(--amber); }
+.range-order button:disabled { opacity: .25; cursor: default; }
 .light-row.nested { padding-left: 22px; }
 .group-row {
   width: 100%;
@@ -1489,11 +1494,11 @@ button.scene-cell.name:hover { color: var(--amber); }
 }
 .range-stop span {
   max-width: 100%;
-  font: 5.5px/1.1 var(--mono);
+  font: 5.5px/1 var(--mono);
   color: #a8a59d;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow: visible;
+  white-space: normal;
+  text-align: center;
 }
 
 /* ------------------------------------------------------------- group bus */
