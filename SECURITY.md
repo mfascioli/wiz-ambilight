@@ -16,8 +16,9 @@ Three pieces run as you, none of them as root:
 | the web panel (`webui.py`) | a normal process | `127.0.0.1` only; spawns the sync as a child |
 
 The only persistent install is `--install-script`, which **copies** the Lua
-file into mpv's scripts folder (`~/.config/mpv/scripts/`), so it loads on every
-mpv start. Nothing downloads code, and no installer fetches anything at all.
+file into mpv's scripts folder (`~/.config/mpv/scripts/`, or
+`%APPDATA%\mpv\scripts` on Windows), so it loads on every mpv start. Nothing
+downloads code, and no installer fetches anything at all.
 
 ## What the code touches
 
@@ -149,8 +150,8 @@ What has **not** been done:
 - no fuzzing of the UDP parsers or of the panel's JSON bodies;
 - no test against a physical sensor or ESP32: the bridge, the parser and the
   Auto Lux fallback are covered by unit tests, the sketch is not;
-- no test on Windows, where the Lua install path, process inspection and file
-  picker still need native implementations — see the roadmap in the
+- no test on Windows, where process inspection and the file picker still need
+  native implementations — see the roadmap in the
   [README](README.md#-roadmap).
 
 ## Limits

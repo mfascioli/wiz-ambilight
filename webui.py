@@ -1492,18 +1492,11 @@ class Panel:
             return rows
 
     def lua_status(self) -> dict:
-        destination = self.core.installed_script_path()
-        installed = destination.exists()
-        stale = False
-        if installed:
-            try:
-                stale = destination.read_bytes() != self.core.LUA_SCRIPT.read_bytes()
-            except OSError:
-                stale = False
+        installed, stale = self.core.lua_script_status()
         return {
             "installed": installed,
             "stale": stale,
-            "path": str(destination),
+            "path": str(self.core.installed_script_path()),
         }
 
     def meter(self) -> dict:

@@ -83,7 +83,7 @@ involved.
 | --- | --- | --- |
 | Linux | Supported | All features, including the CPU/RAM lanes of the chart. |
 | macOS | Supported | Process checks use `ps`; the CPU/RAM lanes need `/proc`, so the chart shows the UDP lane only. |
-| Windows | Not yet | Lua install path, process inspection, file picker and a CI runner are still missing; the shared runtime directory is implemented. See [Roadmap](#-roadmap). |
+| Windows | Not yet | Process inspection, the file picker and a CI runner are still missing; the shared runtime directory and the Lua install path are implemented. See [Roadmap](#-roadmap). |
 
 ## 🚀 Getting Started
 
@@ -766,7 +766,7 @@ created with the permissions described in
 | --- | --- |
 | `WIZ_LIGHTS` / `WIZ_LIGHT_IPS` | Default bulb list when `--lights` is absent. |
 | `XDG_RUNTIME_DIR` | Where `state*.json`, `stats-*.json`, `mix.json`, `control.json`, `gui-daemon.json` and the optional `lux.json` live. Without it, Windows uses `%LOCALAPPDATA%/wiz-ambilight`; Linux/macOS use `/tmp/wiz-ambilight`. |
-| `XDG_CONFIG_HOME` | Base for `wiz-ambilight/lights.json` and `scenes.json`. Without it, Windows uses `%APPDATA%`; Linux/macOS use `~/.config`. The Windows Lua install destination remains future work. |
+| `XDG_CONFIG_HOME` | Base for `wiz-ambilight/lights.json` and `scenes.json`. Without it, Windows uses `%APPDATA%`; Linux/macOS use `~/.config`. The Lua script installs under the platform mpv scripts directory: `$XDG_CONFIG_HOME/mpv/scripts` (or `~/.config/mpv/scripts`) on Linux/macOS, `%APPDATA%\mpv\scripts` on Windows. |
 | `WIZ_AMBILIGHT_GUI_CONFIG` | Path to `lights.json`. |
 | `WIZ_AMBILIGHT_SCENES_CONFIG` | Path to `scenes.json`. |
 
@@ -828,10 +828,9 @@ contract is in [`docs/design.md`](docs/design.md).
 
 Four pieces are known to be missing, in the order they matter:
 
-1. **Windows.** `%APPDATA%\mpv\scripts` for `--install-script`, a cmdline
-   source for PID adoption, a file picker that exists there, and a
-   `windows-latest` job in CI. The shared Python/Lua runtime resolver is now
-   in place.
+1. **Windows.** A cmdline source for PID adoption, a file picker that exists
+   there, and a `windows-latest` job in CI. The shared Python/Lua runtime
+   resolver and the Windows Lua install path are now in place.
 2. **Measured transport.** A diagnostic run that records packets sent,
    replies, latency and drops per bulb. "Fire and forget" is fine until a
    datagram is lost; the numbers decide whether re-sending with backoff and

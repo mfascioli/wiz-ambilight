@@ -36,7 +36,7 @@ from `--style`; the style table is in the [README](../README.md#-styles).
 | `--no-browser` | off | flag | With `--gui`: do not open a browser. |
 | `--demo` | off | flag | With `--gui`: fake bulbs, never send UDP. |
 | `--attach` | off | flag | Follow a running mpv (needs the installed Lua script). |
-| `--install-script` | off | flag | Copy `lua/wiz_ambilight.lua` into mpv's scripts folder. |
+| `--install-script` | off | flag | Copy `lua/wiz_ambilight.lua` into mpv's scripts folder (`~/.config/mpv/scripts` or `%APPDATA%\mpv\scripts`). |
 | `--force` | off | flag | With `--install-script`: replace a different existing copy. |
 | `--discover` | off | flag | List bulbs and exit. |
 | `--json` | off | flag | With `--discover`: machine-readable output. |
@@ -209,7 +209,8 @@ instead.
 
 Attach follows an mpv you started yourself, so mpv has to load the script at
 startup. That is the only install this project needs, and it is a one-time
-copy into mpv's scripts folder:
+copy into mpv's scripts folder (`~/.config/mpv/scripts` on Linux/macOS,
+`%APPDATA%\mpv\scripts` on Windows):
 
 ```bash
 ./mpv_ambilight.py --install-script

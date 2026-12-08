@@ -55,6 +55,8 @@ from collections import deque
 from pathlib import Path
 
 from paths import PathResolutionError
+from paths import is_windows as shared_is_windows
+from paths import mpv_scripts_dir as shared_mpv_scripts_dir
 from paths import runtime_dir as shared_runtime_dir
 
 VERSION = "1.13.0"
@@ -2770,8 +2772,19 @@ def clear_state(path: Path) -> None:
 
 
 def installed_script_path() -> Path:
-    config_home = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(config_home) / "mpv" / "scripts" / f"{SCRIPT_NAME}.lua"
+    return shared_mpv_scripts_dir() / f"{SCRIPT_NAME}.lua"
+
+
+def lua_script_status() -> tuple[bool, bool]:
+    """Return (installed, stale) for the per-user mpv script."""
+    destination = installed_script_path()
+    if not destination.exists():
+        return False, False
+    try:
+        stale = destination.read_bytes() != LUA_SCRIPT.read_bytes()
+    except OSError:
+        stale = False
+    return True, stale
 
 
 # --------------------------------------------------------------------------- #
@@ -3085,6 +3098,23 @@ def build_mpv_command(args, media, lua_link: Path, mpv_extra):
     return command
 
 
+def materialize_launcher_script(link: Path) -> None:
+    """Create the unique per-run script mpv loads for Launch mode.
+
+    POSIX uses a symlink so the checkout stays the single source of truth.
+    Windows commonly requires Developer Mode or elevation for symlinks, so it
+    gets a copy with the same unique name instead. The copy keeps
+    ``mp.get_script_name()`` equal to the launcher stem, which is what lets the
+    Lua script ignore the globally installed copy.
+    """
+    if link.is_symlink() or link.exists():
+        link.unlink()
+    if shared_is_windows():
+        shutil.copyfile(LUA_SCRIPT, link)
+    else:
+        link.symlink_to(LUA_SCRIPT)
+
+
 def run_launcher(args, lights, zone_names, mpv_extra):
     pid = os.getpid()
     runtime = runtime_dir()
@@ -3093,9 +3123,14 @@ def run_launcher(args, lights, zone_names, mpv_extra):
 
     try:
         state_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if link.is_symlink() or link.exists():
-            link.unlink()
-        link.symlink_to(LUA_SCRIPT)
+        try:
+            materialize_launcher_script(link)
+        except OSError as exc:
+            print(
+                f"error: cannot prepare the Lua script at {link}: {exc}",
+                file=sys.stderr,
+            )
+            return 1
 
         config = {
             "path": str(state_path),
@@ -3216,10 +3251,7 @@ def run_attach(args, lights, zone_names):
             file=sys.stderr,
         )
     else:
-        try:
-            stale = installed_script_path().read_bytes() != LUA_SCRIPT.read_bytes()
-        except OSError:
-            stale = False
+        _, stale = lua_script_status()
         if stale:
             print(
                 "warning: the installed Lua script differs from this checkout.",
@@ -3411,7 +3443,14 @@ def install_lua_script(force: bool) -> int:
         print(f"error: missing {LUA_SCRIPT}", file=sys.stderr)
         return 1
     destination = installed_script_path()
-    destination.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(
+            f"error: cannot create {destination.parent}: {exc}",
+            file=sys.stderr,
+        )
+        return 1
     if destination.is_symlink() or destination.exists():
         try:
             same = destination.read_bytes() == LUA_SCRIPT.read_bytes()
@@ -3426,10 +3465,21 @@ def install_lua_script(force: bool) -> int:
                 file=sys.stderr,
             )
             return 1
-        destination.unlink()
     # Copy instead of symlinking: the mpv scripts folder should keep working
-    # even if this checkout is moved or deleted later.
-    shutil.copyfile(LUA_SCRIPT, destination)
+    # even if this checkout is moved or deleted later. Write beside the
+    # destination and replace it in one step so a failed copy cannot leave a
+    # truncated script behind.
+    tmp = destination.with_name(f".{destination.name}.{os.getpid()}.tmp")
+    try:
+        shutil.copyfile(LUA_SCRIPT, tmp)
+        os.replace(tmp, destination)
+    except OSError as exc:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        print(f"error: cannot write {destination}: {exc}", file=sys.stderr)
+        return 1
     print(f"installed: {destination} (copy of {LUA_SCRIPT})")
     print("restart mpv for it to load the script.")
     return 0

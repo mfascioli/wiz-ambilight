@@ -141,6 +141,42 @@ local S = {
     ready_at = 0,
 }
 
+-- Windows' C runtime rename() refuses to replace an existing file, which
+-- would make every update after the first one fail. POSIX keeps the single
+-- atomic rename. On Windows we move the previous file aside, install the new
+-- one, and restore the old file if that fails: readers never see a partial
+-- document and a failed update leaves the last valid state in place. Strict
+-- atomic replacement would need MoveFileEx/ReplaceFile, which stock Lua does
+-- not expose; the brief gap is the price of supporting every mpv build.
+local function replace_file(tmp, path)
+    -- POSIX: one rename swaps the destination atomically.
+    if PATH_SEPARATOR ~= "\\" then
+        return os.rename(tmp, path) ~= nil
+    end
+    -- Windows: rename() cannot replace an existing file, so move the previous
+    -- document aside and roll back if the new one cannot be installed.
+    local info = utils.file_info(path)
+    if not info or not info.is_file then
+        -- Nothing to preserve yet: a single rename is enough.
+        if not os.rename(tmp, path) then
+            return false
+        end
+        os.remove(path .. ".bak") -- stale backup from an earlier attempt
+        return true
+    end
+    local backup = path .. ".bak"
+    os.remove(backup)
+    if not os.rename(path, backup) then
+        return false
+    end
+    if not os.rename(tmp, path) then
+        os.rename(backup, path) -- put the last valid state back
+        return false
+    end
+    os.remove(backup)
+    return true
+end
+
 local function write_json(path, text)
     if not path then
         return false
@@ -151,12 +187,12 @@ local function write_json(path, text)
         return false
     end
     local ok = f:write(text)
-    f:close()
-    if not ok then
+    local closed = f:close()
+    if not ok or not closed then
         os.remove(tmp)
         return false
     end
-    if not os.rename(tmp, path) then
+    if not replace_file(tmp, path) then
         os.remove(tmp)
         return false
     end

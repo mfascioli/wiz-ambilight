@@ -40,17 +40,25 @@ def _windows_home() -> Path:
     )
 
 
-def config_dir() -> Path:
-    """Return the application configuration directory without creating it."""
+def config_home() -> Path:
+    """Return the platform base for user configuration without the app name."""
     override = _env("XDG_CONFIG_HOME")
     if override:
-        base = Path(override)
-    elif is_windows():
+        return Path(override)
+    if is_windows():
         appdata = _env("APPDATA")
-        base = Path(appdata) if appdata else _windows_home() / "AppData" / "Roaming"
-    else:
-        base = Path.home() / ".config"
-    return base / APP_NAME
+        return Path(appdata) if appdata else _windows_home() / "AppData" / "Roaming"
+    return Path.home() / ".config"
+
+
+def config_dir() -> Path:
+    """Return the application configuration directory without creating it."""
+    return config_home() / APP_NAME
+
+
+def mpv_scripts_dir() -> Path:
+    """Return mpv's per-user scripts directory without creating it."""
+    return config_home() / "mpv" / "scripts"
 
 
 def runtime_dir() -> Path:

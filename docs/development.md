@@ -47,7 +47,7 @@ without loading the server for normal playback.
 | `$XDG_RUNTIME_DIR/wiz-ambilight/gui-daemon.json` | panel | the sync PID it started, for adoption |
 | platform config directory `/wiz-ambilight/lights.json` | panel | bulbs, names, zones, groups, saved colors |
 | platform config directory `/wiz-ambilight/scenes.json` | panel | saved looks |
-| mpv's platform scripts directory | panel **Install Lua** / `--install-script` | a copy of the Lua script for attach mode; the Windows destination remains future work |
+| mpv's scripts directory (`~/.config/mpv/scripts` or `%APPDATA%\mpv\scripts`) | panel **Install Lua** / `--install-script` | a copy of the Lua script for attach mode |
 
 The platform config directory is `~/.config` on Linux/macOS and `%APPDATA%` on
 Windows. The runtime directory is `0700`; the config files and `mix.json` are written
@@ -57,6 +57,21 @@ and macOS. The Python application creates the directory before starting mpv.
 Direct use of the installed Lua script with only `--script-opts` still requires
 its output directory to exist; the script reports an error instead of invoking
 a shell to create it.
+
+Launch mode passes mpv a uniquely named script so only that instance reacts to
+the launcher environment. POSIX creates a symlink named
+`wiz_ambilight_run_<pid>.lua`; Windows copies the file to the same name because
+symlink creation commonly needs Developer Mode or elevation. Both are removed
+on normal exit and on startup failure.
+
+Lua writes its state through a sibling `.tmp` file. POSIX replaces the
+destination with a single atomic `os.rename`. Windows cannot replace an
+existing file with `os.rename`, so it moves the previous file to `.bak`,
+installs the new one, and restores the backup if the second rename fails.
+Readers never see partial JSON and a failed update leaves the last valid state
+in place; the brief interval without the destination is the limit of stock Lua.
+Strict atomic replacement would need `MoveFileEx`/`ReplaceFile`, which is not
+exposed by the Lua 5.1/5.2/LuaJIT runtime mpv embeds.
 
 ## Mix bus
 
