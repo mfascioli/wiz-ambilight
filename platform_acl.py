@@ -282,17 +282,6 @@ def _load_apis():
         ctypes.c_void_p,
     ]
     advapi32.SetFileSecurityW.restype = wintypes.BOOL
-    advapi32.ConvertStringSidToSidW.argtypes = [
-        wintypes.LPCWSTR,
-        ctypes.POINTER(ctypes.c_void_p),
-    ]
-    advapi32.ConvertStringSidToSidW.restype = wintypes.BOOL
-    advapi32.CheckTokenMembership.argtypes = [
-        wintypes.HANDLE,
-        ctypes.c_void_p,
-        ctypes.POINTER(wintypes.BOOL),
-    ]
-    advapi32.CheckTokenMembership.restype = wintypes.BOOL
     advapi32.GetAclInformation.argtypes = [
         ctypes.c_void_p,
         ctypes.c_void_p,
@@ -411,28 +400,49 @@ def _current_user_sid_cached() -> str:
 
 @functools.lru_cache(maxsize=1)
 def _user_is_administrator() -> bool:
-    """True when the current token is an (enabled) Administrators member."""
+    """True when the current account belongs to Administrators.
+
+    The token's group list is scanned directly rather than using
+    CheckTokenMembership: on a UAC-filtered token (the common case for
+    CI runners and elevated shells) Administrators is present but
+    deny-only, so membership-by-enabled-group reports False even
+    though the account is an administrator — which is the fact the
+    ownership check needs.
+    """
     kernel32, advapi32 = _load_apis()
     token = wintypes.HANDLE()
     if not advapi32.OpenProcessToken(
         kernel32.GetCurrentProcess(), TOKEN_QUERY, ctypes.byref(token)
     ):
         return False
-    sid = ctypes.c_void_p()
     try:
-        if not advapi32.ConvertStringSidToSidW(
-            ADMINISTRATORS_SID, ctypes.byref(sid)
+        size = wintypes.DWORD()
+        advapi32.GetTokenInformation(token, 2, None, 0, ctypes.byref(size))  # TokenGroups
+        if ctypes.get_last_error() != ERROR_INSUFFICIENT_BUFFER or size.value == 0:
+            return False
+        buffer = ctypes.create_string_buffer(size.value)
+        if not advapi32.GetTokenInformation(
+            token, 2, buffer, size, ctypes.byref(size)
         ):
             return False
-        member = wintypes.BOOL()
-        if not advapi32.CheckTokenMembership(
-            token, sid, ctypes.byref(member)
-        ):
+        count = int.from_bytes(buffer.raw[0:4], "little")
+        if count == 0 or count > 4096:
             return False
-        return bool(member.value)
+        pointer_size = ctypes.sizeof(ctypes.c_void_p)
+        header_size = 8 if pointer_size == 8 else 4
+        entry_size = 16 if pointer_size == 8 else 8
+        raw = buffer.raw
+        for index in range(count):
+            offset = header_size + index * entry_size
+            if offset + pointer_size > len(raw):
+                return False
+            sid_ptr = int.from_bytes(raw[offset : offset + pointer_size], "little")
+            if sid_ptr and _sid_to_string(sid_ptr) == ADMINISTRATORS_SID:
+                return True
+        return False
+    except (OSError, ctypes.ArgumentError):
+        return False
     finally:
-        if sid:
-            kernel32.LocalFree(sid)
         kernel32.CloseHandle(token)
 
 

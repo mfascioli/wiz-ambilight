@@ -1794,6 +1794,15 @@ def _linear_to_srgb(value: float) -> float:
     return (1.055 * value ** (1.0 / 2.4) - 0.055) * 255.0
 
 
+if hasattr(math, "cbrt"):
+    _cube_root = math.cbrt
+else:
+
+    def _cube_root(value):
+        # math.cbrt arrived in 3.11; the supported floor is 3.9.
+        return math.copysign(abs(value) ** (1.0 / 3.0), value) if value else 0.0
+
+
 def rgb_to_oklab(rgb):
     """Convert an sRGB triplet to OKLab for perceptually even blends.
 
@@ -1806,7 +1815,7 @@ def rgb_to_oklab(rgb):
     l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b
     m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b
     s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b
-    l_, m_, s_ = (math.cbrt(value) for value in (l, m, s))
+    l_, m_, s_ = (_cube_root(value) for value in (l, m, s))
     return (
         0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
         1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
