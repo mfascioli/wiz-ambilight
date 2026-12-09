@@ -833,9 +833,10 @@ Four pieces, in the order they matter:
 1. **Windows (beta).** The cmdline source for PID adoption, the native file
    picker and the `windows-latest` CI legs are now in place, on top of the
    shared Python/Lua runtime resolver, the Lua install path and DACL-based
-   private files. Still pending verification: the macOS 3.11 CI leg, a full
-   suite run on CachyOS, a real-mpv end-to-end run, the picker driven
-   interactively, and a `--diagnose` run against physical bulbs — see
+   private files. The full suite ran green on CachyOS on 2026-12-09; still
+   pending verification: the macOS 3.11 CI leg, a real-mpv end-to-end run,
+   the picker driven interactively, and a `--diagnose` run against physical
+   bulbs — see
    [Pending cross-platform validation](docs/development.md#pending-cross-platform-validation).
 2. **Measured transport.** `--diagnose` records packets sent, replies,
    latency and drops per bulb. "Fire and forget" is fine until a datagram is

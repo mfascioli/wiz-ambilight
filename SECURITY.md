@@ -217,11 +217,13 @@ What has **not** been done:
 - no fuzzing of the UDP parsers or of the panel's JSON bodies;
 - no test against a physical sensor or ESP32: the bridge, the parser and the
   Auto Lux fallback are covered by unit tests, the sketch is not;
+- the full suite on the maintainer's CachyOS machine ran green on
+  2026-12-09 (505 tests, 29 skipped, Python 3.14.10; `py_compile`, the Lua
+  loadfile check and `node --check web/app.js` also pass);
 - pending cross-platform validations, recorded as not yet verified: the
-  full suite on the maintainer's CachyOS machine, the macOS 3.11 CI leg
-  (queued at the time of writing), a real-mpv end-to-end run on Windows,
-  the native file picker driven interactively, and a `--diagnose` run
-  against physical bulbs.
+  macOS 3.11 CI leg (queued at the time of writing), a real-mpv end-to-end
+  run on Windows, the native file picker driven interactively, and a
+  `--diagnose` run against physical bulbs.
 
 ### Release scans
 

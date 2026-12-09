@@ -631,13 +631,14 @@ DACLs through `platform_acl`.
 
 ### Pending cross-platform validation
 
-Recorded 2026-12-09; none of these is done yet:
+Recorded 2026-12-09. Done since: the full suite on a CachyOS machine
+(`git pull --ff-only origin main`, then `python3 -m unittest discover -s
+tests`) ran green on the maintainer's machine at `6669e51` on 2026-12-09 —
+505 tests, OK, 29 skipped, Python 3.14.10. Still pending:
 
 - the macOS 3.11 CI leg (still queued in run #69 at the time of writing;
   every other leg — Ubuntu 3.9/3.11/3.13, Windows 3.11/3.13, macOS 3.13 —
   is green);
-- the full suite on a CachyOS machine (`git pull --ff-only origin main`,
-  then `python3 -m unittest discover -s tests`);
 - a Windows end-to-end run against a real mpv (launch and attach);
 - the native Windows file picker driven interactively;
 - a `--diagnose` run against physical bulbs, before any re-send/backoff
