@@ -33,19 +33,25 @@ SPEC.loader.exec_module(bridge)
 
 FAKE_SID = "S-1-5-21-1-2-3-9999"
 
-_advapi = ctypes.WinDLL("advapi32", use_last_error=True)
-_kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-_advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
-    wintypes.LPCWSTR,
-    wintypes.DWORD,
-    ctypes.POINTER(ctypes.c_void_p),
-    ctypes.POINTER(wintypes.DWORD),
-]
-_advapi.SetFileSecurityW.argtypes = [
-    wintypes.LPCWSTR,
-    wintypes.DWORD,
-    ctypes.c_void_p,
-]
+if os.name == "nt":
+    _advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    _advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    _advapi.SetFileSecurityW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+    ]
+else:
+    # The test classes below skip off Windows, but this module must still
+    # import cleanly there (ctypes.WinDLL does not exist on POSIX).
+    _advapi = None
+    _kernel = None
 
 
 def set_sddl(path, sddl):
@@ -91,7 +97,10 @@ class PrivateDaclAsserts(unittest.TestCase):
         info = acl.verify_private_dacl(path, is_directory=is_directory)
         sids = {entry.sid for entry in info.entries}
         self.assertTrue(sids.isdisjoint(acl.BROAD_SIDS), sids)
-        self.assertEqual(info.owner_sid, acl.current_user_sid())
+        self.assertTrue(
+            acl.is_current_user_owner(info.owner_sid),
+            f"unexpected owner {info.owner_sid}",
+        )
         # Directory ACEs must inherit to objects created inside.
         if is_directory:
             for entry in info.entries:
@@ -149,6 +158,20 @@ class AppDirectoryTests(PrivateDaclAsserts):
                 with self.assertRaises(PermissionError):
                     acl.ensure_app_directory(directory)
             self.assertEqual(snapshot(directory), before)
+
+    def test_administrators_group_ownership_counts_only_for_admins(self):
+        # CI runners stamp new files with the Administrators group as
+        # owner; that is the current user's own ownership only when the
+        # user really is an administrator.
+        user = acl.current_user_sid()
+        with mock.patch.object(acl, "_user_is_administrator", return_value=True):
+            self.assertTrue(acl.is_current_user_owner(user))
+            self.assertTrue(acl.is_current_user_owner(acl.ADMINISTRATORS_SID))
+            self.assertFalse(acl.is_current_user_owner(FAKE_SID))
+        with mock.patch.object(acl, "_user_is_administrator", return_value=False):
+            self.assertFalse(acl.is_current_user_owner(acl.ADMINISTRATORS_SID))
+            self.assertTrue(acl.is_current_user_owner(user))
+        self.assertFalse(acl.is_current_user_owner(None))
 
     def test_refuses_file_owned_by_another_account(self):
         with tempfile.TemporaryDirectory() as tmp:

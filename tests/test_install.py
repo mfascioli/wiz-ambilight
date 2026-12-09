@@ -68,7 +68,9 @@ class MpvScriptsPathTests(unittest.TestCase):
         ), mock.patch.object(paths, "is_windows", return_value=True):
             self.assertEqual(
                 m.installed_script_path(),
-                Path(r"C:\Users\tester\AppData\Roaming")
+                Path(r"C:\Users\tester")
+                / "AppData"
+                / "Roaming"
                 / "mpv"
                 / "scripts"
                 / "wiz_ambilight.lua",

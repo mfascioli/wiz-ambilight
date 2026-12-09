@@ -112,7 +112,7 @@ class PathContractTests(unittest.TestCase):
         os.environ["HOMEPATH"] = r"\Users\tester"
         self.assertEqual(
             paths.runtime_dir(),
-            Path(r"C:\Users\tester\AppData\Local") / "wiz-ambilight",
+            Path(r"C:\Users\tester") / "AppData" / "Local" / "wiz-ambilight",
         )
 
     def test_windows_home_failure_is_explicit(self):

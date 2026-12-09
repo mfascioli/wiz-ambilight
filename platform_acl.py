@@ -19,7 +19,12 @@ localised and ambiguous):
 - Directory ACEs carry object+container inheritance; file ACEs do not
   inherit anything.
 - The owner and SACL are never changed, and no privilege is requested,
-  so securing a file never needs elevation.
+  so securing a file never needs elevation. One ownership nuance: some
+  environments (GitHub's windows-latest runners, for example) stamp new
+  objects with the Administrators group as owner instead of the user
+  SID. That is accepted as the current user's own ownership only when
+  the user actually is an administrator; a foreign account's files are
+  still refused.
 
 Failures are raised as :class:`PlatformAclError` (an ``OSError`` carrying
 the Windows error code) or ``PermissionError``. A failed ACL operation
@@ -277,6 +282,17 @@ def _load_apis():
         ctypes.c_void_p,
     ]
     advapi32.SetFileSecurityW.restype = wintypes.BOOL
+    advapi32.ConvertStringSidToSidW.argtypes = [
+        wintypes.LPCWSTR,
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    advapi32.ConvertStringSidToSidW.restype = wintypes.BOOL
+    advapi32.CheckTokenMembership.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_void_p,
+        ctypes.POINTER(wintypes.BOOL),
+    ]
+    advapi32.CheckTokenMembership.restype = wintypes.BOOL
     advapi32.GetAclInformation.argtypes = [
         ctypes.c_void_p,
         ctypes.c_void_p,
@@ -391,6 +407,49 @@ def _current_user_sid_cached() -> str:
         return _sid_to_string(sid_ptr)
     finally:
         kernel32.CloseHandle(token)
+
+
+@functools.lru_cache(maxsize=1)
+def _user_is_administrator() -> bool:
+    """True when the current token is an (enabled) Administrators member."""
+    kernel32, advapi32 = _load_apis()
+    token = wintypes.HANDLE()
+    if not advapi32.OpenProcessToken(
+        kernel32.GetCurrentProcess(), TOKEN_QUERY, ctypes.byref(token)
+    ):
+        return False
+    sid = ctypes.c_void_p()
+    try:
+        if not advapi32.ConvertStringSidToSidW(
+            ADMINISTRATORS_SID, ctypes.byref(sid)
+        ):
+            return False
+        member = wintypes.BOOL()
+        if not advapi32.CheckTokenMembership(
+            token, sid, ctypes.byref(member)
+        ):
+            return False
+        return bool(member.value)
+    finally:
+        if sid:
+            kernel32.LocalFree(sid)
+        kernel32.CloseHandle(token)
+
+
+def is_current_user_owner(owner_sid) -> bool:
+    """True when *owner_sid* is the current user's own ownership.
+
+    That is normally the user SID from the token. Some environments
+    (notably CI runners whose account is a local administrator) stamp
+    new objects with the Administrators group as owner instead; that
+    counts as the user's own ownership only when the user actually is
+    an administrator, never for a foreign account.
+    """
+    if owner_sid is None:
+        return False
+    if owner_sid == current_user_sid():
+        return True
+    return owner_sid == ADMINISTRATORS_SID and _user_is_administrator()
 
 
 def _directory_sddl(user_sid: str) -> str:
@@ -572,7 +631,7 @@ def _effective_sid(entry: AceInfo, info: DaclInfo, user_sid: str) -> Optional[st
     When the owner is the current user that ACE *is* the user's entry
     for verification purposes; this module still never creates one.
     """
-    if entry.sid == OWNER_RIGHTS_SID and info.owner_sid == user_sid:
+    if entry.sid == OWNER_RIGHTS_SID and is_current_user_owner(info.owner_sid):
         return user_sid
     return entry.sid
 
@@ -645,7 +704,7 @@ def verify_private_dacl(path, *, is_directory: bool = False) -> DaclInfo:
         require_inheritable=is_directory,
         require_user_write=True,
     )
-    if info.owner_sid != current_user_sid():
+    if not is_current_user_owner(info.owner_sid):
         problems.append(f"owned by {info.owner_sid}, not by the current user")
     if problems:
         raise PlatformAclError(
@@ -732,8 +791,7 @@ def _apply_sddl(path: Path, sddl: str) -> None:
 
 
 def _check_owner(path: Path, info: DaclInfo) -> None:
-    user_sid = current_user_sid()
-    if info.owner_sid != user_sid:
+    if not is_current_user_owner(info.owner_sid):
         raise PermissionError(
             f"{path} is owned by {info.owner_sid or 'an unknown account'}, "
             f"not by the current user; refusing to change its ACL "
@@ -1006,6 +1064,7 @@ __all__ = [
     "CONFIG_FILE_NAMES",
     "RUNTIME_FILE_PATTERNS",
     "current_user_sid",
+    "is_current_user_owner",
     "ensure_app_directory",
     "ensure_directory_for_write",
     "secure_existing_file",
