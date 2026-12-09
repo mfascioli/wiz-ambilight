@@ -313,6 +313,39 @@ class SendCommandTests(unittest.TestCase):
         )
         self.assertEqual(replies, {})
 
+    def test_windows_udp_reset_counts_as_no_reply_not_an_error(self):
+        # Windows raises ConnectionResetError (WinError 10054) from
+        # recvfrom when an ICMP port-unreachable comes back. It must be
+        # treated like a missing reply and collection must continue.
+        reply = json.dumps({"id": 1, "result": {"success": True}}).encode()
+
+        class FakeSocket:
+            def __init__(self):
+                self.calls = 0
+
+            def settimeout(self, _value):
+                pass
+
+            def sendto(self, _data, _addr):
+                pass
+
+            def recvfrom(self, _size):
+                self.calls += 1
+                if self.calls == 1:
+                    raise ConnectionResetError(10054, "connection reset")
+                if self.calls == 2:
+                    return reply, ("127.0.0.1", 38899)
+                raise socket.timeout()
+
+            def close(self):
+                pass
+
+        with mock.patch.object(m.socket, "socket", return_value=FakeSocket()):
+            replies = m.send_commands(
+                [("127.0.0.1", "setPilot", {"r": 1})], timeout=0.5
+            )
+        self.assertEqual(replies, {"127.0.0.1": {"success": True}})
+
 
 class DiscoveryTargetTests(unittest.TestCase):
     def test_broadcast_targets_include_global_and_subnet(self):

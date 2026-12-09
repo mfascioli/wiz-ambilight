@@ -382,7 +382,10 @@ def discover_lights(timeout: float = 2.2, deep: bool = False) -> dict:
             sock.settimeout(max(0.02, wait_until - now))
             try:
                 data, addr = sock.recvfrom(4096)
-            except socket.timeout:
+            except (socket.timeout, ConnectionResetError, ConnectionAbortedError):
+                # Windows reports an ICMP port-unreachable from a probed
+                # host as a reset on recvfrom; there is simply no reply
+                # to collect from that probe.
                 continue
             try:
                 message = json.loads(data)
@@ -420,6 +423,8 @@ def query_lights(ips, method: str = "getSystemConfig", timeout: float = 0.7) -> 
                 data, addr = sock.recvfrom(8192)
             except socket.timeout:
                 break
+            except (ConnectionResetError, ConnectionAbortedError):
+                continue
             try:
                 message = json.loads(data)
             except ValueError:
@@ -460,6 +465,10 @@ def send_commands(commands, timeout: float = 0.7, port: int = DEFAULT_PORT) -> d
                 data, addr = sock.recvfrom(8192)
             except socket.timeout:
                 break
+            except (ConnectionResetError, ConnectionAbortedError):
+                # Windows surfaces ICMP port-unreachable (WinError
+                # 10054) as a reset here; the bulb simply did not reply.
+                continue
             try:
                 message = json.loads(data)
             except ValueError:
