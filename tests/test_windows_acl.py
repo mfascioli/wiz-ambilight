@@ -152,9 +152,12 @@ class AppDirectoryTests(PrivateDaclAsserts):
         with tempfile.TemporaryDirectory() as tmp:
             directory = acl.ensure_app_directory(Path(tmp) / "wiz-ambilight")
             before = snapshot(directory)
+            # Simulate a foreign owner: neither the (patched) user SID nor
+            # Administrators-with-membership may match the real owner,
+            # which may be either depending on the host.
             with mock.patch.object(
                 acl, "current_user_sid", return_value=FAKE_SID
-            ):
+            ), mock.patch.object(acl, "_user_is_administrator", return_value=False):
                 with self.assertRaises(PermissionError):
                     acl.ensure_app_directory(directory)
             self.assertEqual(snapshot(directory), before)
@@ -180,7 +183,7 @@ class AppDirectoryTests(PrivateDaclAsserts):
             before = snapshot(file_path)
             with mock.patch.object(
                 acl, "current_user_sid", return_value=FAKE_SID
-            ):
+            ), mock.patch.object(acl, "_user_is_administrator", return_value=False):
                 with self.assertRaises(PermissionError):
                     acl.secure_existing_file(file_path)
             self.assertEqual(snapshot(file_path), before)
