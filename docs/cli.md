@@ -39,7 +39,9 @@ from `--style`; the style table is in the [README](../README.md#-styles).
 | `--install-script` | off | flag | Copy `lua/wiz_ambilight.lua` into mpv's scripts folder (`~/.config/mpv/scripts` or `%APPDATA%\mpv\scripts`). |
 | `--force` | off | flag | With `--install-script`: replace a different existing copy. |
 | `--discover` | off | flag | List bulbs and exit. |
-| `--json` | off | flag | With `--discover`: machine-readable output. |
+| `--diagnose` | off | flag | Measure replies, drops and latency per bulb with read-only `getPilot` probes, then exit. Exit status 1 when any bulb stays silent. |
+| `--diagnose-count` | `5` | integer 1–100 | Probes per bulb for `--diagnose`. |
+| `--json` | off | flag | With `--discover` or `--diagnose`: machine-readable output. |
 | `--set` | off | flag | Send direct controls and exit; no mpv needed. |
 
 ### Bulbs, layouts and zones
@@ -179,6 +181,23 @@ It prints each bulb's IP, model, firmware and state:
 `--discover --json` gives the same data in machine-readable form. WiZ does not
 expose the name you assigned in the app over the local UDP API, so the tool
 identifies bulbs by IP and MAC; names live in the panel and `lights.json`.
+
+To measure the transport itself — replies, drops and round-trip latency per
+bulb — run a diagnostic. It only sends `getPilot` reads, so nothing about
+the bulbs changes:
+
+```bash
+./mpv_ambilight.py --diagnose --lights 192.168.1.5,192.168.1.7 --diagnose-count 10
+```
+
+```text
+192.168.1.5      sent=10 replies=10 drops=0 loss=0.0% avg=12.4ms min=9.8ms max=21.3ms
+192.168.1.7      sent=10 replies=7 drops=3 loss=30.0% avg=31.0ms min=22.1ms max=48.9ms
+```
+
+Without `--lights` it discovers first, like a normal run. `--diagnose --json`
+prints the same rows as JSON. The exit status is 1 when any bulb never
+replied, 0 when every bulb answered at least once.
 
 ## Launch a video
 

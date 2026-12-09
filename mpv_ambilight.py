@@ -481,6 +481,61 @@ def send_commands(commands, timeout: float = 0.7, port: int = DEFAULT_PORT) -> d
     return replies
 
 
+def diagnose_lights(ips, count: int = 5, timeout: float = 0.5, port: int = DEFAULT_PORT):
+    """Measure the transport to each bulb with read-only getPilot probes.
+
+    Sends `count` sequential requests per bulb and records replies,
+    drops and round-trip latency (ms). Nothing is changed on the bulbs:
+    getPilot only reads. The numbers decide whether re-sending with
+    backoff and reconciling with getPilot are worth their complexity.
+    """
+    count = max(1, int(count))
+    payload = json.dumps(
+        {"id": 1, "method": "getPilot", "params": {}}, separators=(",", ":")
+    ).encode()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        report = []
+        for ip in ips:
+            latencies = []
+            for _attempt in range(count):
+                try:
+                    started = time.monotonic()
+                    sock.sendto(payload, (ip, port))
+                except OSError:
+                    continue
+                deadline = started + timeout
+                while time.monotonic() < deadline:
+                    sock.settimeout(max(0.01, deadline - time.monotonic()))
+                    try:
+                        data, addr = sock.recvfrom(8192)
+                    except (socket.timeout, ConnectionResetError, ConnectionAbortedError):
+                        break
+                    try:
+                        message = json.loads(data)
+                    except ValueError:
+                        continue
+                    if addr[0] == ip and message.get("method") == "getPilot" and "result" in message:
+                        latencies.append((time.monotonic() - started) * 1000.0)
+                        break
+            replies = len(latencies)
+            report.append(
+                {
+                    "ip": ip,
+                    "sent": count,
+                    "replies": replies,
+                    "drops": count - replies,
+                    "loss_pct": round(100.0 * (count - replies) / count, 1),
+                    "min_ms": round(min(latencies), 1) if latencies else None,
+                    "avg_ms": round(sum(latencies) / replies, 1) if replies else None,
+                    "max_ms": round(max(latencies), 1) if latencies else None,
+                }
+            )
+        return report
+    finally:
+        sock.close()
+
+
 # --------------------------------------------------------------------------- #
 # Mix bus
 # --------------------------------------------------------------------------- #
@@ -3919,6 +3974,17 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--discover", action="store_true", help="list WiZ lights and exit")
     parser.add_argument(
+        "--diagnose",
+        action="store_true",
+        help="measure replies, drops and latency per bulb (read-only) and exit",
+    )
+    parser.add_argument(
+        "--diagnose-count",
+        type=int,
+        default=5,
+        help="probes per bulb for --diagnose (default: 5)",
+    )
+    parser.add_argument(
         "--json", action="store_true", help="machine-readable output for --discover"
     )
     parser.add_argument(
@@ -3986,6 +4052,36 @@ def main(argv=None) -> int:
                 f"dimming={info.get('dimming', '?')} rssi={info.get('rssi', '?')}"
             )
         return 0
+
+    if args.diagnose:
+        if not 1 <= args.diagnose_count <= 100:
+            parser.error("--diagnose-count must be between 1 and 100")
+        bulbs = parse_lights(args.lights) if args.lights else parse_lights(
+            os.environ.get("WIZ_LIGHTS", "") or os.environ.get("WIZ_LIGHT_IPS", "")
+        )
+        if not bulbs:
+            print("discovering WiZ lights...", file=sys.stderr)
+            bulbs = sorted(discover_lights(deep=True))
+        if not bulbs:
+            print("no lights found")
+            return 1
+        report = diagnose_lights(bulbs, count=args.diagnose_count)
+        if args.json:
+            print(json.dumps(report, indent=2, sort_keys=True))
+        else:
+            for row in report:
+                if row["replies"]:
+                    timing = (
+                        f"avg={row['avg_ms']}ms min={row['min_ms']}ms "
+                        f"max={row['max_ms']}ms"
+                    )
+                else:
+                    timing = "no replies"
+                print(
+                    f"{row['ip']:16} sent={row['sent']} replies={row['replies']} "
+                    f"drops={row['drops']} loss={row['loss_pct']}% {timing}"
+                )
+        return 0 if all(row["replies"] for row in report) else 1
 
     if args.gui:
         try:

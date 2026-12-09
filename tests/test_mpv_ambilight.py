@@ -347,6 +347,93 @@ class SendCommandTests(unittest.TestCase):
         self.assertEqual(replies, {"127.0.0.1": {"success": True}})
 
 
+class DiagnoseTests(unittest.TestCase):
+    def _responder(self, sock):
+        while True:
+            try:
+                data, addr = sock.recvfrom(4096)
+            except OSError:
+                return
+            try:
+                message = json.loads(data)
+            except ValueError:
+                continue
+            sock.sendto(
+                json.dumps(
+                    {
+                        "id": message.get("id", 1),
+                        "method": "getPilot",
+                        "result": {"state": True},
+                    }
+                ).encode(),
+                addr,
+            )
+
+    def test_measures_replies_and_latency_from_a_real_responder(self):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        thread = threading.Thread(
+            target=self._responder, args=(sock,), daemon=True
+        )
+        thread.start()
+        try:
+            report = m.diagnose_lights(
+                ["127.0.0.1"], count=3, timeout=1.0, port=port
+            )
+        finally:
+            sock.close()
+        (row,) = report
+        self.assertEqual(row["sent"], 3)
+        self.assertEqual(row["replies"], 3)
+        self.assertEqual(row["drops"], 0)
+        self.assertEqual(row["loss_pct"], 0.0)
+        self.assertIsNotNone(row["avg_ms"])
+        self.assertGreaterEqual(row["avg_ms"], 0)
+        self.assertLessEqual(row["min_ms"], row["avg_ms"])
+        self.assertLessEqual(row["avg_ms"], row["max_ms"])
+
+    def test_silent_bulb_reports_every_probe_as_a_drop(self):
+        report = m.diagnose_lights(
+            ["127.0.0.1"], count=3, timeout=0.15, port=9
+        )
+        (row,) = report
+        self.assertEqual(row["replies"], 0)
+        self.assertEqual(row["drops"], 3)
+        self.assertEqual(row["loss_pct"], 100.0)
+        self.assertIsNone(row["avg_ms"])
+
+    def test_reset_counts_as_a_drop_and_diagnosis_continues(self):
+        reply = json.dumps(
+            {"id": 1, "method": "getPilot", "result": {"state": True}}
+        ).encode()
+
+        class FakeSocket:
+            def __init__(self):
+                self.receives = 0
+
+            def settimeout(self, _value):
+                pass
+
+            def sendto(self, _data, _addr):
+                pass
+
+            def recvfrom(self, _size):
+                self.receives += 1
+                if self.receives == 1:
+                    raise ConnectionResetError(10054, "reset")
+                return reply, ("127.0.0.1", 38899)
+
+            def close(self):
+                pass
+
+        with mock.patch.object(m.socket, "socket", return_value=FakeSocket()):
+            report = m.diagnose_lights(["127.0.0.1"], count=2, timeout=0.5)
+        (row,) = report
+        self.assertEqual(row["replies"], 1)
+        self.assertEqual(row["drops"], 1)
+
+
 class DiscoveryTargetTests(unittest.TestCase):
     def test_broadcast_targets_include_global_and_subnet(self):
         targets = m.broadcast_targets([("192.168.1.42", 24), ("10.0.0.5", 28)])
