@@ -17,8 +17,9 @@ hand and can start or stop the sync.
   instead of repeating commands.
 - Python **3.9+**, standard library only. One Lua script inside mpv, one web
   panel with no build step.
-- Linux and macOS are the supported targets. Windows is roadmap work (see the
-  README), so do not document it as working yet.
+- Linux and macOS are the supported targets. Windows is beta (see the
+  README): the core flows are implemented and tested, with a real-mpv
+  end-to-end run still pending, so do not document it as fully supported yet.
 - `VERSION` in `mpv_ambilight.py` is the single version string: the panel
   footer, `--version` and the README banner chip all follow it.
 

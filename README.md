@@ -83,7 +83,7 @@ involved.
 | --- | --- | --- |
 | Linux | Supported | All features, including the CPU/RAM lanes of the chart. |
 | macOS | Supported | Process checks use `ps`; the CPU/RAM lanes need `/proc`, so the chart shows the UDP lane only. |
-| Windows | Not yet | Process inspection, the file picker and a CI runner are still missing; the shared runtime directory and the Lua install path are implemented. See [Roadmap](#-roadmap). |
+| Windows | Beta | Core flows implemented and tested (shared paths, Lua install/launch, DACL-protected private files, PID adoption, file picker, CI runner). A real-mpv end-to-end run is still pending maintainer verification. See [Roadmap](#-roadmap). |
 
 ## 🚀 Getting Started
 
@@ -828,15 +828,16 @@ contract is in [`docs/design.md`](docs/design.md).
 
 ![Roadmap banner: what is missing — Windows, measured transport and a clearer panel](assets/roadmap.png)
 
-Four pieces are known to be missing, in the order they matter:
+Four pieces, in the order they matter:
 
-1. **Windows.** A cmdline source for PID adoption, a file picker that exists
-   there, and a `windows-latest` job in CI. The shared Python/Lua runtime
-   resolver and the Windows Lua install path are now in place.
-2. **Measured transport.** A diagnostic run that records packets sent,
-   replies, latency and drops per bulb. "Fire and forget" is fine until a
-   datagram is lost; the numbers decide whether re-sending with backoff and
-   reconciling with `getPilot` are worth their complexity.
+1. **Windows (beta).** The cmdline source for PID adoption, the native file
+   picker and the `windows-latest` CI legs are now in place, on top of the
+   shared Python/Lua runtime resolver, the Lua install path and DACL-based
+   private files. What remains is a real-mpv end-to-end verification run.
+2. **Measured transport.** `--diagnose` records packets sent, replies,
+   latency and drops per bulb. "Fire and forget" is fine until a datagram is
+   lost; the numbers from real runs decide whether re-sending with backoff
+   and reconciling with `getPilot` are worth their complexity.
 3. **Release hygiene.** A `SECURITY.md` refresh and an antivirus scan of each
    release archive, recorded with its date.
 4. **UI/UX redesign.** The panel is being reworked around a DAW: a live mix
