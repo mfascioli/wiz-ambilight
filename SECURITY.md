@@ -180,7 +180,7 @@ follow [cB-Sigma/wiz](https://github.com/cB-Sigma/wiz) by Abhinav Gautam
 Most of the code was generated with **DeepSeek V4.1 Flash Free** in OpenCode.
 No other model or tool is claimed for this repository.
 
-## Review status (2026-11-18)
+## Review status (2026-12-09)
 
 A static read of `mpv_ambilight.py`, `webui.py` and the Lua script for this
 documentation pass confirmed the behaviour above: no outbound HTTP, no shell
@@ -189,24 +189,58 @@ string execution, Host/Origin/token checks present, private file modes
 `--install-script` copying rather than executing. That is a code read, not an
 audit.
 
+Since the 2026-11-18 pass, the Windows surface has been implemented and
+tested rather than merely documented: DACL-based private files
+(`platform_acl.py`, with tests that inspect real DACLs), PID adoption from
+the process command line, the native file picker, the `--diagnose`
+transport measurement, and a CI matrix covering Linux, macOS and Windows.
+The full suite passes on the maintainer's Windows machine and on the
+Ubuntu/Windows/macOS CI legs that have completed; the macOS 3.11 CI leg was
+still queued when this was written and is recorded as pending below, not as
+passed.
+
 Two weaknesses found in the 1.5.0 read were fixed in 1.6.0:
 
 - **PID adoption without `/proc`.** The panel now verifies the process command
   line through `/proc` or `ps`; when neither exists it refuses to adopt. A
   stale `gui-daemon.json` can no longer make **Stop** signal a foreign PID.
+  (Windows gained its own command-line source in Stage 4.5 — see
+  [Processes](#what-the-code-touches).)
 - **`os.killpg` is POSIX-only.** The stop path uses `os.killpg` only when the
   function exists, then falls back to `terminate()`/`kill()`, so Windows no
   longer raises `AttributeError` instead of stopping the child.
 
 What has **not** been done:
 
-- no third-party or antivirus scan of a release archive yet;
+- no completed antivirus scan of a release archive yet (see
+  [Release scans](#release-scans) below);
 - no fuzzing of the UDP parsers or of the panel's JSON bodies;
 - no test against a physical sensor or ESP32: the bridge, the parser and the
   Auto Lux fallback are covered by unit tests, the sketch is not;
-- no test on Windows, where process inspection and the file picker still need
-  native implementations — see the roadmap in the
-  [README](README.md#-roadmap).
+- pending cross-platform validations, recorded as not yet verified: the
+  full suite on the maintainer's CachyOS machine, the macOS 3.11 CI leg
+  (queued at the time of writing), a real-mpv end-to-end run on Windows,
+  the native file picker driven interactively, and a `--diagnose` run
+  against physical bulbs.
+
+### Release scans
+
+Every release archive is scanned before the release tag is published, and
+the run is recorded here with its date — only what was actually run:
+
+1. Build the candidate archive from the exact tree to be tagged:
+   `git archive --format=zip --output wiz-ambilight-<version>.zip <commit>`.
+   Releases carry no attached assets today (the GitHub source archive of
+   the tag is the release), so the scanned zip stands in for it.
+2. Scan it with an active antivirus on a host where the scanner really
+   runs, e.g. Microsoft Defender:
+   `MpCmdRun.exe -Scan -ScanType 3 -File wiz-ambilight-<version>.zip`.
+3. Record the date, archive, tool and outcome in the table below. A scan
+   that could not run is recorded as such, never as clean.
+
+| Date | Archive | Tool | Result |
+| --- | --- | --- | --- |
+| 2026-12-09 | candidate archive of `65984df` (8,273,639 bytes) | Microsoft Defender (`MpCmdRun`) | **Could not run on this host** — `0x800106ba` (RPC server unavailable; no working Defender service here). Rerun required on a host with an active scanner before the next release is tagged. |
 
 ## Limits
 

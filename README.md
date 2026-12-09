@@ -833,13 +833,20 @@ Four pieces, in the order they matter:
 1. **Windows (beta).** The cmdline source for PID adoption, the native file
    picker and the `windows-latest` CI legs are now in place, on top of the
    shared Python/Lua runtime resolver, the Lua install path and DACL-based
-   private files. What remains is a real-mpv end-to-end verification run.
+   private files. Still pending verification: the macOS 3.11 CI leg, a full
+   suite run on CachyOS, a real-mpv end-to-end run, the picker driven
+   interactively, and a `--diagnose` run against physical bulbs — see
+   [Pending cross-platform validation](docs/development.md#pending-cross-platform-validation).
 2. **Measured transport.** `--diagnose` records packets sent, replies,
    latency and drops per bulb. "Fire and forget" is fine until a datagram is
    lost; the numbers from real runs decide whether re-sending with backoff
    and reconciling with `getPilot` are worth their complexity.
-3. **Release hygiene.** A `SECURITY.md` refresh and an antivirus scan of each
-   release archive, recorded with its date.
+3. **Release hygiene.** The scan procedure is now defined and recorded in
+   [`SECURITY.md`](SECURITY.md#release-scans): every release archive is
+   scanned before tagging, with the date and outcome recorded. The first
+   attempt (2026-12-09) could not run on the maintainer's host, which has no
+   working Defender service, so the confirming scan is still owed before
+   the next release.
 4. **UI/UX redesign.** The panel is being reworked around a DAW: a live mix
    bus, a six-module Device View, clips per lamp and a single browser instead of
    the earlier side panel. Hierarchy, progressive disclosure and plain-language

@@ -596,28 +596,34 @@ on a Light row.
 
 ```bash
 python -m unittest discover -s tests -v
-python -m py_compile mpv_ambilight.py webui.py
+python -m py_compile paths.py platform_acl.py mpv_ambilight.py webui.py contrib/lux-bridge.py
 lua5.4 -e 'assert(loadfile("lua/wiz_ambilight.lua"))'
 ```
 
-The workflow runs the unit tests on Python 3.9, 3.11 and 3.13 and checks that
-the Lua script compiles. Tests never touch a real bulb: discovery, the fade
-loop and the panel are exercised in-process, and `--demo` keeps the panel and
-the sender off the network.
+The workflow (`.github/workflows/tests.yml`) runs the suite on Ubuntu
+(Python 3.9 on `ubuntu-22.04`, plus 3.11 and 3.13), Windows (3.11, 3.13) and
+macOS (3.11, 3.13), and checks that the Lua script compiles on the Ubuntu
+3.11 leg. Tests never touch a real bulb: discovery, the fade loop and the
+panel are exercised in-process, and `--demo` keeps the panel and the sender
+off the network. Platform-specific expectations are split, never weakened:
+POSIX tests assert exact `0600`/`0700` modes, Windows tests inspect real
+DACLs through `platform_acl`.
 
-### Known environment failures
+### Pending cross-platform validation
 
-Three tests fail on Windows for reasons outside the code under test; run the
-suite on Linux or macOS for a clean result:
+Recorded 2026-12-09; none of these is done yet:
 
-- `test_webui.ConfigPermissionTests.test_config_file_is_private` and
-  `test_webui.SceneNormalizeTests.test_round_trip_is_private` assert POSIX
-  `0600` modes, which Windows does not enforce.
-- `test_mpv_ambilight.SendCommandTests.test_reports_nothing_when_the_bulb_is_silent`
-  sends a UDP datagram to a closed local port; Windows surfaces the ICMP
-  unreachable as `ConnectionResetError` instead of letting the read time out.
+- the macOS 3.11 CI leg (still queued in run #69 at the time of writing;
+  every other leg — Ubuntu 3.9/3.11/3.13, Windows 3.11/3.13, macOS 3.13 —
+  is green);
+- the full suite on a CachyOS machine (`git pull --ff-only origin main`,
+  then `python3 -m unittest discover -s tests`);
+- a Windows end-to-end run against a real mpv (launch and attach);
+- the native Windows file picker driven interactively;
+- a `--diagnose` run against physical bulbs, before any re-send/backoff
+  change is considered.
 
-The loopback HTTP tests can also fail intermittently on Windows with
+The loopback HTTP tests can still fail intermittently on Windows with
 `WinError 10053` when the server closes the connection early; rerun them
 before treating a failure as a regression.
 

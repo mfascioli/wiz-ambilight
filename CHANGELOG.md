@@ -4,6 +4,36 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
 
 ## Unreleased
 
+- **Windows support (beta):** shared Python/Lua path resolution, the Lua
+  install path and launch-mode script copy on Windows (no Developer Mode
+  needed), and a Lua state writer that moves the previous document aside
+  and rolls it back on failure instead of failing every update after the
+  first. POSIX behaviour is unchanged.
+- **Private files on Windows:** `platform_acl.py` (standard library only)
+  gives the runtime/config files real DACL protection — the current user,
+  SYSTEM and Administrators under a protected DACL, verified after
+  creation — instead of POSIX mode bits Windows ignores. Temporary files
+  are created private before the first byte so `os.replace` carries the
+  intended DACL; Lua state paths are refused outside an already-private
+  directory; reparse points and network paths fail closed. Administrators
+  retain access by design. On POSIX, `write_json_atomic` now requests
+  `0600` and `write_json` no longer hides a failed `chmod`.
+- **Panel on Windows:** PID adoption now verifies a restarted panel's sync
+  by its real command line (read from the process parameters, no shell),
+  and the file picker uses the native common dialog. Both refuse
+  fail-closed when they cannot verify or can be cancelled.
+- **Transport:** Windows UDP resets (`WinError 10054` from an ICMP
+  port-unreachable) count as missing replies instead of aborting
+  discovery, queries and manual commands. New `--diagnose` mode measures
+  packets sent, replies, drops and latency per bulb with read-only
+  `getPilot` probes (`--diagnose-count`, `--json`).
+- **Physical ordering:** range-mode lights keep a persistent physical
+  order (`range_order`) across rescans and restarts.
+- **Compatibility fixes from CI:** cube root no longer requires
+  `math.cbrt` (Python 3.11+), so the declared 3.9 floor works again;
+  Administrators-group ownership is recognised on filtered UAC tokens;
+  CI now covers Ubuntu, macOS and Windows.
+
 ## 1.13.0 - 2026-12-01
 
 - **Restored controls:** the panel brings back capabilities that still existed
