@@ -7,6 +7,8 @@ that is never trusted without checking the command line first.
 
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import types
 import unittest
@@ -77,6 +79,42 @@ class ProcessTests(unittest.TestCase):
                     os.environ.pop("XDG_RUNTIME_DIR", None)
                 else:
                     os.environ["XDG_RUNTIME_DIR"] = old
+
+
+@unittest.skipUnless(os.name == "nt", "Windows process inspection")
+class WindowsCmdlineTests(unittest.TestCase):
+    def _spawn(self, *args):
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)", *args]
+        )
+
+        def stop():
+            if child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+
+        self.addCleanup(stop)
+        return child
+
+    def test_reads_the_cmdline_of_a_real_child(self):
+        child = self._spawn(str(webui.SCRIPT), "--attach")
+        cmdline = webui._windows_cmdline(child.pid)
+        self.assertIn("mpv_ambilight.py", cmdline)
+        self.assertTrue(webui._looks_like_ours(child.pid))
+
+    def test_foreign_child_is_not_ours(self):
+        child = self._spawn("unrelated-argument")
+        self.assertNotIn("mpv_ambilight", webui._windows_cmdline(child.pid))
+        self.assertFalse(webui._looks_like_ours(child.pid))
+
+    def test_dead_pid_reads_empty_and_is_not_alive(self):
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        child.wait(timeout=10)
+        self.assertEqual(webui._windows_cmdline(child.pid), "")
+        self.assertFalse(webui._pid_alive(child.pid))
 
 
 class CrazyTests(unittest.TestCase):

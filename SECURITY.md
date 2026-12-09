@@ -45,9 +45,11 @@ downloads code, and no installer fetches anything at all.
   `SIGTERM` to the process group when `os.killpg` exists and falls back to
   `terminate()`/`kill()` where it does not, waiting 4 s before the hard stop.
   After a panel restart, a PID file is adopted only if `/proc/<pid>/cmdline`
-  (Linux) or `ps -p <pid> -o command=` (macOS/BSD) contains both this script
-  and `mpv_ambilight`; when neither source exists (Windows), the panel refuses
-  to adopt. The file picker tries `osascript` (macOS), `zenity` and `kdialog`,
+  (Linux), `ps -p <pid> -o command=` (macOS/BSD) or, on Windows, the target's
+  own process parameters read through the Win32 API (no shell) contain both
+  this script and `mpv_ambilight`; when the command line cannot be read, the
+  panel refuses to adopt. The file picker tries `osascript` (macOS), `zenity`
+  and `kdialog`,
   always with an argument list and a 120 s timeout; when none of them exists
   it returns an empty path and the manual **Video file** field stays the way
   to choose a file.

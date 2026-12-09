@@ -930,6 +930,35 @@ def build_command(config: dict, core, demo: bool = False):
 def _pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
+    if os.name == "nt":
+        # os.kill(pid, 0) does not report liveness reliably on Windows.
+        # Ask the kernel for the exit code instead: STILL_ACTIVE (259)
+        # means running. Access denied means the process exists but is
+        # not ours to inspect, which still counts as alive here; the
+        # cmdline check downstream stays fail-closed.
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetExitCodeProcess.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED
+        if not handle:
+            return ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except OSError:
@@ -937,13 +966,134 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+def _windows_cmdline(pid: int) -> str:
+    """Read another process's command line on Windows, or ``""``.
+
+    There is no ``ps`` there and no shell may be spawned for this, so the
+    command line is read from the target's process parameters
+    (``NtQueryInformationProcess`` gives the PEB, ``ReadProcessMemory``
+    reads its ``CommandLine`` UNICODE_STRING). Standard library only.
+    Every failure — no access, a dead PID, an unexpected architecture —
+    returns ``""``, which downstream means "do not adopt".
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    ntdll = ctypes.WinDLL("ntdll", use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.ReadProcessMemory.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_size_t),
+    ]
+    kernel32.ReadProcessMemory.restype = wintypes.BOOL
+    kernel32.IsWow64Process2.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.WORD),
+        ctypes.POINTER(wintypes.WORD),
+    ]
+    kernel32.IsWow64Process2.restype = wintypes.BOOL
+    ntdll.NtQueryInformationProcess.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    ntdll.NtQueryInformationProcess.restype = wintypes.LONG
+
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    PROCESS_VM_READ = 0x0010
+
+    class _BasicInformation(ctypes.Structure):
+        _fields_ = [
+            ("Reserved1", ctypes.c_void_p),
+            ("PebBaseAddress", ctypes.c_void_p),
+            ("Reserved2", ctypes.c_void_p * 2),
+            ("UniqueProcessId", ctypes.c_void_p),
+            ("InheritedFromUniqueId", ctypes.c_void_p),
+        ]
+
+    def _read(handle, address, size):
+        buffer = ctypes.create_string_buffer(size)
+        read = ctypes.c_size_t(0)
+        if not kernel32.ReadProcessMemory(
+            handle, address, buffer, size, ctypes.byref(read)
+        ):
+            return None
+        return buffer.raw[: read.value]
+
+    def _read_pointer(handle, address, size):
+        raw = _read(handle, address, size)
+        if raw is None or len(raw) < size:
+            return None
+        return int.from_bytes(raw, "little")
+
+    handle = kernel32.OpenProcess(
+        PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, False, pid
+    )
+    if not handle:
+        return ""
+    try:
+        process_machine = wintypes.WORD()
+        native_machine = wintypes.WORD()
+        if not kernel32.IsWow64Process2(
+            handle, ctypes.byref(process_machine), ctypes.byref(native_machine)
+        ):
+            return ""
+        # IMAGE_FILE_MACHINE_I386 is the only 32-bit case that matters
+        # here; everything else follows the native pointer size.
+        is_32bit = process_machine.value == 0x014C
+        info = _BasicInformation()
+        if ntdll.NtQueryInformationProcess(
+            handle, 0, ctypes.byref(info), ctypes.sizeof(info), None
+        ) != 0:
+            return ""
+        peb = info.PebBaseAddress
+        if not peb:
+            return ""
+        if is_32bit:
+            params = _read_pointer(handle, peb + 0x10, 4)
+            header = _read(handle, params + 0x40, 8) if params else None
+            if header is None or len(header) < 8:
+                return ""
+            length = int.from_bytes(header[0:2], "little")
+            buffer_address = int.from_bytes(header[4:8], "little")
+        else:
+            params = _read_pointer(handle, peb + 0x20, 8)
+            header = _read(handle, params + 0x70, 16) if params else None
+            if header is None or len(header) < 16:
+                return ""
+            length = int.from_bytes(header[0:2], "little")
+            buffer_address = int.from_bytes(header[8:16], "little")
+        if not buffer_address or length == 0 or length > 128 * 1024:
+            return ""
+        data = _read(handle, buffer_address, length)
+        if not data or len(data) < length:
+            return ""
+        return data.decode("utf-16-le", "replace")
+    except (OSError, ctypes.ArgumentError):
+        return ""
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def _read_cmdline(pid: int) -> str:
     """Best effort command line for pid, without trusting the PID file.
 
     Linux exposes ``/proc/<pid>/cmdline``. macOS and the BSDs do not, so fall
-    back to ``ps`` with an argument list (never a shell). On Windows there is
-    no ``ps``; the empty result means the process is not adopted.
+    back to ``ps`` with an argument list (never a shell). Windows reads the
+    target's process parameters directly (see ``_windows_cmdline``); any
+    failure returns ``""`` and the process is not adopted.
     """
+    if os.name == "nt":
+        return _windows_cmdline(pid)
     proc = Path(f"/proc/{pid}/cmdline")
     if Path("/proc").exists():
         try:
