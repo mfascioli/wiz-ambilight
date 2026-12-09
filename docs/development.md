@@ -130,7 +130,10 @@ playback. `GET /api/mix` returns `{mix, path, error}`.
     }
   },
   "groups": {
-    "Walls": {"gain": 1, "hue": 0, "sat": 1, "mute": false, "solo": false}
+    "Walls": {
+      "gain": 1, "hue": 0, "sat": 1, "mute": false, "solo": false,
+      "dyn": {"threshold": -24, "attack": 5, "release": 120, "punch": 2.0, "auto": "off", "enabled": true}
+    }
   },
   "master": {"gain": 1, "mute": false}
 }
@@ -147,6 +150,23 @@ playback. `GET /api/mix` returns `{mix, path, error}`.
   and applied after the group bus; `hold` replaces the source colour and
   dimming before those transforms. The UI reconstructs them from `mix.json`,
   not from a second local state.
+- `groups[name].dyn` is an optional per-group Dynamics override (Stage 6.1)
+  with a binary contract: absent or `null` inherits the complete global
+  Dynamics exactly; a present object must be a *complete* parameter set
+  (`threshold`/`attack`/`release`/`punch`/`auto`/`enabled`, in the same units
+  and ranges as the global `react_*` settings) or the whole document is
+  rejected. The bus snapshot refreshes in the polling loop, but the per-lamp
+  Dynamics map (`group_dynamics_map`) is installed immediately before each
+  valid `reaction.update()` and stays the active generation for `dimming()`
+  until the next processed frame, so level shaping and envelope processing
+  never mix generations. An edit therefore takes effect on the next valid
+  processed state frame, not necessarily at the instant of the write.
+  Detection, envelope state (keyed by IP) and the Lua analyser stay global
+  and singular. Editing it never restarts the sync. A pending group save
+  is suspended while that group is renamed or deleted: a successful
+  rename retargets it to the new name, a failed lifecycle operation
+  restores it unchanged (reconciled against a fresh snapshot when the
+  failure is ambiguous), and a successful delete discards it.
 - Group gain and hue are written only to `groups[name]` through `POST /api/mix`;
   the running Group Bus has no parallel per-lamp brightness route. The legacy
   `group_dims` value in `lights.json` is used only as a direct-control fallback

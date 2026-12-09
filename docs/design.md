@@ -199,6 +199,21 @@ skips the gate and punch curve and follows a plain −48…−6 dBFS window; Ris
 Fall still smooth it. Auto release shapes only the lamp envelope, which is why
 it lives here and not in the EQ.
 
+Since Stage 6.1 the module is **scope-aware**: the header carries a
+`GLOBAL | GROUP` selector. GLOBAL is the shared configuration above,
+edited through the normal config path. With a group selected, the same
+knobs read and write only that group's Dynamics (`groups[name].dyn` in the
+mix bus): the scope state reads `INHERIT GLOBAL` while the group has no
+override — knobs then show the global values — and the first edit
+materialises a complete override seeded from them, applied by the
+running sync from the next processed frame, with no restart. **Inherit
+global** removes the override.
+`Reaction` remains one global instance: detection and the Lua analyser
+stay global and singular, while envelope history is stored independently
+per lamp (kept across group moves) — there is no shared global envelope.
+Only the drive/envelope parameters resolve per group. Audio-only, like
+the shared module.
+
 **03 · Mapper** (bands → bulbs) is a read-only grid. It shows which band drives
 which bulb under the current spread, explicit lamp assignments and solo
 overrides. The corner cell carries the key: a filled dot means the band is

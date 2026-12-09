@@ -1385,6 +1385,9 @@ button.scene-cell.name:hover { color: var(--amber); }
 .app.video-mode .dev-scope.audio { display: inline-block; }
 .dev-scope.bus { color: var(--teal); border-color: #1d4f48; background: #0e2422; }
 .dev-scope.track { color: var(--amber); border-color: #4a3a08; background: #2a2105; }
+.comp-scope { display: inline-flex; gap: 4px; }
+#compScopeState { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.comp-device.group-scope #compScopeState { color: var(--amber); border-color: #4a3a08; background: #2a2105; }
 .edit-global { display: none; }
 .app.video-mode .edit-global { display: inline-block; }
 

@@ -268,6 +268,12 @@
         <span class="dev-scope audio">AUDIO ONLY</span>
         <span class="bypass-tag">BYPASSED</span>
         <div class="dev-tools">
+          <span class="comp-scope" role="group" aria-label="Dynamics scope">
+            <button type="button" id="compScopeGlobal" class="ghost on" aria-pressed="true">GLOBAL</button>
+            <button type="button" id="compScopeGroup" class="ghost" aria-pressed="false" disabled>GROUP</button>
+          </span>
+          <span class="dev-scope" id="compScopeState">GLOBAL</span>
+          <button type="button" class="ghost" id="compInherit" hidden>Inherit global</button>
           <button class="ghost edit-global" data-edit-global="1" title="Open the global source settings">edit global</button>
           <label class="tool">Preset
             <select id="compPreset"><option>Custom</option></select>

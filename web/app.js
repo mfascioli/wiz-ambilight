@@ -123,6 +123,7 @@
       memory: "",
     },
     comp: { ...COMP_DEFAULTS },
+    compScope: "global",
     control: { temp: 3000, speed: 100, target: "" },
     meter: { at: 0, active: false, db: null, rms: null, peak: null, bands: [] },
     perf: [],
@@ -1939,13 +1940,27 @@
       toast("Pick at least one bulb.", true);
       return;
     }
+    // Suspend a pending Dynamics save for the old name while the rename
+    // is in flight; on success it follows the group to its new name, on
+    // failure it is restored against the name that still exists.
+    const suspended =
+      dialog.previous && dialog.previous !== name
+        ? suspendPendingCompGroup(dialog.previous)
+        : null;
     const data = await action("/api/group", {
       name,
       previous: dialog.previous || "",
       ips,
       color: dialog.color,
     }, null, $("groupSave"));
-    if (!data) return;
+    if (!data) {
+      restoreSuspendedCompSave(await reconciledSuspendedSave(suspended, name));
+      return;
+    }
+    if (suspended) {
+      suspended.group = name;
+      restoreSuspendedCompSave(suspended);
+    }
     if (dialog.previous && dialog.previous !== name) {
       delete state.groupUi[dialog.previous];
       saveJson(GROUP_UI_KEY, state.groupUi);
@@ -1957,8 +1972,15 @@
 
   async function deleteGroup(name) {
     if (!window.confirm(`Delete the group “${name}”? The bulbs stay paired.`)) return;
+    // Suspend the group's pending Dynamics save while the delete is in
+    // flight: dropped on success, restored untouched on failure. Other
+    // targets' pending saves are never affected.
+    const suspended = suspendPendingCompGroup(name);
     const data = await action("/api/group", { name, delete: true }, `Deleted group “${name}”`);
-    if (!data) return;
+    if (!data) {
+      restoreSuspendedCompSave(await reconciledSuspendedSave(suspended));
+      return;
+    }
     delete state.groupUi[name];
     saveJson(GROUP_UI_KEY, state.groupUi);
     closeGroupEditor();
@@ -2673,21 +2695,89 @@
 
   // ------------------------------------------------------------ dynamics
 
+  // Stage 6.1: Dynamics scope. GLOBAL edits the shared configuration
+  // (existing behaviour, sync restart on change). GROUP edits only that
+  // group's `dyn` object in the mix bus — applied live by the running
+  // sync, per lamp, with no restart. A group without `dyn` inherits
+  // GLOBAL exactly; the first edit materialises a complete dyn object
+  // seeded from the effective (global) values.
+  function compGroupName() {
+    return state.selectedGroup && groupByName(state.selectedGroup)
+      ? state.selectedGroup
+      : null;
+  }
+
+  function compGlobalValues() {
+    const cfg = config();
+    const values = { auto: cfg.react_auto || "off", enabled: cfg.react_comp_enabled !== false };
+    for (const key of Object.keys(COMP_DEFAULTS)) {
+      const value = Number(cfg[`react_${key}`]);
+      values[key] = Number.isFinite(value) ? value : COMP_DEFAULTS[key];
+    }
+    return values;
+  }
+
+  function compEffective() {
+    const global = compGlobalValues();
+    if (state.compScope !== "group") return { ...global, inherited: false, dyn: null };
+    const name = compGroupName();
+    if (!name) return { ...global, inherited: false, dyn: null };
+    const dyn = groupBus(name).dyn || null;
+    if (!dyn) return { ...global, inherited: true, dyn: null };
+    return {
+      threshold: dyn.threshold ?? global.threshold,
+      attack: dyn.attack ?? global.attack,
+      release: dyn.release ?? global.release,
+      punch: dyn.punch ?? global.punch,
+      auto: dyn.auto ?? global.auto,
+      enabled: dyn.enabled ?? global.enabled,
+      inherited: false,
+      dyn,
+    };
+  }
+
+  function syncCompScopeUi(effective) {
+    const name = compGroupName();
+    const groupMode = state.compScope === "group" && Boolean(name);
+    $("compScopeGlobal")?.classList.toggle("on", !groupMode);
+    setAttr($("compScopeGlobal"), "aria-pressed", String(!groupMode));
+    const groupButton = $("compScopeGroup");
+    if (groupButton) {
+      groupButton.disabled = !name;
+      groupButton.classList.toggle("on", groupMode);
+      setAttr(groupButton, "aria-pressed", String(groupMode));
+      groupButton.title = name ? `Edit Dynamics for group ${name}` : "Select a group first";
+    }
+    const label = $("compScopeState");
+    if (label) {
+      setText(
+        label,
+        !groupMode ? "GLOBAL" : effective.inherited ? "INHERIT GLOBAL" : `GROUP · ${name.toUpperCase()}`,
+      );
+    }
+    const inherit = $("compInherit");
+    if (inherit) inherit.hidden = !(groupMode && effective.dyn);
+    $("compDevice")?.classList.toggle("group-scope", groupMode);
+  }
+
   function syncCompFromSnapshot() {
     const cfg = config();
+    if (state.compScope === "group" && !compGroupName()) state.compScope = "global";
+    const effective = compEffective();
     if (!knobDrag) {
       for (const key of Object.keys(COMP_DEFAULTS)) {
-        const value = Number(cfg[`react_${key}`]);
+        const value = Number(effective[key]);
         if (Number.isFinite(value)) state.comp[key] = value;
       }
     }
-    const compOn = cfg.react_comp_enabled !== false;
+    const compOn = effective.enabled;
     $("compDevice").classList.toggle("off", !compOn);
     $("compPower").classList.toggle("on", compOn);
     setAttr($("compPower"), "aria-pressed", String(compOn));
+    syncCompScopeUi(effective);
     const dynamics = state.snapshot?.dynamics || [];
     fillSelect($("compPreset"), [["custom", "Custom"], ...dynamics.map((preset) => [preset.id, preset.label])], presetForDynamics(dynamics));
-    fillSelect($("compAuto"), [["off", "Off"], ...(state.snapshot?.auto_modes || []).map((mode) => [mode.id, mode.label])], cfg.react_auto || "off");
+    fillSelect($("compAuto"), [["off", "Off"], ...(state.snapshot?.auto_modes || []).map((mode) => [mode.id, mode.label])], effective.auto || "off");
     syncKnobs();
   }
 
@@ -2757,18 +2847,172 @@
     syncKnobs();
   }
 
+  // --- comp save capture (Stage 6.1) ---
+  // A debounced save captures its target at schedule time: scope, group
+  // name and the complete values. The callback writes exactly there,
+  // wherever the user has navigated by the time it fires. Immediate
+  // group writes (power/auto) and Inherit global cancel a pending save
+  // for the same group first, so a stale timer can never recreate an
+  // override that was just removed or overwrite a fresher write.
   let compTimer = 0;
-  function saveComp() {
-    window.clearTimeout(compTimer);
-    compTimer = window.setTimeout(() => {
-      action("/api/config", {
+  let compPending = null;
+
+  function captureCompSave() {
+    if (state.compScope === "group") {
+      const name = compGroupName();
+      if (name) {
+        const effective = compEffective();
+        return {
+          scope: "group",
+          group: name,
+          dyn: {
+            threshold: state.comp.threshold,
+            attack: state.comp.attack,
+            release: state.comp.release,
+            punch: state.comp.punch,
+            auto: effective.auto,
+            enabled: effective.enabled,
+          },
+        };
+      }
+    }
+    return {
+      scope: "global",
+      values: {
         react_threshold: state.comp.threshold,
         react_attack: state.comp.attack,
         react_release: state.comp.release,
         react_punch: state.comp.punch,
-      }, null);
-    }, 320);
+      },
+    };
   }
+
+  function pendingTargetKey(pending) {
+    return pending.scope === "group" ? `group:${pending.group}` : "global";
+  }
+
+  function cancelPendingCompSave(groupName = null) {
+    if (!compPending) return;
+    // A group-specific cancel only ever touches that group's pending
+    // save: a GLOBAL pending save (or another group's) must survive.
+    if (
+      groupName !== null &&
+      (compPending.scope !== "group" || compPending.group !== groupName)
+    ) {
+      return;
+    }
+    window.clearTimeout(compTimer);
+    compPending = null;
+  }
+
+  // While a group rename/delete request is in flight, its pending
+  // Dynamics save is suspended: taken out of compPending with its timer
+  // stopped, so nothing can fire mid-operation. The caller resolves it
+  // from the outcome — retargeted on rename success, restored as-is on
+  // failure, dropped on delete success, restored on delete failure —
+  // by mutating `.group` (rename) and calling restoreSuspendedCompSave.
+  function suspendPendingCompGroup(name) {
+    if (!compPending || compPending.scope !== "group" || compPending.group !== name) {
+      return null;
+    }
+    window.clearTimeout(compTimer);
+    const suspended = compPending;
+    compPending = null;
+    return suspended;
+  }
+
+  // After a failed lifecycle request the outcome can be ambiguous (the
+  // server may have applied it before the response was lost). Decide
+  // from the server's current group list: a renamed group resolves to
+  // the new name, a vanished group discards the save, anything else
+  // keeps the original target. Unknown list (null) keeps the target.
+  function resolveSuspendedAfterFailure(suspended, groupNames, newName = null) {
+    if (!suspended) return null;
+    if (!Array.isArray(groupNames)) return suspended;
+    if (
+      newName &&
+      groupNames.includes(newName) &&
+      !groupNames.includes(suspended.group)
+    ) {
+      suspended.group = newName;
+      return suspended;
+    }
+    if (!groupNames.includes(suspended.group)) return null;
+    return suspended;
+  }
+
+  async function reconciledSuspendedSave(suspended, newName = null) {
+    if (!suspended) return null;
+    let groupNames = null;
+    try {
+      const response = await fetch("/api/state", { cache: "no-store" });
+      const fresh = await response.json();
+      groupNames = fresh?.config?.groups ? Object.keys(fresh.config.groups) : null;
+    } catch {
+      groupNames = null;
+    }
+    return resolveSuspendedAfterFailure(suspended, groupNames, newName);
+  }
+
+  function restoreSuspendedCompSave(suspended) {
+    if (!suspended) return;
+    if (compPending) {
+      // A newer save for the same target supersedes the suspended one;
+      // a different target's pending save is flushed first (disjoint
+      // payloads, so their relative order cannot lose either write).
+      if (pendingTargetKey(compPending) === pendingTargetKey(suspended)) return;
+      flushCompPending();
+    }
+    compPending = suspended;
+    window.clearTimeout(compTimer);
+    compTimer = window.setTimeout(flushCompPending, 320);
+  }
+
+  function flushCompPending() {
+    window.clearTimeout(compTimer);
+    const pending = compPending;
+    compPending = null;
+    if (!pending) return;
+    if (pending.scope === "group") {
+      action("/api/mix", { groups: { [pending.group]: { dyn: pending.dyn } } }, null);
+    } else {
+      action("/api/config", pending.values, null);
+    }
+  }
+
+  function saveComp() {
+    const captured = captureCompSave();
+    // Same target: coalesce into the pending debounce. Different
+    // target: flush the previous captured write first, so navigating
+    // between contexts within 320 ms never discards an earlier edit.
+    if (compPending && pendingTargetKey(compPending) !== pendingTargetKey(captured)) {
+      flushCompPending();
+    }
+    compPending = captured;
+    window.clearTimeout(compTimer);
+    compTimer = window.setTimeout(flushCompPending, 320);
+  }
+
+  function saveGroupDyn(patch = {}) {
+    const name = compGroupName();
+    if (!name) return;
+    const pending =
+      compPending && compPending.scope === "group" && compPending.group === name
+        ? compPending.dyn
+        : null;
+    const effective = compEffective();
+    const base = pending || {
+      threshold: state.comp.threshold,
+      attack: state.comp.attack,
+      release: state.comp.release,
+      punch: state.comp.punch,
+      auto: effective.auto,
+      enabled: effective.enabled,
+    };
+    cancelPendingCompSave(name);
+    action("/api/mix", { groups: { [name]: { dyn: { ...base, ...patch } } } }, null);
+  }
+  // --- end comp save capture ---
 
   function pulseLevel(db, threshold, ceiling, punch) {
     const low = threshold;
@@ -2783,7 +3027,7 @@
     const prepared = prepareCanvas(canvas);
     if (!prepared) return;
     const { ctx, width, height } = prepared;
-    const on = config().react_comp_enabled !== false;
+    const on = compEffective().enabled;
     const meter = state.meter;
     const ceiling = Number(meter.ceiling) || -6;
     const db = Number.isFinite(meter.db) ? meter.db : -60;
@@ -3748,7 +3992,13 @@
       state.eq.pending = true;
       window.setTimeout(() => { state.eq.pending = false; }, 700);
     });
-    on("compPower", "click", () => patchConfig({ react_comp_enabled: config().react_comp_enabled === false }));
+    on("compPower", "click", () => {
+      if (state.compScope === "group" && compGroupName()) {
+        saveGroupDyn({ enabled: !compEffective().enabled });
+      } else {
+        patchConfig({ react_comp_enabled: config().react_comp_enabled === false });
+      }
+    });
     document.querySelectorAll("[data-count]").forEach((button) => {
       button.addEventListener("click", () => setBandCount(Number(button.dataset.count)));
     });
@@ -3942,7 +4192,28 @@
       syncKnobs();
       saveComp();
     });
-    on("compAuto", "change", () => patchConfig({ react_auto: $("compAuto").value }));
+    on("compAuto", "change", () => {
+      if (state.compScope === "group" && compGroupName()) {
+        saveGroupDyn({ auto: $("compAuto").value });
+      } else {
+        patchConfig({ react_auto: $("compAuto").value });
+      }
+    });
+    on("compScopeGlobal", "click", () => {
+      state.compScope = "global";
+      syncCompFromSnapshot();
+    });
+    on("compScopeGroup", "click", () => {
+      if (!compGroupName()) return;
+      state.compScope = "group";
+      syncCompFromSnapshot();
+    });
+    on("compInherit", "click", () => {
+      const name = compGroupName();
+      if (!name) return;
+      cancelPendingCompSave(name);
+      action("/api/mix", { groups: { [name]: { dyn: null } } }, null);
+    });
     document.querySelectorAll(".knob[data-knob]").forEach((knob) => {
       knob.addEventListener("pointerdown", (event) => startKnob(event, knob.dataset.knob, knob));
       knob.addEventListener("dblclick", () => {

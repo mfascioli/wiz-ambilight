@@ -434,6 +434,210 @@ class DiagnoseTests(unittest.TestCase):
         self.assertEqual(row["drops"], 1)
 
 
+class GroupDynamicsTests(unittest.TestCase):
+    """Stage 6.1: per-group Dynamics resolved inside one global Reaction."""
+
+    def dyn(self, **overrides):
+        # The persistence contract is complete-object-or-absent: tests
+        # always hand the engine complete sets, like the normalizer does.
+        value = {
+            "threshold": -18.0,
+            "attack": 1.0,
+            "release": 55.0,
+            "punch": 3.0,
+            "auto": "off",
+            "enabled": True,
+        }
+        value.update(overrides)
+        return value
+
+    def update(self, reaction, now, audio=None, lights=("a", "b")):
+        raw = {}
+        state = {}
+        if audio is not None:
+            state["audio"] = audio
+        reaction.update(now, state, raw, list(lights), ["all"] * len(lights))
+        return raw
+
+    def test_two_groups_get_different_levels_for_identical_input(self):
+        reaction = m.Reaction("vu", 1.0, 0.45)
+        reaction.set_group_dynamics(
+            {
+                "a": self.dyn(threshold=-36.0, punch=1.0),
+                "b": self.dyn(threshold=-6.0, punch=4.0),
+            }
+        )
+        self.update(
+            reaction,
+            100.0,
+            audio={"rms": -12.0, "bands": [-12.0] * 5},
+        )
+        # Same detected bands: group A's wide-open gate drives hard,
+        # group B's gate sits above the signal and stays dark.
+        self.assertGreater(reaction.levels["a"], 0.7)
+        self.assertEqual(reaction.levels["b"], 0.0)
+
+    def test_group_without_dyn_matches_global_only_reaction(self):
+        plain = m.Reaction("vu", 1.0, 0.45)
+        mapped = m.Reaction("vu", 1.0, 0.45)
+        mapped.set_group_dynamics({"a": None, "b": None})
+        audio = {"rms": -14.0, "bands": [-8.0, -20.0, -30.0, -12.0, -40.0]}
+        self.update(plain, 100.0, audio=audio)
+        self.update(mapped, 100.0, audio=audio)
+        self.assertEqual(mapped.levels, plain.levels)
+        self.assertEqual(
+            mapped.dimming("a", 100, 100.05, 0.05),
+            plain.dimming("a", 100, 100.05, 0.05),
+        )
+
+    def test_changing_one_group_does_not_affect_the_other(self):
+        reaction = m.Reaction("vu", 1.0, 0.45)
+        audio = {"rms": -12.0, "bands": [-12.0] * 5}
+        reaction.set_group_dynamics(
+            {"a": self.dyn(threshold=-36.0, punch=1.0), "b": None}
+        )
+        self.update(reaction, 100.0, audio=audio)
+        level_b_before = reaction.levels["b"]
+        reaction.set_group_dynamics(
+            {"a": self.dyn(threshold=-30.0, punch=4.0), "b": None}
+        )
+        self.update(reaction, 100.05, audio=audio)
+        self.assertEqual(reaction.levels["b"], level_b_before)
+
+    def test_ungrouped_light_keeps_global_behaviour(self):
+        reaction = m.Reaction("vu", 1.0, 0.45)
+        plain = m.Reaction("vu", 1.0, 0.45)
+        audio = {"rms": -12.0, "bands": [-12.0] * 5}
+        reaction.set_group_dynamics({"a": self.dyn(enabled=False)})
+        self.update(reaction, 100.0, audio=audio)
+        self.update(plain, 100.0, audio=audio)
+        # b has no override: identical level to the global-only engine,
+        # while a follows the direct (uncompressed) curve instead.
+        self.assertEqual(reaction.levels["b"], plain.levels["b"])
+        self.assertNotEqual(reaction.levels["a"], plain.levels["a"])
+
+    def test_membership_change_keeps_per_ip_envelope_state(self):
+        reaction = m.Reaction("vu", 1.0, 0.45)
+        reaction.set_group_dynamics({"a": self.dyn(threshold=-36.0, punch=1.0)})
+        self.update(
+            reaction,
+            100.0,
+            audio={"rms": -8.0, "bands": [-8.0] * 5},
+            lights=("a",),
+        )
+        reaction.dimming("a", 100, 100.0, 0.05)
+        envelope_before = reaction.vu_env["a"]
+        # The lamp moves to a group with no override (or another group):
+        # resolution changes next update, envelope history does not reset.
+        reaction.set_group_dynamics({"a": None})
+        self.assertIn("a", reaction.vu_env)
+        self.assertEqual(reaction.vu_env["a"], envelope_before)
+        resolved = reaction._dynamics_for("a")
+        self.assertEqual(resolved["threshold"], reaction.audio_threshold)
+
+    def test_runtime_update_reuses_the_same_reaction_instance(self):
+        reaction = m.Reaction("vu", 1.0, 0.45)
+        self.update(
+            reaction,
+            100.0,
+            audio={"rms": -10.0, "bands": [-10.0] * 5},
+            lights=("a",),
+        )
+        band_db_before = list(reaction.band_db)
+        reaction.set_group_dynamics({"a": self.dyn(release=1000.0, attack=10.0)})
+        resolved = reaction._dynamics_for("a")
+        self.assertEqual(resolved["release"], 1.0)  # stored ms, used seconds
+        self.assertEqual(resolved["attack"], 0.01)
+        self.assertEqual(reaction.band_db, band_db_before)
+
+    def test_group_dynamics_map_resolves_from_a_mix_snapshot(self):
+        mix = m.normalize_mix(
+            {
+                "tracks": {
+                    "10.0.0.1": {"group": "Living"},
+                    "10.0.0.2": {"group": "Bedroom"},
+                    "10.0.0.3": {},
+                },
+                "groups": {
+                    "Living": {"gain": 0.8, "dyn": self.dyn(threshold=-30.0)},
+                    "Bedroom": {"gain": 1.2},
+                },
+            }
+        )
+        resolved = m.group_dynamics_map(mix, ["10.0.0.1", "10.0.0.2", "10.0.0.3"])
+        self.assertEqual(resolved["10.0.0.1"], self.dyn(threshold=-30.0))
+        self.assertIsNone(resolved["10.0.0.2"])
+        self.assertIsNone(resolved["10.0.0.3"])
+
+    def test_one_generation_drives_levels_and_envelope_together(self):
+        # The coherent-generation contract: one set_group_dynamics call
+        # (installed immediately before each valid reaction.update())
+        # governs both the level shaping in update() and the envelope
+        # in dimming() during that same processing cycle.
+        reaction = m.Reaction("vu", 1.0, 0.45)
+        audio = {"rms": -12.0, "bands": [-12.0] * 5}
+        reaction.set_group_dynamics(
+            {"a": self.dyn(threshold=-36.0, punch=1.0)}
+        )
+        self.update(reaction, 100.0, audio=audio, lights=("a",))
+        self.assertGreater(reaction.levels["a"], 0.7)
+        reaction.dimming("a", 100, 100.0, 0.05)
+        self.assertIn("a", reaction.vu_env)
+        # Live move to a group whose gate sits above the signal: the
+        # very next cycle must shape levels with the new generation
+        # (level collapses to zero) while the envelope state survives.
+        reaction.set_group_dynamics(
+            {"a": self.dyn(threshold=-6.0, punch=4.0, release=1000.0)}
+        )
+        self.update(reaction, 100.05, audio=audio, lights=("a",))
+        self.assertEqual(reaction.levels["a"], 0.0)
+        self.assertIn("a", reaction.vu_env)
+        resolved = reaction._dynamics_for("a")
+        self.assertEqual(resolved["threshold"], -6.0)
+        self.assertEqual(resolved["release"], 1.0)
+
+    def test_generation_only_changes_with_a_processed_frame(self):
+        # The run_sync contract, step by step: a bus change alone does
+        # not reconfigure dimming; the new generation installs with the
+        # next valid frame, together with the levels it shapes.
+        reaction = m.Reaction("vu", 1.0, 0.45)
+        audio = {"rms": -12.0, "bands": [-12.0] * 5}
+        gen_a = self.dyn(threshold=-36.0, punch=1.0)
+        gen_b = self.dyn(threshold=-6.0, punch=4.0, release=1000.0)
+        # 1-2. Frame processed under generation A.
+        reaction.set_group_dynamics({"a": gen_a})
+        self.update(reaction, 100.0, audio=audio, lights=("a",))
+        self.assertGreater(reaction.levels["a"], 0.7)
+        reaction.dimming("a", 100, 100.0, 0.05)
+        self.assertIn("a", reaction.vu_env)
+        # 3-4. No new frame: even if the bus snapshot already carries B,
+        # nothing installs it, so dimming still resolves generation A —
+        # the same generation that produced the stored levels.
+        self.assertEqual(reaction._dynamics_for("a")["threshold"], -36.0)
+        # 5-6. Next valid frame installs B: levels and envelope agree.
+        reaction.set_group_dynamics({"a": gen_b})
+        self.update(reaction, 100.1, audio=audio, lights=("a",))
+        self.assertEqual(reaction.levels["a"], 0.0)
+        resolved = reaction._dynamics_for("a")
+        self.assertEqual(resolved["threshold"], -6.0)
+        self.assertEqual(resolved["release"], 1.0)
+        # 7. Envelope history survives the transition.
+        self.assertIn("a", reaction.vu_env)
+
+    def test_run_sync_installs_the_generation_with_the_frame(self):
+        source = Path(m.__file__).read_text(encoding="utf-8")
+        segment = source[source.index("def run_sync"):source.index("def build_mpv_command")]
+        self.assertEqual(segment.count("bus.refresh(now)"), 1)
+        self.assertEqual(segment.count("reaction.set_group_dynamics("), 1)
+        refresh_at = segment.index("bus.refresh(now)")
+        gate_at = segment.index("if has_zones or has_audio:")
+        install_at = segment.index("reaction.set_group_dynamics")
+        update_at = segment.index("reaction.update(")
+        self.assertLess(refresh_at, gate_at)
+        self.assertLess(gate_at, install_at)
+        self.assertLess(install_at, update_at)
+
+
 class DiscoveryTargetTests(unittest.TestCase):
     def test_broadcast_targets_include_global_and_subnet(self):
         targets = m.broadcast_targets([("192.168.1.42", 24), ("10.0.0.5", 28)])

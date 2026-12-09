@@ -48,6 +48,67 @@ class NormalizeMixTests(unittest.TestCase):
         mix = m.normalize_mix({"master": {"gain": 0.5, "mute": True}})
         self.assertEqual(mix["master"], {"gain": 0.5, "mute": True})
 
+    def test_group_without_dyn_inherits_global_dynamics(self):
+        mix = m.normalize_mix({"groups": {"Living": {"gain": 0.8}}})
+        self.assertIsNone(mix["groups"]["Living"]["dyn"])
+        explicit = m.normalize_mix({"groups": {"Living": {"dyn": None}}})
+        self.assertIsNone(explicit["groups"]["Living"]["dyn"])
+
+    def test_group_dyn_is_normalized_with_global_ranges(self):
+        mix = m.normalize_mix(
+            {
+                "groups": {
+                    "Living": {
+                        "dyn": {
+                            "threshold": -30,
+                            "attack": 10,
+                            "release": 250,
+                            "punch": 2.5,
+                            "auto": "ssl",
+                            "enabled": False,
+                        }
+                    }
+                }
+            }
+        )
+        self.assertEqual(
+            mix["groups"]["Living"]["dyn"],
+            {
+                "threshold": -30.0,
+                "attack": 10.0,
+                "release": 250.0,
+                "punch": 2.5,
+                "auto": "ssl",
+                "enabled": False,
+            },
+        )
+
+    def test_invalid_group_dyn_rejects_the_whole_document(self):
+        complete = {
+            "threshold": -30.0,
+            "attack": 10.0,
+            "release": 250.0,
+            "punch": 2.5,
+            "auto": "ssl",
+            "enabled": True,
+        }
+        for raw in (
+            {"groups": {"Living": {"dyn": []}}},
+            # Incomplete objects are rejected, never merged field-by-field
+            # with the global set: omit dyn entirely to inherit.
+            {"groups": {"Living": {"dyn": {}}}},
+            {"groups": {"Living": {"dyn": {"threshold": -30.0}}}},
+            {"groups": {"Living": {"dyn": {k: v for k, v in complete.items() if k != "enabled"}}}},
+            {"groups": {"Living": {"dyn": {**complete, "threshold": 5}}}},
+            {"groups": {"Living": {"dyn": {**complete, "attack": -1}}}},
+            {"groups": {"Living": {"dyn": {**complete, "release": 5000}}}},
+            {"groups": {"Living": {"dyn": {**complete, "punch": 9}}}},
+            {"groups": {"Living": {"dyn": {**complete, "auto": "bogus"}}}},
+            {"groups": {"Living": {"dyn": {**complete, "enabled": 1}}}},
+        ):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                m.normalize_mix(raw)
+
     def test_invalid_master_rejects_the_whole_document(self):
         for raw in (
             {"master": []},

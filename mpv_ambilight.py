@@ -648,10 +648,45 @@ def _normalize_track(raw, ip: str) -> dict:
     return track
 
 
+def _normalize_dyn(raw, name: str):
+    """Optional per-group Dynamics for the mix bus (Stage 6.1).
+
+    The contract is deliberately binary: no `dyn` (or an explicit null)
+    inherits the complete global Dynamics; a present `dyn` must be a
+    complete independent parameter set. Partial objects are rejected
+    rather than merged field-by-field, so a group can never silently mix
+    frozen values with live global ones. Ranges and semantics are
+    exactly the global react_* ones. Invalid values reject the whole
+    mix, like every other field: the bus is all-or-nothing on purpose.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(f"group {name}: dyn must be an object")
+    required = ("threshold", "attack", "release", "punch", "auto", "enabled")
+    missing = [field for field in required if field not in raw]
+    if missing:
+        raise ValueError(
+            f"group {name}: dyn is incomplete (missing {', '.join(missing)}); "
+            f"omit dyn to inherit the global Dynamics"
+        )
+    dyn = {
+        "threshold": _mix_number(raw["threshold"], f"group {name}: dyn threshold", -36.0, 0.0),
+        "attack": _mix_number(raw["attack"], f"group {name}: dyn attack", 0.0, 200.0),
+        "release": _mix_number(raw["release"], f"group {name}: dyn release", 20.0, 1000.0),
+        "punch": _mix_number(raw["punch"], f"group {name}: dyn punch", 1.0, 4.0),
+    }
+    if raw["auto"] not in AUTO_MODES:
+        raise ValueError(f"group {name}: dyn auto must be one of {sorted(AUTO_MODES)}")
+    dyn["auto"] = raw["auto"]
+    dyn["enabled"] = _mix_bool(raw["enabled"], f"group {name}: dyn enabled")
+    return dyn
+
+
 def _normalize_group(raw, name: str) -> dict:
     if not isinstance(raw, dict):
         raise ValueError(f"group {name} must be an object")
-    group = {"gain": 1.0, "hue": 0.0, "sat": 1.0, "mute": False, "solo": False}
+    group = {"gain": 1.0, "hue": 0.0, "sat": 1.0, "mute": False, "solo": False, "dyn": None}
     if "gain" in raw:
         group["gain"] = _mix_number(
             raw["gain"], f"group {name}: gain", 0.0, MIX_GAIN_MAX
@@ -666,6 +701,8 @@ def _normalize_group(raw, name: str) -> dict:
         group["mute"] = _mix_bool(raw["mute"], f"group {name}: mute")
     if "solo" in raw:
         group["solo"] = _mix_bool(raw["solo"], f"group {name}: solo")
+    if "dyn" in raw:
+        group["dyn"] = _normalize_dyn(raw["dyn"], name)
     return group
 
 
@@ -815,6 +852,26 @@ def mix_silenced(track, group, tracks, groups) -> bool:
     if any(entry.get("solo") for entry in groups.values()) and not group.get("solo"):
         return True
     return False
+
+
+def group_dynamics_map(mix, lights) -> dict:
+    """Resolve each lamp's group Dynamics override from a mix snapshot.
+
+    Returns ``{ip: dyn-or-None}``; ``None`` (ungrouped lamp or group
+    without its own Dynamics) means inherit the global configuration
+    exactly. Pure function of the snapshot; `run_sync` rebuilds it from
+    the freshly refreshed snapshot immediately before the update that
+    consumes it, without touching `Reaction` detection.
+    """
+    tracks = (mix or {}).get("tracks") or {}
+    groups = (mix or {}).get("groups") or {}
+    resolved = {}
+    for ip in lights:
+        track = tracks.get(ip) or {}
+        name = track.get("group")
+        group = groups.get(name) if name else None
+        resolved[ip] = (group or {}).get("dyn")
+    return resolved
 
 
 class MixOutput:
@@ -2184,6 +2241,57 @@ class Reaction:
         self.smoothed = {}
         self.vu_env = {}
         self.sustain = {}
+        # Stage 6.1: per-IP Dynamics overrides resolved from the mix bus
+        # ({ip: dyn-or-None}); detection stays global in this instance.
+        self._group_dyn = {}
+
+    def set_group_dynamics(self, mapping) -> None:
+        """Install the latest bus-resolved per-IP Dynamics overrides."""
+        self._group_dyn = dict(mapping or {})
+
+    def _dynamics_for(self, ip: str) -> dict:
+        """Effective Dynamics parameters for one lamp.
+
+        The group's override fields win; everything absent inherits the
+        global configuration, so a lamp without an override resolves to
+        exactly the pre-Stage-6 values.
+        """
+        params = {
+            "threshold": self.audio_threshold,
+            "ceiling": self.audio_ceiling,
+            "punch": self.audio_punch,
+            "attack": self.audio_attack,
+            "release": self.audio_release,
+            "auto": self.auto,
+            "comp_on": self.comp_on,
+        }
+        dyn = self._group_dyn.get(ip)
+        if dyn:
+            # dyn values use panel/config units (ms), like react_*: the
+            # Reaction engine works in seconds, as at CLI construction.
+            if "threshold" in dyn:
+                params["threshold"] = float(dyn["threshold"])
+            if "punch" in dyn:
+                params["punch"] = float(dyn["punch"])
+            if "attack" in dyn:
+                params["attack"] = float(dyn["attack"]) / 1000.0
+            if "release" in dyn:
+                params["release"] = float(dyn["release"]) / 1000.0
+            if "auto" in dyn:
+                params["auto"] = dyn["auto"]
+            if "enabled" in dyn:
+                params["comp_on"] = bool(dyn["enabled"])
+        return params
+
+    def _drive_level(self, value, params) -> float:
+        """One band/overall dB value through a Dynamics curve."""
+        if value is None:
+            return 0.0
+        if not params["comp_on"]:
+            return direct_level(value)
+        return pulse_level(
+            value, params["threshold"], params["ceiling"], params["punch"]
+        )
 
     def _elapsed(self, now: float) -> float:
         if self.last_frame_at is None:
@@ -2418,20 +2526,12 @@ class Reaction:
             if self.active_bands
             else [True] * self.band_count
         )
-        def drive(value):
-            if value is None:
-                return 0.0
-            if not self.comp_on:
-                return direct_level(value)
-            return pulse_level(
-                value,
-                self.audio_threshold,
-                self.audio_ceiling,
-                self.audio_punch,
-            )
-
+        # Global band levels stay the shared detection readout (meter,
+        # colour choice, dominant band). A lamp with a group Dynamics
+        # override re-drives its own levels below with its parameters.
+        global_params = self._dynamics_for(None)
         self.band_levels = [
-            drive(value) if active[index] else 0.0
+            self._drive_level(value, global_params) if active[index] else 0.0
             for index, value in enumerate(combined)
         ]
 
@@ -2485,7 +2585,7 @@ class Reaction:
             # stand in for the missing overall peak instead of holding still.
             overall_db = max(overall_db, band_hot)
         overall = (
-            drive(overall_db)
+            self._drive_level(overall_db, global_params)
             if overall_db is not None
             else max(self.band_levels)
         )
@@ -2523,6 +2623,25 @@ class Reaction:
         }
         for index, ip in enumerate(lights):
             assigned = assignments[ip]
+            # A group Dynamics override re-drives only this lamp's levels;
+            # detection, assignments and colour choice stay global.
+            override = self._group_dyn.get(ip)
+            if override:
+                params = self._dynamics_for(ip)
+                driven = [
+                    self._drive_level(value, params) if active[band_index] else 0.0
+                    for band_index, value in enumerate(combined)
+                ]
+                if self.active_bands:
+                    ip_overall = (
+                        max((driven[band_index] for band_index in soloed), default=0.0)
+                        if soloed
+                        else max(driven)
+                    )
+                elif overall_db is not None:
+                    ip_overall = self._drive_level(overall_db, params)
+                else:
+                    ip_overall = max(driven)
             if assigned:
                 active_assigned = [
                     band_index
@@ -2530,10 +2649,15 @@ class Reaction:
                     if active[band_index]
                 ]
                 if active_assigned:
-                    level = sum(
-                        self.band_levels[band_index]
-                        for band_index in active_assigned
-                    ) / len(active_assigned)
+                    if override:
+                        level = sum(
+                            driven[band_index] for band_index in active_assigned
+                        ) / len(active_assigned)
+                    else:
+                        level = sum(
+                            self.band_levels[band_index]
+                            for band_index in active_assigned
+                        ) / len(active_assigned)
                     color_band = max(
                         active_assigned,
                         key=lambda band_index: self.band_levels[band_index],
@@ -2549,7 +2673,7 @@ class Reaction:
                     color_band = assigned[0]
                     pulse = self.beat_at
             else:
-                level = overall
+                level = ip_overall if override else overall
                 color_band = dominant
                 pulse = self.beat_at
             self.levels[ip] = level
@@ -2590,33 +2714,41 @@ class Reaction:
         motion = self.motion.get(ip, 0.0)
         return max(0.2, 1.0 + 0.35 * self.amount * (motion - 0.5))
 
-    def _auto_release(self, ip: str, dt: float, level: float) -> float:
-        """Release time for the selected auto mode, updated per send tick."""
+    def _auto_release(self, ip: str, dt: float, level: float, params=None) -> float:
+        """Release time for the selected auto mode, updated per send tick.
+
+        `params` is the lamp's resolved Dynamics (its group's override
+        merged over the global set); without it the global values apply.
+        The per-IP sustain history itself never resets on a group move.
+        """
         sustain = self.sustain.get(ip, 0.0)
         if level > 0.05:
             sustain = min(2.0, sustain + max(0.0, dt))
         else:
             sustain = max(0.0, sustain - max(0.0, dt) * 2.0)
         self.sustain[ip] = sustain
-        if self.auto == "api":
-            return min(1.2, max(0.06, self.audio_release * 1.35))
-        if self.auto in ("ssl", "hybrid"):
+        auto = params["auto"] if params else self.auto
+        base_release = params["release"] if params else self.audio_release
+        if auto == "api":
+            return min(1.2, max(0.06, base_release * 1.35))
+        if auto in ("ssl", "hybrid"):
             # SSL-style dual release: a short time constant for hits, a long
             # one once the program has been compressed for a while.
             program = min(1.0, sustain / 0.9)
-            fast = max(0.02, self.audio_release)
+            fast = max(0.02, base_release)
             slow = min(2.0, max(0.45, fast * 8.0))
             return fast + (slow - fast) * program
-        return self.audio_release
+        return base_release
 
-    def _auto_level(self, target: float) -> float:
+    def _auto_level(self, target: float, auto=None) -> float:
         """API-inspired soft knee: lift quiet detail instead of gating it."""
-        if self.auto in ("api", "hybrid"):
+        if (self.auto if auto is None else auto) in ("api", "hybrid"):
             return max(0.0, min(1.0, target)) ** 0.85
         return target
 
     def dimming(self, ip: str, base: int, now: float, dt: float) -> int:
         """Per-bulb dimming for this send tick, including short pulses."""
+        dyn_params = self._dynamics_for(ip)
         if self.mode == "equalize":
             mult = self.gain
         elif self.mode == "cut":
@@ -2632,27 +2764,27 @@ class Reaction:
             age = now - pulse_at if pulse_at is not None else float("inf")
             power = self.levels.get(ip, 0.0)
             release = (
-                self._auto_release(ip, dt, power)
-                if self.comp_on
-                else self.audio_release
+                self._auto_release(ip, dt, power, dyn_params)
+                if dyn_params["comp_on"]
+                else dyn_params["release"]
             )
-            flash = beat_pulse(age, self.audio_attack, release)
+            flash = beat_pulse(age, dyn_params["attack"], release)
             # Any solid hit reaches full brightness; the gate already rejects
             # quiet ticks, so the remaining level only tapers the softest.
-            gain = min(1.0, 0.5 + power) if self.comp_on else power
+            gain = min(1.0, 0.5 + power) if dyn_params["comp_on"] else power
             mult = steady + (1.0 - steady) * flash * gain
         elif self.mode == "vu":
             span = self.vu_span * self.amount
             target = 1.0 - span + span * self.levels.get(ip, 0.0)
-            if self.comp_on:
-                target = self._auto_level(target)
+            if dyn_params["comp_on"]:
+                target = self._auto_level(target, dyn_params["auto"])
             previous = self.vu_env.get(ip, target)
             release = (
-                self._auto_release(ip, dt, target)
-                if self.comp_on
-                else self.audio_release
+                self._auto_release(ip, dt, target, dyn_params)
+                if dyn_params["comp_on"]
+                else dyn_params["release"]
             )
-            tau = self.audio_attack if target >= previous else release
+            tau = dyn_params["attack"] if target >= previous else release
             alpha = 1.0 - math.exp(-max(0.0, dt) / max(0.001, tau))
             mult = previous + (target - previous) * alpha
             self.vu_env[ip] = mult
@@ -3080,6 +3212,11 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
             dt = min(0.25, max(0.0, now - last_tick))
             last_tick = now
 
+            # Refresh the bus snapshot here (gated to 250 ms inside
+            # MixBus); the Dynamics generation is only installed when a
+            # new valid frame is processed, below.
+            bus.refresh(now)
+
             # The bridge writes at about 1 Hz; polling twice a second is
             # enough to notice a fresh or a stale reading without touching
             # the disk on every 3-6 ms fade pass.
@@ -3137,6 +3274,17 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
                             last_error = None
                             if has_zones:
                                 stats_frames += 1
+                            # Stage 6.1 coherence: install the Dynamics
+                            # generation from the current bus snapshot
+                            # immediately before the update that computes
+                            # levels from it. dimming() then keeps using
+                            # this generation until the next processed
+                            # frame installs another — levels and envelope
+                            # never mix generations, and a config change
+                            # takes effect on the next processed frame.
+                            reaction.set_group_dynamics(
+                                group_dynamics_map(bus.mix, lights)
+                            )
                             raw = {}
                             if has_zones:
                                 for ip, zone in zip(lights, zone_names):
@@ -3174,7 +3322,6 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
                 # release into almost a second.
                 send_dt = min(0.25, max(0.0, now - last_send))
                 last_send = now
-                bus.refresh(now)
                 tracks = bus.mix["tracks"]
                 groups = bus.mix["groups"]
                 master = bus.mix["master"]

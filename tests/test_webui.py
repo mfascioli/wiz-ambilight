@@ -1556,6 +1556,115 @@ class MixPanelTests(unittest.TestCase):
         self.assertFalse(track["solo"])
         self.assertIsNone(snapshot["mix_error"])
 
+    def test_group_dyn_round_trips_through_the_mix(self):
+        panel = self.make_panel()
+        dyn = {
+            "threshold": -30.0,
+            "attack": 10.0,
+            "release": 250.0,
+            "punch": 2.0,
+            "auto": "off",
+            "enabled": True,
+        }
+        panel.update_mix({"groups": {"Desk": {"dyn": dyn}}})
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["groups"]["Desk"]["dyn"], dyn)
+        on_disk = json.loads(self.mix_file().read_text(encoding="utf-8"))
+        self.assertEqual(on_disk["groups"]["Desk"]["dyn"], dyn)
+
+    def test_group_dyn_null_returns_to_inheriting_global(self):
+        panel = self.make_panel()
+        complete = {
+            "threshold": -30.0,
+            "attack": 1.0,
+            "release": 55.0,
+            "punch": 3.0,
+            "auto": "off",
+            "enabled": True,
+        }
+        panel.update_mix({"groups": {"Desk": {"dyn": complete}}})
+        panel.update_mix({"groups": {"Desk": {"dyn": None}}})
+        self.assertIsNone(panel.get_mix()["mix"]["groups"]["Desk"]["dyn"])
+
+    def test_invalid_group_dyn_is_rejected(self):
+        panel = self.make_panel()
+        complete = {
+            "threshold": -30.0,
+            "attack": 1.0,
+            "release": 55.0,
+            "punch": 3.0,
+            "auto": "off",
+            "enabled": True,
+        }
+        with self.assertRaises(ValueError):
+            panel.update_mix({"groups": {"Desk": {"dyn": {**complete, "threshold": 5}}}})
+        with self.assertRaises(ValueError):
+            panel.update_mix({"groups": {"Desk": {"dyn": {**complete, "auto": "bogus"}}}})
+        # Incomplete objects are rejected, never merged with global values.
+        with self.assertRaises(ValueError):
+            panel.update_mix({"groups": {"Desk": {"dyn": {"threshold": -30.0}}}})
+        # A dyn write for a group that no longer exists is rejected too:
+        # a late flush can never resurrect a renamed/deleted group here.
+        with self.assertRaises(ValueError):
+            panel.update_mix({"groups": {"Nope": {"dyn": complete}}})
+
+    def test_concurrent_group_dyn_updates_both_survive(self):
+        # Server side of write ordering: update_mix is a locked
+        # read-modify-write, so overlapping requests for different
+        # groups cannot lose each other's update.
+        panel = self.make_panel()
+        panel.config["groups"]["Studio"] = ["10.0.0.3"]
+        base = {
+            "threshold": -30.0,
+            "attack": 10.0,
+            "release": 250.0,
+            "punch": 2.0,
+            "auto": "off",
+            "enabled": True,
+        }
+        barrier = threading.Barrier(2)
+        errors = []
+
+        def write(name, dyn):
+            try:
+                barrier.wait(timeout=5)
+                panel.update_mix({"groups": {name: {"dyn": dyn}}})
+            except Exception as exc:  # collected and asserted below
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=write, args=("Desk", base)),
+            threading.Thread(
+                target=write, args=("Studio", {**base, "threshold": -12.0})
+            ),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        self.assertEqual(errors, [])
+        groups = panel.get_mix()["mix"]["groups"]
+        self.assertEqual(groups["Desk"]["dyn"], base)
+        self.assertEqual(groups["Studio"]["dyn"]["threshold"], -12.0)
+
+    def test_group_rename_preserves_dyn_and_delete_prunes_it(self):
+        panel = self.make_panel()
+        complete = {
+            "threshold": -30.0,
+            "attack": 1.0,
+            "release": 55.0,
+            "punch": 3.0,
+            "auto": "off",
+            "enabled": True,
+        }
+        panel.update_mix({"groups": {"Desk": {"dyn": complete}}})
+        panel.set_group({"name": "Office", "previous": "Desk"})
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["groups"]["Office"]["dyn"], complete)
+        self.assertNotIn("Desk", mix["groups"])
+        panel.set_group({"name": "Office", "delete": True})
+        self.assertEqual(panel.get_mix()["mix"]["groups"], {})
+
     def test_eq_and_dynamics_config_changes_restart_a_running_sync(self):
         panel = self.make_panel()
         panel.session.running = lambda: True
@@ -1740,7 +1849,14 @@ class MixPanelTests(unittest.TestCase):
         mix = panel.get_mix()["mix"]
         self.assertEqual(
             mix["groups"]["Desk"],
-            {"gain": 0.5, "hue": 120.0, "sat": 1.0, "mute": True, "solo": True},
+            {
+                "gain": 0.5,
+                "hue": 120.0,
+                "sat": 1.0,
+                "mute": True,
+                "solo": True,
+                "dyn": None,
+            },
         )
         self.assertEqual(mix["tracks"]["10.0.0.2"]["hold"]["rgb"], [10, 20, 30])
         self.assertEqual(mix["tracks"]["10.0.0.2"]["clip"], "Cinema")

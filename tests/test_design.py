@@ -12,7 +12,11 @@ generic card dashboard, a Rooms workflow, or an EQ that only pretends to be
 draggable.
 """
 
+import json
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -763,6 +767,302 @@ class DynamicsTests(unittest.TestCase):
         self.assertIn("react_auto", JS)
         self.assertIn("react_threshold", JS)
         self.assertIn("react_punch", JS)
+
+    def test_dynamics_scope_selector_and_inheritance_state(self):
+        # Stage 6.1: one Dynamics module, two contexts. GLOBAL keeps the
+        # existing config path; GROUP edits only groups[name].dyn in the
+        # mix bus and shows INHERIT GLOBAL until the first edit.
+        for element_id in ("compScopeGlobal", "compScopeGroup", "compInherit", "compScopeState"):
+            with self.subTest(element=element_id):
+                self.assertIn(f'id="{element_id}"', HTML)
+        self.assertIn("INHERIT GLOBAL", JS)
+        self.assertIn("compEffective", JS)
+        self.assertIn("saveGroupDyn", JS)
+        self.assertIn('"/api/mix"', JS)
+        self.assertIn("dyn", WEBUI)
+
+    def test_chain_still_has_six_modules(self):
+        # Group scope must not become a seventh device or a second chain.
+        self.assertEqual(HTML.count('class="device '), 6)
+
+    def test_debounced_save_keeps_its_captured_target(self):
+        # Behavioural: run the actual capture/debounce block from app.js
+        # under Node with fake timers. A save must land in the context
+        # captured at schedule time, never in the context selected when
+        # the timer fires, and Inherit must cancel its group's pending
+        # save so no timer recreates the override afterwards.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        start = JS.index("// --- comp save capture")
+        end = JS.index("// --- end comp save capture ---")
+        block = JS[start:end]
+        harness = """
+let writes = [];
+let timers = new Map();
+let nextTimer = 1;
+const window = {
+  setTimeout: (fn) => { const id = nextTimer++; timers.set(id, fn); return id; },
+  clearTimeout: (id) => timers.delete(id),
+};
+function fireTimers() { const fns = [...timers.values()]; timers.clear(); fns.forEach((fn) => fn()); }
+const state = { compScope: "group", comp: { threshold: -20, attack: 2, release: 80, punch: 2 } };
+let selected = "A";
+function compGroupName() { return selected; }
+function compEffective() { return { auto: "ssl", enabled: true }; }
+function action(url, payload) { writes.push([url, payload]); }
+""" + block + """
+function reset() {
+  writes = []; timers.clear(); compPending = null;
+  state.compScope = "group"; selected = "A";
+  state.comp = { threshold: -20, attack: 2, release: 80, punch: 2 };
+}
+const out = {};
+reset(); state.comp.threshold = -24; saveComp(); selected = "B"; fireTimers(); out.s1 = writes;
+reset(); saveComp(); state.compScope = "global"; fireTimers(); out.s2 = writes;
+reset(); saveComp(); cancelPendingCompSave("A");
+action("/api/mix", { groups: { A: { dyn: null } } }, null); fireTimers(); out.s3 = writes;
+reset(); state.compScope = "global"; saveComp(); state.compScope = "group"; selected = "B"; fireTimers(); out.s4 = writes;
+// 5. Edit A, switch to B and edit B: A flushes first, B follows — neither lost.
+reset(); saveComp(); selected = "B"; state.comp.threshold = -10; saveComp(); fireTimers(); out.s5 = writes;
+// 6. Edit A, switch to GLOBAL and edit there: both writes survive, in order.
+reset(); saveComp(); state.compScope = "global"; state.comp.threshold = -15; saveComp(); fireTimers(); out.s6 = writes;
+// 7. Edit GLOBAL, switch to Group A and edit there: both writes survive.
+reset(); state.compScope = "global"; saveComp(); state.compScope = "group"; selected = "A"; state.comp.threshold = -28; saveComp(); fireTimers(); out.s7 = writes;
+// 8. A group-scoped cancel never touches a pending GLOBAL save.
+reset(); state.compScope = "global"; saveComp(); cancelPendingCompSave("A"); fireTimers(); out.s8 = writes;
+// 9. A group-scoped cancel never touches another group's pending save.
+reset(); selected = "B"; saveComp(); cancelPendingCompSave("A"); fireTimers(); out.s9 = writes;
+// 10. Immediate Group A update merges its pending edit and cancels its timer.
+reset(); state.comp.threshold = -28; saveComp(); saveGroupDyn({ enabled: false }); fireTimers(); out.s10 = writes;
+// 11. Immediate Group A update leaves a pending GLOBAL save alive.
+reset(); state.compScope = "global"; saveComp(); state.compScope = "group"; selected = "A"; saveGroupDyn({ enabled: false }); fireTimers(); out.s11 = writes;
+// 12. Edit A, rename A->B succeeds before expiry: suspend, retarget to
+//     B, restore — the pending edit follows and writes to B only.
+reset(); saveComp(); { const s = suspendPendingCompGroup("A"); s.group = "B"; restoreSuspendedCompSave(s); } fireTimers(); out.s12 = writes;
+// 13. Edit A, delete A succeeds before expiry: suspend and drop. No write.
+reset(); saveComp(); suspendPendingCompGroup("A"); fireTimers(); out.s13 = writes;
+// 14. After retargeting A->B, a cancel for the stale name A is a no-op.
+reset(); saveComp(); { const s = suspendPendingCompGroup("A"); s.group = "B"; restoreSuspendedCompSave(s); } cancelPendingCompSave("A"); fireTimers(); out.s14 = writes;
+// 15. Rename in flight fails: suspended save restores against A and the
+//     restored timer writes it there — nothing is lost or misaddressed.
+reset(); saveComp(); { const s = suspendPendingCompGroup("A"); fireTimers(); out.s15a = [...writes]; restoreSuspendedCompSave(s); } fireTimers(); out.s15 = writes;
+// 16. Delete in flight fails: suspended save restores against A.
+reset(); saveComp(); { const s = suspendPendingCompGroup("A"); restoreSuspendedCompSave(s); } fireTimers(); out.s16 = writes;
+// 17. While suspended, no timer fires for the suspended group.
+reset(); saveComp(); suspendPendingCompGroup("A"); fireTimers(); out.s17 = writes;
+// 18. While A is suspended, a GLOBAL edit schedules; restoring A flushes
+//     the global write first, then A follows on its own timer. Both land.
+reset(); saveComp(); { const s = suspendPendingCompGroup("A"); state.compScope = "global"; state.comp.threshold = -15; saveComp(); restoreSuspendedCompSave(s); } fireTimers(); out.s18 = writes;
+// 19. Rename response lost but server applied it: reconcile retargets to B.
+reset(); saveComp(); { const s = suspendPendingCompGroup("A"); restoreSuspendedCompSave(resolveSuspendedAfterFailure(s, ["B"], "B")); } fireTimers(); out.s19 = writes;
+// 20. Rename genuinely failed (A still exists): restore targets A.
+reset(); saveComp(); { const s = suspendPendingCompGroup("A"); restoreSuspendedCompSave(resolveSuspendedAfterFailure(s, ["A"], "B")); } fireTimers(); out.s20 = writes;
+// 21. Delete response lost but server applied it: group gone, save discarded.
+reset(); saveComp(); { const s = suspendPendingCompGroup("A"); restoreSuspendedCompSave(resolveSuspendedAfterFailure(s, [], null)); } fireTimers(); out.s21 = writes;
+// 22. Delete genuinely failed (A still exists): restore targets A.
+reset(); saveComp(); { const s = suspendPendingCompGroup("A"); restoreSuspendedCompSave(resolveSuspendedAfterFailure(s, ["A"], null)); } fireTimers(); out.s22 = writes;
+console.log(JSON.stringify(out));
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "harness.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True, timeout=30
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        # 1. Edit A, switch to B before the timer: write stays aimed at A
+        #    with the values captured at schedule time.
+        (url, payload), = out["s1"]
+        self.assertEqual(url, "/api/mix")
+        self.assertEqual(list(payload["groups"]), ["A"])
+        self.assertEqual(
+            payload["groups"]["A"]["dyn"],
+            {"threshold": -24, "attack": 2, "release": 80, "punch": 2, "auto": "ssl", "enabled": True},
+        )
+        # 2. Edit A, switch to GLOBAL: still addressed to A.
+        (url, payload), = out["s2"]
+        self.assertEqual(url, "/api/mix")
+        self.assertEqual(list(payload["groups"]), ["A"])
+        # 3. Edit A, Inherit: cancel + dyn null, and no timer recreates it.
+        self.assertEqual(out["s3"], [["/api/mix", {"groups": {"A": {"dyn": None}}}]])
+        # 4. Edit GLOBAL, switch to GROUP B: pending write stays global.
+        (url, payload), = out["s4"]
+        self.assertEqual(url, "/api/config")
+        self.assertEqual(payload["react_threshold"], -20)
+        # The Inherit handler itself cancels before submitting null.
+        handler = JS[JS.index('on("compInherit"'):JS.index('on("compInherit"') + 300]
+        self.assertLess(
+            handler.index("cancelPendingCompSave(name)"),
+            handler.index("dyn: null"),
+        )
+        # 5. A then B edits: A flushes first with its captured values,
+        #    then B writes after its own debounce. Neither is lost.
+        self.assertEqual([w[0] for w in out["s5"]], ["/api/mix", "/api/mix"])
+        self.assertEqual(list(out["s5"][0][1]["groups"]), ["A"])
+        self.assertEqual(out["s5"][0][1]["groups"]["A"]["dyn"]["threshold"], -20)
+        self.assertEqual(list(out["s5"][1][1]["groups"]), ["B"])
+        self.assertEqual(out["s5"][1][1]["groups"]["B"]["dyn"]["threshold"], -10)
+        # 6. A then GLOBAL: mix write for A, then the global config write.
+        self.assertEqual([w[0] for w in out["s6"]], ["/api/mix", "/api/config"])
+        self.assertEqual(out["s6"][1][1]["react_threshold"], -15)
+        # 7. GLOBAL then A: config write first, then the mix write for A.
+        self.assertEqual([w[0] for w in out["s7"]], ["/api/config", "/api/mix"])
+        self.assertEqual(out["s7"][1][1]["groups"]["A"]["dyn"]["threshold"], -28)
+        # 8. Cancel scoped to a group leaves a pending GLOBAL save intact.
+        self.assertEqual(out["s8"], [["/api/config", out["s8"][0][1]]])
+        self.assertEqual(out["s8"][0][1]["react_threshold"], -20)
+        # 9. Cancel scoped to A leaves B's pending save intact.
+        (url, payload), = out["s9"]
+        self.assertEqual(url, "/api/mix")
+        self.assertEqual(list(payload["groups"]), ["B"])
+        # 10. Immediate A write merges the pending A edit (threshold -28
+        #     survives into the payload) and the timer writes nothing more.
+        (url, payload), = out["s10"]
+        self.assertEqual(url, "/api/mix")
+        self.assertEqual(payload["groups"]["A"]["dyn"]["threshold"], -28)
+        self.assertFalse(payload["groups"]["A"]["dyn"]["enabled"])
+        # 11. Immediate A write does not discard a pending GLOBAL save.
+        self.assertEqual([w[0] for w in out["s11"]], ["/api/mix", "/api/config"])
+        # 12. Rename retargets the pending edit: one write, to B only.
+        (url, payload), = out["s12"]
+        self.assertEqual(url, "/api/mix")
+        self.assertEqual(list(payload["groups"]), ["B"])
+        self.assertEqual(payload["groups"]["B"]["dyn"]["threshold"], -20)
+        # 13. Delete cancels the pending edit: nothing is written.
+        self.assertEqual(out["s13"], [])
+        # 14. A cancel for the pre-rename name does not kill the retargeted save.
+        (url, payload), = out["s14"]
+        self.assertEqual(list(payload["groups"]), ["B"])
+        # 15. Failed rename: nothing fires while suspended, then the
+        #     restored save writes to A (the name that still exists).
+        self.assertEqual(out["s15a"], [])
+        (url, payload), = out["s15"]
+        self.assertEqual(list(payload["groups"]), ["A"])
+        # 16. Failed delete: same restore path, write lands on A.
+        (url, payload), = out["s16"]
+        self.assertEqual(list(payload["groups"]), ["A"])
+        # 17. While suspended the timer is stopped: no write at all.
+        self.assertEqual(out["s17"], [])
+        # 18. Suspended A + newer GLOBAL pending: restoring flushes the
+        #     global write first, then A follows — both survive.
+        self.assertEqual([w[0] for w in out["s18"]], ["/api/config", "/api/mix"])
+        self.assertEqual(out["s18"][0][1]["react_threshold"], -15)
+        self.assertEqual(list(out["s18"][1][1]["groups"]), ["A"])
+        # 19. Ambiguous rename failure reconciled to B (server applied it).
+        (url, payload), = out["s19"]
+        self.assertEqual(list(payload["groups"]), ["B"])
+        # 20. Genuine rename failure: restored against A.
+        (url, payload), = out["s20"]
+        self.assertEqual(list(payload["groups"]), ["A"])
+        # 21. Ambiguous delete failure reconciled to gone: nothing written.
+        self.assertEqual(out["s21"], [])
+        # 22. Genuine delete failure: restored against A.
+        (url, payload), = out["s22"]
+        self.assertEqual(list(payload["groups"]), ["A"])
+        # Lifecycle handlers suspend before their request and resolve the
+        # suspended save from the outcome (restore on failure included).
+        save_editor = JS[JS.index("async function saveGroupEditor"):JS.index("async function saveGroupEditor") + 1400]
+        self.assertLess(
+            save_editor.index("suspendPendingCompGroup(dialog.previous)"),
+            save_editor.index('action("/api/group"'),
+        )
+        self.assertIn("suspended.group = name", save_editor)
+        self.assertIn("await reconciledSuspendedSave(suspended, name)", save_editor)
+        delete_group = JS[JS.index("async function deleteGroup"):JS.index("async function deleteGroup") + 900]
+        self.assertLess(
+            delete_group.index("suspendPendingCompGroup(name)"),
+            delete_group.index('action("/api/group"'),
+        )
+        self.assertIn("await reconciledSuspendedSave(suspended)", delete_group)
+
+    def test_action_queue_serializes_overlapping_writes(self):
+        # Behavioural: the production action() promise queue must issue
+        # and complete overlapping mix writes in order, even when the
+        # first request is slower than the second would be on its own.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        start = JS.index("let actionQueue")
+        end = JS.index("function applySnapshot")
+        block = JS[start:end]
+        harness = """
+const calls = [];
+const completed = [];
+const delays = { A: 40, B: 0 };
+function api(path, body) {
+  const key = Object.keys(body.groups || {})[0] || "?";
+  calls.push(key);
+  return new Promise((resolve) => setTimeout(() => { completed.push(key); resolve({}); }, delays[key] || 0));
+}
+function toast() {}
+function applySnapshot() {}
+""" + block + """
+(async () => {
+  const first = action("/api/mix", { groups: { A: { dyn: {} } } }, null);
+  const second = action("/api/mix", { groups: { B: { dyn: {} } } }, null);
+  await Promise.all([first, second]);
+  console.log(JSON.stringify({ calls, completed }));
+})();
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "queue.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True, timeout=30
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["calls"], ["A", "B"])
+        self.assertEqual(out["completed"], ["A", "B"])
+
+    def test_action_queue_survives_a_failed_request(self):
+        # A rejected request resolves to null inside action() and must
+        # not poison the queue: the next valid request still executes,
+        # in order.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        start = JS.index("let actionQueue")
+        end = JS.index("function applySnapshot")
+        block = JS[start:end]
+        harness = """
+const attempts = [];
+const completed = [];
+function api(path, body) {
+  const key = Object.keys(body.groups || {})[0] || "?";
+  attempts.push(key);
+  return new Promise((resolve, reject) => setTimeout(() => {
+    if (key === "A") reject(new Error("boom"));
+    else { completed.push(key); resolve({ ok: true }); }
+  }, key === "A" ? 20 : 0));
+}
+function toast() {}
+function applySnapshot() {}
+""" + block + """
+(async () => {
+  const first = action("/api/mix", { groups: { A: { dyn: {} } } }, null);
+  const second = action("/api/mix", { groups: { B: { dyn: {} } } }, null);
+  const results = await Promise.all([first, second]);
+  console.log(JSON.stringify({
+    attempts,
+    completed,
+    results: results.map((r) => (r === null ? null : "ok")),
+  }));
+})();
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "queue-fail.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True, timeout=30
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["attempts"], ["A", "B"])
+        self.assertEqual(out["completed"], ["B"])
+        self.assertEqual(out["results"], [None, "ok"])
 
 
 class CspSafeMarkupTests(unittest.TestCase):

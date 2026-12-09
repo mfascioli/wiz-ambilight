@@ -2142,6 +2142,13 @@ class Panel:
                     for field in ("gain", "hue", "sat", "mute", "solo"):
                         if field in entry:
                             target[field] = entry[field]
+                    if "dyn" in entry:
+                        # Stage 6.1: per-group Dynamics. null returns the
+                        # group to inheriting the global configuration.
+                        if entry["dyn"] is None:
+                            target.pop("dyn", None)
+                        else:
+                            target["dyn"] = entry["dyn"]
             if "master" in patch:
                 entry = patch["master"]
                 if not isinstance(entry, dict):

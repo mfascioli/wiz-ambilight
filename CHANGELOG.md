@@ -4,6 +4,13 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
 
 ## Unreleased
 
+- **Per-group Dynamics (Stage 6.1):** the Dynamics module gained a
+  GLOBAL/GROUP scope. A selected group can carry its own gate, punch,
+  rise/fall, auto-release and bypass (`groups[name].dyn` in the mix bus),
+  applied per lamp from the next processed frame — no restart, no second
+  engine. Groups without an override inherit the global Dynamics exactly,
+  ungrouped lamps always use it, and moving a lamp keeps its envelope
+  history. Detection, assignments and the Lua analyser remain global.
 - **Windows support (beta):** shared Python/Lua path resolution, the Lua
   install path and launch-mode script copy on Windows (no Developer Mode
   needed), and a Lua state writer that moves the previous document aside
