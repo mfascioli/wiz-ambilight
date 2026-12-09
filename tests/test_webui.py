@@ -1,5 +1,6 @@
 """Tests for the local web panel (no bulbs, no browser)."""
 
+import ctypes
 import json
 import os
 import stat
@@ -2541,6 +2542,41 @@ class HttpTests(unittest.TestCase):
             self.request("/../mpv_ambilight.py")
         caught.exception.close()
         self.assertEqual(caught.exception.code, 404)
+
+
+@unittest.skipUnless(os.name == "nt", "Windows file picker")
+class WindowsPickerTests(unittest.TestCase):
+    def test_dialog_struct_is_the_win32_layout(self):
+        # The ctypes mirror must match OPENFILENAMEW (152 bytes on
+        # 64-bit Windows); a wrong layout would corrupt the call.
+        captured = {}
+
+        def fake(dialog):
+            captured["size"] = dialog.lStructSize
+            captured["sizeof"] = ctypes.sizeof(dialog)
+            captured["flags"] = dialog.Flags
+            captured["filter"] = dialog.lpstrFilter
+            return False
+
+        with mock.patch.object(webui, "_get_open_file_name", fake):
+            self.assertEqual(webui.pick_file(), "")
+        self.assertEqual(captured["size"], captured["sizeof"])
+        self.assertGreaterEqual(captured["sizeof"], 88)
+        self.assertTrue(captured["flags"] & 0x00001000)  # FILEMUSTEXIST
+        self.assertTrue(captured["flags"] & 0x00080000)  # EXPLORER
+        self.assertIn("Video files", captured["filter"])
+        self.assertIn("*.mkv", captured["filter"])
+
+    def test_selected_path_is_returned(self):
+        def fake(dialog):
+            chosen = ctypes.create_unicode_buffer(r"C:\videos\movie.mkv")
+            ctypes.memmove(
+                dialog.lpstrFile, chosen, (len(r"C:\videos\movie.mkv")) * 2
+            )
+            return True
+
+        with mock.patch.object(webui, "_get_open_file_name", fake):
+            self.assertEqual(webui.pick_file(), r"C:\videos\movie.mkv")
 
 
 class ConfigPermissionTests(unittest.TestCase):

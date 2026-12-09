@@ -48,11 +48,11 @@ downloads code, and no installer fetches anything at all.
   (Linux), `ps -p <pid> -o command=` (macOS/BSD) or, on Windows, the target's
   own process parameters read through the Win32 API (no shell) contain both
   this script and `mpv_ambilight`; when the command line cannot be read, the
-  panel refuses to adopt. The file picker tries `osascript` (macOS), `zenity`
-  and `kdialog`,
-  always with an argument list and a 120 s timeout; when none of them exists
-  it returns an empty path and the manual **Video file** field stays the way
-  to choose a file.
+  panel refuses to adopt. The file picker uses `osascript` (macOS), `zenity`
+  and `kdialog` with an argument list and a 120 s timeout, or the native
+  Windows common dialog (`GetOpenFileNameW`, no subprocess) on Windows; when
+  none is available it returns an empty path and the manual **Video file**
+  field stays the way to choose a file.
 - **Audio.** `beat` and `vu` analyse the audio mpv is already decoding. The
   Lua script appends three labelled `lavfi` stages to mpv's audio filter chain
   only while one of those modes is selected: `astats` for the overall levels,

@@ -3259,7 +3259,91 @@ def make_server(panel: Panel, port: int = DEFAULT_PORT):
 # --------------------------------------------------------------------------- #
 
 
+def _get_open_file_name(open_file_name) -> bool:
+    """Call the Win32 common file dialog (split out for tests)."""
+    import ctypes
+
+    comdlg32 = ctypes.WinDLL("comdlg32", use_last_error=True)
+    comdlg32.GetOpenFileNameW.argtypes = [ctypes.c_void_p]
+    comdlg32.GetOpenFileNameW.restype = ctypes.c_bool
+    return bool(comdlg32.GetOpenFileNameW(ctypes.byref(open_file_name)))
+
+
+def _windows_pick_file() -> str:
+    """Native Windows file dialog via GetOpenFileNameW, or ``""``.
+
+    Standard library ctypes only: no subprocess and no shell. The dialog
+    runs modally in the calling thread; cancelling it returns ``""`` and
+    the manual Video file field stays the way to type a path.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    class OPENFILENAMEW(ctypes.Structure):
+        _fields_ = [
+            ("lStructSize", wintypes.DWORD),
+            ("hwndOwner", wintypes.HWND),
+            ("hInstance", ctypes.c_void_p),
+            ("lpstrFilter", wintypes.LPCWSTR),
+            ("lpstrCustomFilter", wintypes.LPWSTR),
+            ("nMaxCustFilter", wintypes.DWORD),
+            ("nFilterIndex", wintypes.DWORD),
+            ("lpstrFile", ctypes.c_void_p),
+            ("nMaxFile", wintypes.DWORD),
+            ("lpstrFileTitle", wintypes.LPWSTR),
+            ("nMaxFileTitle", wintypes.DWORD),
+            ("lpstrInitialDir", wintypes.LPCWSTR),
+            ("lpstrTitle", wintypes.LPCWSTR),
+            ("Flags", wintypes.DWORD),
+            ("nFileOffset", wintypes.WORD),
+            ("nFileExtension", wintypes.WORD),
+            ("lpstrDefExt", wintypes.LPCWSTR),
+            ("lCustData", ctypes.c_void_p),
+            ("lpfnHook", ctypes.c_void_p),
+            ("lpTemplateName", wintypes.LPCWSTR),
+            ("pvReserved", ctypes.c_void_p),
+            ("dwReserved", wintypes.DWORD),
+            ("FlagsEx", wintypes.DWORD),
+        ]
+
+    OFN_HIDEREADONLY = 0x00000004
+    OFN_NOCHANGEDIR = 0x00000008
+    OFN_PATHMUSTEXIST = 0x00000800
+    OFN_FILEMUSTEXIST = 0x00001000
+    OFN_EXPLORER = 0x00080000
+
+    extensions = "*.mkv;*.mp4;*.webm;*.avi;*.mov;*.m4v;*.ts;*.m2ts"
+    file_filter = (
+        f"Video files ({extensions})\x00{extensions}\x00"
+        "All files (*.*)\x00*.*\x00\x00"
+    )
+    buffer = ctypes.create_unicode_buffer(4096)
+    dialog = OPENFILENAMEW()
+    dialog.lStructSize = ctypes.sizeof(dialog)
+    dialog.lpstrFilter = file_filter
+    dialog.nFilterIndex = 1
+    dialog.lpstrFile = ctypes.cast(buffer, ctypes.c_void_p).value
+    dialog.nMaxFile = len(buffer)
+    dialog.lpstrInitialDir = str(Path.home())
+    dialog.lpstrTitle = "Choose a video for Ambilight"
+    dialog.Flags = (
+        OFN_HIDEREADONLY
+        | OFN_NOCHANGEDIR
+        | OFN_PATHMUSTEXIST
+        | OFN_FILEMUSTEXIST
+        | OFN_EXPLORER
+    )
+    try:
+        if not _get_open_file_name(dialog):
+            return ""
+    except (OSError, ctypes.ArgumentError):
+        return ""
+    return buffer.value or ""
+
+
 def pick_file() -> str:
+    if os.name == "nt":
+        return _windows_pick_file()
     candidates = []
     if sys.platform == "darwin":
         candidates.append(
