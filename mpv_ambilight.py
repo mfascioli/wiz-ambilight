@@ -2750,9 +2750,61 @@ def runtime_dir() -> Path:
 
 
 def write_json_atomic(path: Path, payload: dict) -> None:
+    text = json.dumps(payload, separators=(",", ":"))
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(payload, separators=(",", ":")))
+    if os.name == "nt":
+        import platform_acl
+
+        if platform_acl.is_verified_directory(path.parent):
+            # The runtime directory was secured and verified when this
+            # process resolved it (see paths.runtime_dir), so its
+            # protected inheritable DACL already covers the temporary
+            # file. Re-securing one file per stats tick would be pure
+            # overhead; anything outside a verified directory takes the
+            # explicit path below.
+            tmp.write_text(text)
+        else:
+            with platform_acl.open_private_temp_file(tmp) as handle:
+                handle.write(text.encode("utf-8"))
+        tmp.replace(path)
+        return
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        if hasattr(os, "fchmod"):
+            os.fchmod(handle.fileno(), 0o600)
+        handle.write(text)
     tmp.replace(path)
+
+
+def secure_known_files_on_windows(state_path: Path) -> None:
+    """Tighten existing runtime/state files at sync startup (Windows).
+
+    Lua cannot set a DACL, so a state file left by an earlier run is
+    secured here when it is application-owned; files Lua creates during
+    this run inherit the verified runtime directory instead. Problems
+    are reported, never silently claimed private. No-op on POSIX.
+    """
+    if os.name != "nt":
+        return
+    import platform_acl
+
+    try:
+        platform_acl.secure_existing_files(
+            runtime_dir(), platform_acl.RUNTIME_FILE_PATTERNS
+        )
+        if state_path.is_file():
+            platform_acl.secure_existing_file(state_path)
+    except OSError as error:
+        print(f"warning: could not verify private files: {error}", file=sys.stderr)
+
+
+def require_state_directory_on_windows(state_path: Path) -> None:
+    """Refuse (Windows) a state path Lua could not keep private."""
+    if os.name != "nt":
+        return
+    import platform_acl
+
+    platform_acl.require_private_directory_for_state(state_path.parent)
 
 
 def read_state(path: Path):
@@ -2845,6 +2897,7 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
     send_interval = 1.0 / max(1.0, audio_send_hz)
     pid = os.getpid()
     stats_path = runtime_dir() / f"stats-{pid}.json"
+    secure_known_files_on_windows(state_path)
 
     print(
         "lights: "
@@ -3122,7 +3175,18 @@ def run_launcher(args, lights, zone_names, mpv_extra):
     link = runtime / f"{SCRIPT_NAME}_run_{pid}.lua"
 
     try:
-        state_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if shared_is_windows():
+            # Lua cannot set its own DACL, so its output directory must
+            # already be private before mpv starts. The default runtime
+            # directory was secured by runtime_dir() above; a custom
+            # --state parent is verified, never re-ACLed.
+            try:
+                require_state_directory_on_windows(state_path)
+            except OSError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+        else:
+            state_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         try:
             materialize_launcher_script(link)
         except OSError as exc:
@@ -3238,7 +3302,14 @@ def run_attach(args, lights, zone_names):
     runtime = runtime_dir()
     state_path = Path(args.state) if args.state else runtime / "state.json"
     control_path = runtime / "control.json"
-    state_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if shared_is_windows():
+        try:
+            require_state_directory_on_windows(state_path)
+        except OSError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+    else:
+        state_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     if not installed_script_path().exists():
         print(
@@ -4051,8 +4122,7 @@ def main(argv=None) -> int:
     resolve_sampling(args, explicit)
 
     if args.attach:
-        run_attach(args, lights, zone_names)
-        return 0
+        return run_attach(args, lights, zone_names) or 0
 
     return run_launcher(args, lights, zone_names, mpv_extra)
 

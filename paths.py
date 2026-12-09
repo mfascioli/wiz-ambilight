@@ -61,6 +61,22 @@ def mpv_scripts_dir() -> Path:
     return config_home() / "mpv" / "scripts"
 
 
+def _ensure_app_directory(path: Path) -> Path:
+    """Create/secure an application-owned directory (the leaf only).
+
+    Windows goes through ``platform_acl`` (real DACLs, imported lazily);
+    POSIX keeps the historical ``0700`` mkdir. Tests that simulate
+    Windows path resolution patch this seam, because they assert the
+    resolved path, not the ACL.
+    """
+    if os.name == "nt":
+        import platform_acl
+
+        return platform_acl.ensure_app_directory(path)
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return path
+
+
 def runtime_dir() -> Path:
     """Return and create the shared runtime directory."""
     override = _env("XDG_RUNTIME_DIR")
@@ -75,9 +91,8 @@ def runtime_dir() -> Path:
         base = Path("/tmp")
     path = base / APP_NAME
     try:
-        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return _ensure_app_directory(path)
     except OSError as error:
         raise PathResolutionError(
             f"could not create runtime directory {path}: {error}"
         ) from error
-    return path

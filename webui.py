@@ -336,14 +336,51 @@ def display_path(path: Path) -> str:
 
 
 def write_json(path: Path, payload) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    text = json.dumps(payload, indent=2, sort_keys=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
-    try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
+    if os.name == "nt":
+        # Windows modes are ignored by the OS, so the temporary file is
+        # created with a protected DACL before any data is written;
+        # os.replace then installs that same file object (and DACL).
+        # The parent is never re-ACLed here: a missing leaf directory is
+        # created protected, an existing custom one is left alone.
+        import platform_acl
+
+        platform_acl.ensure_directory_for_write(path.parent)
+        with platform_acl.open_private_temp_file(tmp) as handle:
+            handle.write(text.encode("utf-8"))
+        tmp.replace(path)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp.write_text(text, encoding="utf-8")
+    # Not best-effort: if the private mode cannot be established the
+    # write must fail instead of leaving a world-readable config behind.
+    os.chmod(tmp, 0o600)
     tmp.replace(path)
+
+
+def secure_known_files_on_windows() -> None:
+    """Tighten existing config/runtime files at panel startup (Windows).
+
+    Only application-owned files are touched, ownership is preserved,
+    and anything that cannot be verified is reported on stderr instead
+    of being claimed private. A no-op on POSIX, where the mode bits
+    written by ``write_json`` already carry the guarantee.
+    """
+    if os.name != "nt":
+        return
+    import platform_acl
+
+    try:
+        config = shared_config_dir()
+        if config.is_dir():
+            platform_acl.ensure_app_directory(config)
+        platform_acl.secure_existing_files(config, platform_acl.CONFIG_FILE_NAMES)
+        platform_acl.secure_existing_files(
+            shared_runtime_dir(), platform_acl.RUNTIME_FILE_PATTERNS
+        )
+    except OSError as error:
+        print(f"warning: could not verify private files: {error}", file=sys.stderr)
 
 
 _IP_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
@@ -1285,6 +1322,7 @@ class Panel:
         self.demo = demo
         self.token = secrets.token_urlsafe(24)
         self.lock = threading.RLock()
+        secure_known_files_on_windows()
         self.config = load_config(core)
         self.scenes = load_scenes()
         self.live = {}

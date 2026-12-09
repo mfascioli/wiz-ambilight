@@ -47,14 +47,25 @@ def write_lux(path: Path, value: float) -> None:
 
     The sync polls the mtime, so a half-written file must never be visible:
     write a sibling temporary file, then `os.replace` swaps it in one step.
+    On Windows the temporary file is created with a protected DACL before
+    any data is written (creation modes are ignored there); the parent
+    directory is never re-ACLed, and a missing leaf is created protected.
     """
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    text = json.dumps({"lux": round(value, 2)}, separators=(",", ":")) + "\n"
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    if os.name == "nt":
+        import platform_acl
+
+        platform_acl.ensure_directory_for_write(path.parent)
+        with platform_acl.open_private_temp_file(tmp) as handle:
+            handle.write(text.encode("utf-8"))
+        os.replace(tmp, path)
+        return
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump({"lux": round(value, 2)}, handle, separators=(",", ":"))
-            handle.write("\n")
+            handle.write(text)
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -201,6 +212,13 @@ def parse_args(argv=None):
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    if os.name == "nt" and args.path.is_file():
+        import platform_acl
+
+        try:
+            platform_acl.secure_existing_file(args.path)
+        except OSError as error:
+            print(f"warning: could not verify private file: {error}", file=sys.stderr)
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.token = args.token
     server.lux_path = args.path

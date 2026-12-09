@@ -50,13 +50,15 @@ without loading the server for normal playback.
 | mpv's scripts directory (`~/.config/mpv/scripts` or `%APPDATA%\mpv\scripts`) | panel **Install Lua** / `--install-script` | a copy of the Lua script for attach mode |
 
 The platform config directory is `~/.config` on Linux/macOS and `%APPDATA%` on
-Windows. The runtime directory is `0700`; the config files and `mix.json` are written
-`0600`. When `XDG_RUNTIME_DIR` is unset, runtime files go to
-`%LOCALAPPDATA%/wiz-ambilight` on Windows and `/tmp/wiz-ambilight` on Linux
-and macOS. The Python application creates the directory before starting mpv.
-Direct use of the installed Lua script with only `--script-opts` still requires
-its output directory to exist; the script reports an error instead of invoking
-a shell to create it.
+Windows. On Linux/macOS the runtime directory is `0700` and the config files
+and `mix.json` are written `0600`. On Windows those modes are ignored by the
+OS, so the same files live in directories and carry files with a protected
+DACL instead (see *Windows permissions* below). When `XDG_RUNTIME_DIR` is
+unset, runtime files go to `%LOCALAPPDATA%/wiz-ambilight` on Windows and
+`/tmp/wiz-ambilight` on Linux and macOS. The Python application creates the
+directory before starting mpv. Direct use of the installed Lua script with
+only `--script-opts` still requires its output directory to exist; the script
+reports an error instead of invoking a shell to create it.
 
 Launch mode passes mpv a uniquely named script so only that instance reacts to
 the launcher environment. POSIX creates a symlink named
@@ -72,6 +74,42 @@ Readers never see partial JSON and a failed update leaves the last valid state
 in place; the brief interval without the destination is the limit of stock Lua.
 Strict atomic replacement would need `MoveFileEx`/`ReplaceFile`, which is not
 exposed by the Lua 5.1/5.2/LuaJIT runtime mpv embeds.
+
+### Windows permissions
+
+`platform_acl.py` is the Windows counterpart of the POSIX modes: standard
+library `ctypes` only, imported lazily, and never called on Linux/macOS.
+It reads the user SID from the process token (`OpenProcessToken` +
+`GetTokenInformation`), builds protected SDDL descriptors
+(`ConvertStringSecurityDescriptorToSecurityDescriptorW`) granting
+FullControl to exactly that SID, `NT AUTHORITY\SYSTEM` and
+`BUILTIN\Administrators`, and applies them with `CreateDirectoryW` /
+`CreateFileW` (via `SECURITY_ATTRIBUTES`) or `SetFileSecurityW` for
+existing objects. Verification (`GetNamedSecurityInfoW`,
+`GetSecurityDescriptorControl`, `GetAclInformation`, `GetAce`) requires
+the protection bit, the owner to still be the current user, and no ACE
+outside the three principals; a failed call raises `OSError` with the
+Windows error code and never falls back to inherited permissions.
+Directories get `OICI` inheritance so Lua-created state files are
+covered; files get none.
+
+The application directories (`%APPDATA%\wiz-ambilight`,
+`%LOCALAPPDATA%\wiz-ambilight`, XDG equivalents on Windows) are the only
+directories whose ACLs are ever set, and only the leaf is created.
+Existing sensitive files are tightened non-recursively at startup;
+ownership is never changed and another account's files are refused.
+Custom Python-written paths (`WIZ_AMBILIGHT_GUI_CONFIG`,
+`WIZ_AMBILIGHT_SCENES_CONFIG`, lux `--path`) are protected at file level
+through the private temporary file, without touching the parent; a
+missing parent directory is created only as one protected leaf.
+Because Lua cannot set a DACL, `--state` and the state path sent by
+attach must sit in a directory that is already private (the verified
+runtime directory or an equivalently restricted one); anything broader
+is refused before mpv is started or the control file is written, with
+no bypass flag. Symlinks, junctions and other reparse points, network
+paths and ACL-less filesystems are refused by name. Administrators
+retain FullControl by design — the DACL keeps ordinary accounts out, it
+is not protection against local administrators.
 
 ## Mix bus
 

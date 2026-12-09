@@ -34,7 +34,8 @@ downloads code, and no installer fetches anything at all.
   and the panel: nothing imports it, starts it or enables it by default. When
   you run it, it is the only process here that listens beyond loopback, on
   `0.0.0.0:8766`, with a 512-byte body cap, no outbound requests, and one
-  write: `lux.json` replaced atomically at `0600`. A reading can only change
+  write: `lux.json` replaced atomically at `0600` (a protected DACL on
+  Windows, see below). A reading can only change
   Auto Lux's brightness. The `contrib/esp32-lux/` sketch runs on the sensor
   board, not on the host, and only posts to the bridge. Set `WIZ_LUX_TOKEN` /
   `--token` to require the `X-Lux-Token` header, or `--host 127.0.0.1` to keep
@@ -66,13 +67,15 @@ downloads code, and no installer fetches anything at all.
 - **Files written.** The state file (`state-<pid>.json` in launch mode,
   `state.json` in attach), `stats-<pid>.json` and `control.json` under
   `$XDG_RUNTIME_DIR/wiz-ambilight/` (`/tmp` fallback on Linux/macOS,
-  `%LOCALAPPDATA%/wiz-ambilight` on Windows, `0700`), the optional `lux.json`
+  `%LOCALAPPDATA%/wiz-ambilight` on Windows), the optional `lux.json`
   written by the bridge beside them, the `gui-daemon.json` PID file,
   `lights.json` and `scenes.json` in the platform config directory
   (`~/.config/wiz-ambilight/` on Linux/macOS, `%APPDATA%/wiz-ambilight/` on
-  Windows, `0600`), and
-  the Lua copy in mpv's scripts folder. Nothing else is created, renamed or
-  deleted.
+  Windows), and the Lua copy in mpv's scripts folder. On Linux/macOS the
+  runtime directory is `0700` and those files are `0600`. Windows has no
+  mode bits, so the same guarantee is a protected DACL — see
+  [Windows private files](#windows-private-files) below. Nothing else is
+  created, renamed or deleted.
 
 ## Exposed interfaces
 
@@ -83,12 +86,59 @@ Every surface is listed here; if it is not in this table, it does not exist.
 | `127.0.0.1:8765` TCP | only with `--gui` | serve the local panel | loopback bind, Host/Origin checks, per-run token, strict CSP |
 | `0.0.0.0:8766` TCP | only while `contrib/lux-bridge.py` runs | receive a sensor reading from the ESP32 | 512-byte body cap, optional `X-Lux-Token`, writes only `lux.json`; `--host 127.0.0.1` keeps it local |
 | ephemeral UDP source port | during sync, discovery and direct control | send `setPilot`/`getPilot`/`getPower` and read replies | not a service, no `listen`/`accept`, short timeouts, no `bind` to a public interface |
-| the state file (`state-<pid>.json` launch, `state.json` attach), `control.json` | during sync | hand zone colors, mpv's pid and the optional audio levels from mpv to Python | runtime dir `0700` |
-| `stats-<pid>.json` | during sync, once a second | let the panel graph capture rate and real UDP traffic | runtime dir `0700`, removed on exit, ignored when older than 6 s or owned by another PID |
-| `lights.json`, `scenes.json` | panel | names, zones, rooms, saved colors and saved looks | files `0600`; values range-checked |
+| the state file (`state-<pid>.json` launch, `state.json` attach), `control.json` | during sync | hand zone colors, mpv's pid and the optional audio levels from mpv to Python | runtime dir `0700` / protected DACL on Windows |
+| `stats-<pid>.json` | during sync, once a second | let the panel graph capture rate and real UDP traffic | runtime dir `0700` / protected DACL, removed on exit, ignored when older than 6 s or owned by another PID |
+| `lights.json`, `scenes.json` | panel | names, zones, rooms, saved colors and saved looks | files `0600` / protected DACL; values range-checked |
 
 There is no inbound TCP service other than the optional panel, no UDP listener
 started by design, and no internet endpoint.
+
+## Windows private files
+
+Windows ignores the POSIX mode bits, so `platform_acl.py` (standard
+library `ctypes` only, imported lazily and never used on Linux/macOS)
+establishes the equivalent guarantee with real DACLs:
+
+- **Principals.** Exactly three SIDs get FullControl: your user SID
+  (read from the process token, never a username), `NT
+  AUTHORITY\SYSTEM` and `BUILTIN\Administrators`. Local administrators
+  keep access — a DACL cannot protect against them, and this is not
+  claimed to. Everyone, Authenticated Users, BUILTIN\Users, INTERACTIVE
+  and ANONYMOUS get nothing.
+- **Protected DACLs.** The DACL is marked protected, so a broad parent
+  (`%APPDATA%`, `%LOCALAPPDATA%`, `%TEMP%`) can never re-add ACEs. Only
+  the application leaf directories (`%APPDATA%\wiz-ambilight`,
+  `%LOCALAPPDATA%\wiz-ambilight`, or the XDG equivalents) are ever
+  secured; parents are never modified, and nothing is recursive.
+  Ownership and the SACL are preserved, no privilege or elevation is
+  requested, and a directory or file owned by another account is
+  refused rather than taken over.
+- **Private from the first byte.** Python-written files (`lights.json`,
+  `scenes.json`, `mix.json`, `gui-daemon.json`, `control.json`,
+  `lux.json`) are created through `CreateFileW` with the restrictive
+  descriptor already applied, verified before any data is written, and
+  only then installed by `os.replace` — which carries the temporary
+  file's DACL onto the destination. The once-a-second stats writer
+  relies on the already-verified runtime directory instead of
+  re-securing every tick. Existing files are tightened at startup;
+  one that is already privately protected (even user-only) is left
+  exactly as it is.
+- **Lua state files.** Stock Lua cannot set a DACL, so launch/attach
+  refuse a state path whose directory is not already private (or inside
+  a verified application directory) instead of letting mpv write state
+  somewhere readable. There is no bypass flag.
+- **Custom paths.** `WIZ_AMBILIGHT_GUI_CONFIG`,
+  `WIZ_AMBILIGHT_SCENES_CONFIG` and the lux bridge `--path` get a
+  file-level DACL without touching the parent directory; a missing
+  parent is created only as a single protected leaf.
+- **Fail closed.** Symlinks, junctions and other reparse points,
+  network shares and filesystems without ACL support (FAT32/exFAT) are
+  refused with an error naming the path, never silently followed or
+  downgraded to inherited permissions. What is *not* verified: a
+  redirected `%LOCALAPPDATA%` is resolved before use, but a state
+  directory the user points at through a junction is refused;
+  cross-account read denial is asserted by DACL inspection in tests,
+  not by logging in as a second user.
 
 ## Panel guarantees
 
@@ -113,7 +163,8 @@ started by design, and no internet endpoint.
 
 ## Provenance
 
-`mpv_ambilight.py`, `webui.py`, `lua/wiz_ambilight.lua`, `web/`, `tests/` and
+`mpv_ambilight.py`, `webui.py`, `paths.py`, `platform_acl.py` (Windows
+DACLs), `lua/wiz_ambilight.lua`, `web/`, `tests/` and
 the `assets/` generators are ours. `upstream/` is
 [wiz-hack](https://github.com/myselfshravan/wiz-hack) (MIT), kept for reference
 and never imported. The white-LED mapping and the `getPower`/`pc` metering
@@ -131,7 +182,8 @@ No other model or tool is claimed for this repository.
 
 A static read of `mpv_ambilight.py`, `webui.py` and the Lua script for this
 documentation pass confirmed the behaviour above: no outbound HTTP, no shell
-string execution, Host/Origin/token checks present, private file modes, and
+string execution, Host/Origin/token checks present, private file modes
+(protected DACLs on Windows), and
 `--install-script` copying rather than executing. That is a code read, not an
 audit.
 

@@ -739,7 +739,8 @@ process guarantees are in [`SECURITY.md`](SECURITY.md).
 - **Panel hardened.** Loopback bind, `Host`/`Origin` checks, a per-run
   `X-Wiz-Token` on every POST and a strict CSP; argument lists instead of a
   shell; paths starting with `-` rejected; only known bulbs; every value
-  range-checked; config `0600` inside `0700`. The full list is in
+  range-checked; config `0600` inside `0700` (a protected Windows DACL
+  there — see [`SECURITY.md`](SECURITY.md)). The full list is in
   [`SECURITY.md`](SECURITY.md).
 - **PID adoption checks the process.** A stale PID file alone can never make
   the panel adopt, and later stop, a foreign process: it verifies the command
@@ -771,7 +772,8 @@ created with the permissions described in
 | `WIZ_AMBILIGHT_SCENES_CONFIG` | Path to `scenes.json`. |
 
 The runtime directory is `0700`; both configuration files and `mix.json` are
-written `0600`. The JSON schemas are in
+written `0600` (on Windows the same files are protected by a DACL limited to
+you, SYSTEM and Administrators). The JSON schemas are in
 [`docs/development.md`](docs/development.md#config-format).
 
 ## ⌨️ Command Line

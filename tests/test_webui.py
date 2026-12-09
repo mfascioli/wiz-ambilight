@@ -44,8 +44,15 @@ class PathContractTests(unittest.TestCase):
         self.home.start()
         self.mkdir = mock.patch.object(paths.Path, "mkdir")
         self.mkdir.start()
+        # Directory creation is a platform seam (POSIX mkdir / Windows
+        # ACLs); these tests assert resolved paths only.
+        self.ensure = mock.patch.object(
+            paths, "_ensure_app_directory", side_effect=lambda path: path
+        )
+        self.ensure.start()
 
     def tearDown(self):
+        self.ensure.stop()
         self.mkdir.stop()
         self.home.stop()
         self.windows.stop()
@@ -114,7 +121,9 @@ class PathContractTests(unittest.TestCase):
     def test_runtime_creation_failure_identifies_the_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.environ["LOCALAPPDATA"] = tmp
-            with mock.patch.object(paths.Path, "mkdir", side_effect=OSError("denied")):
+            with mock.patch.object(
+                paths, "_ensure_app_directory", side_effect=OSError("denied")
+            ):
                 with self.assertRaisesRegex(
                     RuntimeError, "could not create runtime directory"
                 ):
@@ -133,12 +142,14 @@ class PathContractTests(unittest.TestCase):
     def test_runtime_directory_is_created(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.environ["LOCALAPPDATA"] = tmp
+            self.ensure.stop()
             self.mkdir.stop()
-            path = paths.runtime_dir()
             try:
+                path = paths.runtime_dir()
                 self.assertTrue(path.is_dir())
             finally:
                 self.mkdir.start()
+                self.ensure.start()
 
 
 class LuaPathContractTests(unittest.TestCase):
@@ -2130,6 +2141,7 @@ class SceneNormalizeTests(unittest.TestCase):
         self.assertEqual(clean["Partial"]["192.168.1.6"], {"temp": 2700})
         self.assertEqual(clean["Stringy"]["192.168.1.7"], {"dimming": 40})
 
+    @unittest.skipIf(os.name == "nt", "Windows privacy is asserted through DACLs")
     def test_round_trip_is_private(self):
         with tempfile.TemporaryDirectory() as tmp:
             old = os.environ.get("WIZ_AMBILIGHT_SCENES_CONFIG")
@@ -2532,6 +2544,7 @@ class HttpTests(unittest.TestCase):
 
 
 class ConfigPermissionTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Windows privacy is asserted through DACLs")
     def test_config_file_is_private(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "sub" / "lights.json"
