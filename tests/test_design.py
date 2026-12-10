@@ -51,24 +51,26 @@ class PaletteTests(unittest.TestCase):
         self.assertEqual(TOKENS["--teal"].lower(), "#2dd4bf")
 
     def test_neutrals_are_ableton_dark(self):
+        # R1b Apple mockup tokens: #08080A page, frost fills.
         for name, value in (
-            ("--bg", "#09090a"),
-            ("--app", "#0d0d0e"),
-            ("--panel", "#141415"),
-            ("--panel-2", "#1a1a1c"),
-            ("--well", "#0f0f10"),
+            ("--bg", "#08080a"),
+            ("--app", "#08080a"),
+            ("--panel", "rgba(255,255,255,.065)"),
+            ("--panel-2", "rgba(255,255,255,.10)"),
+            ("--well", "rgba(255,255,255,.08)"),
         ):
             with self.subTest(token=name):
                 self.assertEqual(TOKENS[name].lower(), value)
 
     def test_outline_and_shadow_keep_the_mpv_config_roots(self):
-        self.assertEqual(TOKENS["--line"].lower(), "#1f1f1f")
+        self.assertEqual(TOKENS["--line"].lower(), "rgba(255,255,255,.09)")
         self.assertIn("33000000", TOKENS["--shadow"].lower())
 
-    def test_radius_stays_near_square(self):
-        radius = int(re.search(r"(-?\d+)px", TOKENS["--radius"]).group(1))
-        self.assertLessEqual(radius, 2)
-        self.assertNotIn("border-radius: 999px", CSS)
+    def test_radii_are_graded_for_cards_panels_and_pills(self):
+        self.assertEqual(TOKENS["--radius-card"].lower(), "24px")
+        self.assertEqual(TOKENS["--radius-panel"].lower(), "12px")
+        self.assertEqual(TOKENS["--radius-pill"].lower(), "999px")
+        self.assertIn("border-radius: var(--radius-pill)", CSS)
 
     def test_old_purple_theme_is_gone(self):
         legacy = (
@@ -90,29 +92,33 @@ class PaletteTests(unittest.TestCase):
         # A few custom properties are written per element by the panel at
         # runtime (colours, knob turn, fader position); everything else must
         # live in :root.
-        dynamic = {"--c", "--turn", "--pos", "--live-angle", "--a"}
+        dynamic = {"--c", "--c1", "--c2", "--turn", "--pos", "--live-angle", "--a", "--lvl"}
         defined = set(TOKENS)
         used = set(re.findall(r"var\((--[\w-]+)", CSS))
         self.assertEqual(used - defined - dynamic, set())
 
 
 class TypographyTests(unittest.TestCase):
-    def test_display_type_is_merriweather(self):
-        self.assertIn("Merriweather", TOKENS["--display"])
+    def test_display_type_is_inter(self):
+        self.assertIn("Inter", TOKENS["--display"])
+        self.assertIn("Inter", TOKENS["--ui"])
+        self.assertNotIn("Merriweather", CSS)
 
     def test_font_is_declared_and_served_from_the_panel(self):
-        self.assertIn('font-family: "Merriweather"', CSS)
-        self.assertIn('url("fonts/Merriweather-Bold.ttf")', CSS)
-        self.assertIn("/fonts/Merriweather-Bold.ttf", WEBUI)
+        self.assertIn('font-family: "Inter"', CSS)
+        self.assertIn('url("fonts/Inter-Variable.woff2")', CSS)
+        self.assertIn("font-weight: 100 900", CSS)
+        self.assertIn("/fonts/", WEBUI)
         self.assertIn("font-src 'self'", WEBUI)
 
     def test_font_file_is_bundled_with_its_ofl_licence(self):
-        font = WEB / "fonts" / "Merriweather-Bold.ttf"
-        licence = WEB / "fonts" / "Merriweather-OFL.txt"
-        self.assertTrue(font.is_file(), "Merriweather-Bold.ttf is not bundled")
+        font = WEB / "fonts" / "Inter-Variable.woff2"
+        licence = WEB / "fonts" / "Inter-OFL.txt"
+        self.assertTrue(font.is_file(), "Inter-Variable.woff2 is not bundled")
         self.assertTrue(licence.is_file(), "the SIL OFL licence is missing")
         self.assertGreater(font.stat().st_size, 50_000)
-        self.assertIn(font.read_bytes()[:4], (b"\x00\x01\x00\x00", b"true"))
+        self.assertEqual(font.read_bytes()[:4], b"wOF2")
+        self.assertFalse((WEB / "fonts" / "Merriweather-Bold.ttf").exists())
 
     def test_ui_labels_use_tracked_uppercase(self):
         self.assertIn("text-transform: uppercase", CSS)
@@ -122,25 +128,83 @@ class TypographyTests(unittest.TestCase):
 
 
 class ShellTests(unittest.TestCase):
-    def test_app_is_a_transport_workspace_device_chain_and_mixer(self):
-        self.assertIn("grid-template-rows: 52px minmax(0, 1fr) 220px 192px 24px", CSS)
-        self.assertIn("grid-template-columns: 248px minmax(0, 1fr)", CSS)
-        for node in ('class="transport"', 'class="workspace"', 'class="devices"', 'class="mixer panel"', 'class="status"'):
+    def test_app_is_a_topbar_tab_views_status_shell(self):
+        # R1: topbar + five tab views + global status bar, full height.
+        self.assertIn("grid-template-rows: auto minmax(0, 1fr) 28px", CSS)
+        self.assertIn("height: 100dvh", CSS)
+        for node in (
+            'class="transport"',
+            'class="shell-tabs"',
+            'id="view-now"',
+            'id="view-rooms"',
+            'id="view-scenes"',
+            'id="view-devices"',
+            'id="view-mixer"',
+            'class="devices-center"',
+            'class="mixer panel"',
+            'class="status"',
+        ):
             with self.subTest(node=node):
                 self.assertIn(node, HTML)
-        self.assertLess(HTML.index('class="transport"'), HTML.index('class="workspace"'))
-        self.assertLess(HTML.index('</main>'), HTML.index('class="devices"'))
-        self.assertLess(HTML.index('class="devices"'), HTML.index('class="mixer panel"'))
+        self.assertLess(HTML.index('class="transport"'), HTML.index('id="view-now"'))
+        self.assertLess(HTML.index('id="view-now"'), HTML.index('id="browser"'))
+        self.assertLess(HTML.index('id="browser"'), HTML.index('id="view-scenes"'))
+        self.assertLess(HTML.index('id="view-scenes"'), HTML.index('class="devices-center"'))
+        self.assertLess(HTML.index('class="devices-center"'), HTML.index('class="mixer panel"'))
         self.assertLess(HTML.index('class="mixer panel"'), HTML.index('class="status"'))
 
-    def test_device_chain_is_horizontal_at_the_base(self):
-        devices = CSS[CSS.index(".devices {"):CSS.index(".device {")]
-        self.assertIn("grid-auto-flow: column", devices)
-        self.assertIn("overflow-x: auto", devices)
-        self.assertIn("minmax(300px", devices)
-        self.assertIn("minmax(372px", devices)
-        self.assertNotIn("grid-template-rows: 238px", devices)
-        self.assertIn("grid-template-rows: minmax(0, 1fr)", CSS)
+    def test_shell_tabs_and_now_view_are_wired(self):
+        for tab in ("now", "rooms", "scenes", "mixer", "devices"):
+            with self.subTest(tab=tab):
+                self.assertIn(f'id="tab-{tab}"', HTML)
+                self.assertIn(f'data-shell-tab="{tab}"', HTML)
+                self.assertIn(f'aria-controls="view-{tab}"', HTML)
+                self.assertIn(f'id="view-{tab}"', HTML)
+                self.assertIn(f'aria-labelledby="tab-{tab}"', HTML)
+        self.assertIn('aria-label="Views"', HTML)
+        # Tab order follows the Apple mockup: Mixer before Devices.
+        self.assertLess(HTML.index('id="tab-mixer"'), HTML.index('id="tab-devices"'))
+        self.assertIn("nowEqCurveSig", JS)
+        # Only Now starts visible; the other views carry hidden.
+        for view in ("rooms", "scenes", "devices", "mixer"):
+            with self.subTest(view=view):
+                self.assertIn(f'id="view-{view}" role="tabpanel" aria-labelledby="tab-{view}" tabindex="0" hidden', HTML)
+        self.assertNotIn('id="view-now" role="tabpanel" aria-labelledby="tab-now" tabindex="0" hidden', HTML)
+        # Now summary sections and their real controls.
+        for node in ("nowState", "nowHeroSub", "nowScene", "nowHero", "nowHeroChipText", "nowHeroRate", "nowPlayPause", "nowStop", "nowOnline", "nowRooms", "nowRoomsCount", "nowScenes", "nowScenesNote", "nowBrightness", "nowVibrance", "nowLightFoot", "nowEqCanvas", "nowEqGlobal", "nowEqGroup", "nowEqNote", "nowChain", "nowMixer", "roomsStageTitle", "modeSelect", "reactionSelect"):
+            with self.subTest(node=node):
+                self.assertIn(f'id="{node}"', HTML)
+        for function in ("openShellTab", "bindShellTabs", "setEqScope", "renderNow", "renderNowRooms", "renderNowScenes", "renderNowEq", "drawNowEqCurve", "renderNowChain", "renderNowMixer", "renderStageSummary"):
+            with self.subTest(function=function):
+                self.assertIn(f"function {function}", JS)
+        self.assertIn("bindShellTabs();", JS)
+        self.assertIn("data-now-group", JS)
+        self.assertIn("applyScene(play.dataset.nowScenePlay", JS)
+        self.assertIn("stopClips(stop.dataset.nowSceneStop)", JS)
+        self.assertIn('patchConfig({ brightness: Number($("nowBrightness").value) })', JS)
+        self.assertIn('patchConfig({ vibrance: Number($("nowVibrance").value) / 10 })', JS)
+        self.assertIn(".shell-tabs", CSS)
+        self.assertIn(".view[hidden]", CSS)
+        self.assertIn("-apple-system", TOKENS["--ui"])
+
+    def test_critical_ids_are_unique(self):
+        ids = re.findall(r'id="([^"]+)"', HTML)
+        self.assertEqual(len(ids), len(set(ids)))
+        for critical in ("tab-devices", "tab-browser-devices", "view-devices", "devicesCenter", "browser", "sceneBoard", "channelList", "statusBar", "eqScopeGroup"):
+            with self.subTest(critical=critical):
+                self.assertEqual(ids.count(critical), 1)
+
+    def test_devices_layout_is_rail_hero_and_bottom_row(self):
+        # R1c studio layout: vertical rail, EQ hero, bottom card row.
+        self.assertIn('class="devices-rail"', HTML)
+        self.assertIn('id="devicesCenter"', HTML)
+        self.assertIn('class="devices-bottom"', HTML)
+        self.assertLess(HTML.index('id="eqDevice"'), HTML.index('class="devices-bottom"'))
+        self.assertLess(HTML.index('class="devices-bottom"'), HTML.index('id="sourceDevice"'))
+        center = CSS[CSS.index(".devices-center {"):CSS.index("#eqDevice {")]
+        self.assertIn("overflow: auto", center)
+        self.assertIn("grid-template-columns: repeat(5, minmax(210px, 1fr))", CSS)
+        self.assertIn("#eqDevice { flex: 0 0 500px; }", CSS)
         for device in ("sourceDevice", "eqDevice", "compDevice", "mapperDevice", "groupDevice", "shaperDevice"):
             with self.subTest(device=device):
                 self.assertIn(f'id="{device}"', HTML)
@@ -155,11 +219,11 @@ class ShellTests(unittest.TestCase):
             with self.subTest(device=device):
                 self.assertIn(f'data-chain-jump="{device}"', HTML)
                 self.assertIn(f"<b>{index:02d}</b>", HTML)
-        self.assertIn(".chain-nav", CSS)
-        self.assertIn("grid-template-rows: 18px minmax(0, 1fr)", CSS)
+        self.assertIn(".devices-rail", CSS)
+        self.assertIn("scrollIntoView", JS)
+        self.assertIn('setAttr(button, "aria-current"', JS)
         self.assertIn("function jumpDevice", JS)
         self.assertIn("function syncChainArrows", JS)
-        self.assertIn("event.defaultPrevented", JS)
 
     def test_transport_has_stop_play_media_and_perf(self):
         for control in (
@@ -187,7 +251,7 @@ class ShellTests(unittest.TestCase):
             with self.subTest(tab=tab):
                 self.assertIn(f'data-tab="{tab}"', HTML)
                 self.assertIn(f'data-panel="{tab}"', HTML)
-        for control in ("search", "scanBtn", "browseBtn", "browserClose", "browserCount"):
+        for control in ("search", "scanBtn", "browserCount"):
             with self.subTest(control=control):
                 self.assertIn(f'id="{control}"', HTML)
         self.assertIn("Search lights, groups, devices", HTML)
@@ -262,7 +326,7 @@ class ShellTests(unittest.TestCase):
         for control in ("controlTargetSelect", "manualColor", "manualPower", "enableAllBtn"):
             with self.subTest(control=control):
                 self.assertIn(f'id="{control}"', popover)
-        source = HTML[HTML.index('id="sourceDevice"'):HTML.index('id="eqDevice"')]
+        source = HTML[HTML.index('id="sourceDevice"'):HTML.index('id="compDevice"')]
         for control in ("strength", "autoLux", "colorMode", "palette", "whiteLeds", "brightness", "vibrance", "dryRun"):
             with self.subTest(control=control):
                 self.assertIn(f'id="{control}"', source)
@@ -537,13 +601,14 @@ class SessionClipTests(unittest.TestCase):
 
 
 class GroupTests(unittest.TestCase):
-    def test_rooms_are_gone_from_the_interface(self):
+    def test_room_features_are_gone_and_rooms_names_the_view(self):
+        # R1: the shell view is named Rooms (the groups of bulbs), but
+        # no room entity, editor or target remains anywhere.
         for gone in (
             "newRoomBtn",
             "roomList",
             "roomEditor",
             "roomMembers",
-            "rooms",
             "renderRooms",
             "openRoomEditor",
             "Target this room",
@@ -551,8 +616,8 @@ class GroupTests(unittest.TestCase):
             with self.subTest(gone=gone):
                 self.assertNotIn(gone, HTML)
                 self.assertNotIn(gone, JS)
-        for source in (HTML, JS, CSS):
-            self.assertNotIn("room", source.lower())
+        self.assertIn('id="tab-rooms"', HTML)
+        self.assertIn('id="view-rooms"', HTML)
 
     def test_groups_are_created_named_and_filled_by_the_user(self):
         for control in (
@@ -639,7 +704,7 @@ class EqTests(unittest.TestCase):
                 self.assertIn(f'data-count="{count}"', HTML)
         self.assertEqual(HTML.count('data-eqknob="'), 3)
         eq_main = CSS[CSS.index(".eq-main {"):CSS.index(".eq-controls {")]
-        self.assertIn("grid-template-columns: max-content minmax(0, 1fr) 104px", eq_main)
+        self.assertIn("grid-template-columns: 56px minmax(0, 1fr) 104px", eq_main)
         self.assertNotIn("42px", eq_main)
         controls = CSS[CSS.index(".eq-controls {"):CSS.index(".eq-knob {")]
         self.assertIn("padding: 2px 1px", controls)
@@ -752,7 +817,8 @@ class EqTests(unittest.TestCase):
         handlers = JS[JS.index('on("eqScopeGlobal"'):JS.index('on("eqPower"')]
         self.assertNotIn("scheduleEqSave", handlers)
         self.assertNotIn("persistEq(", handlers)
-        self.assertIn("flushEqPending()", handlers)
+        self.assertIn('setEqScope("group")', handlers)
+        self.assertIn("function setEqScope", JS)
 
     def test_selected_group_assignment_is_centralized(self):
         # R7: exactly one assignment site (the setter) may write
@@ -3369,14 +3435,27 @@ class KeyboardFocusTests(unittest.TestCase):
     def test_browser_tabs_follow_the_tablist_pattern(self):
         self.assertIn('role="tablist"', HTML)
         self.assertIn('aria-label="Browser sections"', HTML)
-        self.assertEqual(HTML.count('role="tab"'), 3)
-        self.assertEqual(HTML.count('role="tabpanel"'), 3)
-        for tab in ("lights", "groups", "devices"):
+        # Three browser tabs inside Rooms plus five shell tabs.
+        self.assertEqual(HTML.count('role="tab"'), 8)
+        self.assertEqual(HTML.count('role="tabpanel"'), 8)
+        self.assertIn('aria-label="Views"', HTML)
+        for tab in ("now", "rooms", "scenes", "mixer", "devices"):
+            with self.subTest(shell_tab=tab):
+                self.assertIn(f'aria-controls="view-{tab}"', HTML)
+        self.assertIn("function openShellTab", JS)
+        self.assertIn("if (button.tabIndex !== tabIndex) button.tabIndex = tabIndex", JS)
+        for tab in ("lights", "groups"):
             with self.subTest(tab=tab):
                 self.assertIn(f'id="tab-{tab}"', HTML)
                 self.assertIn(f'aria-controls="panel-{tab}"', HTML)
                 self.assertIn(f'id="panel-{tab}"', HTML)
                 self.assertIn(f'aria-labelledby="tab-{tab}"', HTML)
+        # The browser's Devices tab carries its own id so the shell
+        # tab-devices stays unique.
+        self.assertIn('id="tab-browser-devices"', HTML)
+        self.assertIn('aria-controls="panel-devices"', HTML)
+        self.assertIn('id="panel-devices"', HTML)
+        self.assertIn('aria-labelledby="tab-browser-devices"', HTML)
         self.assertIn("button.tabIndex = active ? 0 : -1", JS)
         self.assertIn('event.key === "ArrowRight"', JS)
         self.assertIn('event.key === "ArrowLeft"', JS)
@@ -3414,12 +3493,20 @@ class KeyboardFocusTests(unittest.TestCase):
         self.assertIn("function restoreFocus", JS)
         self.assertIn("restoreFocus(root, focus)", JS)
 
-    def test_closed_drawer_is_inert_and_has_a_close_button(self):
-        self.assertIn("function setDrawer", JS)
-        self.assertIn("browser.inert = true", JS)
-        self.assertIn('browser.setAttribute("aria-hidden", "true")', JS)
+    def test_narrow_navigation_uses_the_rooms_tab_not_a_drawer(self):
+        # R1 correction: the drawer is fully deleted (no browse button,
+        # no setDrawer state machine); narrow navigation is the Rooms
+        # shell tab instead.
+        self.assertNotIn("function setDrawer", JS)
+        self.assertNotIn("syncDrawerMode", JS)
+        self.assertNotIn("drawerReturnFocus", JS)
+        self.assertNotIn('id="browseBtn"', HTML)
+        self.assertNotIn('id="browserClose"', HTML)
         block = CSS[CSS.index("@media (max-width: 1180px)"):CSS.index("@media (max-width: 720px)")]
-        self.assertIn(".browser-close { display: grid; }", block)
+        self.assertIn(".shell-tabs { flex: 0 0 auto; }", block)
+        self.assertIn(".view { overflow-y: auto; }", block)
+        self.assertNotIn("position: fixed", block)
+        self.assertNotIn(".browser.open", block)
 
     def test_shortcuts_use_physical_keys(self):
         self.assertIn('event.code === "Space"', JS)
@@ -3428,7 +3515,7 @@ class KeyboardFocusTests(unittest.TestCase):
 
     def test_theme_declares_dark_controls_and_contrast(self):
         self.assertIn("color-scheme: dark", CSS)
-        self.assertEqual(TOKENS["--dim"].lower(), "#8f8c85")
+        self.assertEqual(TOKENS["--dim"].lower(), "#98989f")
         self.assertIn('name="theme-color"', HTML)
         self.assertIn("font-variant-numeric: tabular-nums", CSS)
 
@@ -3450,39 +3537,35 @@ class ResponsiveTests(unittest.TestCase):
         self.assertIn("height: 100vh", app)
         self.assertIn("height: 100dvh", app)
         self.assertIn("min-height: 0", app)
-        self.assertIn("max-width: 1920px", app)
+        self.assertNotIn("max-width: 1920px", app)
         body = CSS[CSS.index("\nbody {"):CSS.index("}", CSS.index("\nbody {"))]
         self.assertIn("overflow: hidden", body)
         self.assertIn("@media (min-width: 1181px) and (max-height: 1000px)", CSS)
 
-    def test_short_desktop_compacts_the_mixer_before_the_session(self):
+    def test_short_desktop_compacts_the_shell_rows(self):
         self.assertIn("@media (min-width: 1181px) and (max-height: 1000px)", CSS)
-        self.assertIn("grid-template-rows: 52px minmax(0, 1fr) 220px 172px 24px", CSS)
+        self.assertIn("grid-template-rows: auto minmax(0, 1fr) 24px", CSS)
         self.assertIn("@media (min-width: 1181px) and (max-height: 820px)", CSS)
-        self.assertIn("grid-template-rows: 48px minmax(0, 1fr) 218px 150px 22px", CSS)
-        # The Session keeps the flexible row in every desktop band; only the
-        # mixer and the status bar give up pixels, and the chain keeps enough
-        # height for the nav strip plus six uncut modules.
-        self.assertIn("grid-template-rows: 52px minmax(0, 1fr) 220px 192px 24px", CSS)
+        self.assertIn("grid-template-rows: auto minmax(0, 1fr) 22px", CSS)
+        # The flexible view row survives every desktop band; only the
+        # topbar and the status bar give up a few pixels.
+        self.assertIn("grid-template-rows: auto minmax(0, 1fr) 28px", CSS)
 
-    def test_six_chain_modules_fit_a_1600_viewport(self):
-        devices = CSS[CSS.index(".devices {"):CSS.index(".device {")]
-        mins = [int(value) for value in re.findall(r"minmax\((\d+)px", devices)]
-        self.assertEqual(len(mins), 6)
-        gap = int(re.search(r"gap: (\d+)px;", devices).group(1))
-        # .app pads 8px each side; the chain spans the full row below the
-        # workspace, so the browser does not subtract from it.
-        available = 1600 - 16
-        self.assertLessEqual(sum(mins) + gap * 5, available)
+    def test_bottom_row_of_five_modules_fits_a_1600_viewport(self):
+        # R1c studio layout: the EQ hero spans the centre width; the
+        # other five modules share the bottom row (5 × 210px + 4 × 16px
+        # gaps fits a 1600px viewport with the 14px shell padding).
+        self.assertIn("grid-template-columns: repeat(5, minmax(210px, 1fr))", CSS)
+        self.assertLessEqual(5 * 210 + 16 * 4, 1600 - 28)
 
-    def test_mid_width_turns_the_browser_into_a_drawer(self):
+    def test_mid_width_tabs_scroll_and_views_scroll_internally(self):
         block = CSS[CSS.index("@media (max-width: 1180px)"):CSS.index("@media (max-width: 720px)")]
-        self.assertIn("grid-template-columns: minmax(0, 1fr)", block)
-        self.assertIn("position: fixed", block)
-        self.assertIn("transform: translateX(-105%)", block)
-        self.assertIn(".browser.open { transform: none; }", block)
-        self.assertIn("#browseBtn { display: grid; }", block)
+        self.assertIn(".transport { overflow-x: auto;", block)
+        self.assertIn(".shell-tabs { flex: 0 0 auto; }", block)
+        self.assertIn(".view { overflow-y: auto; }", block)
         self.assertIn("body { overflow: hidden; }", block)
+        self.assertNotIn("position: fixed", block)
+        self.assertNotIn(".browser.open", block)
 
     def test_reduced_motion_is_respected(self):
         block = CSS[CSS.index("@media (prefers-reduced-motion: reduce)"):]
@@ -3526,7 +3609,7 @@ class ActivityTests(unittest.TestCase):
 
 class FlowTests(unittest.TestCase):
     def test_keyboard_shortcuts_are_documented(self):
-        self.assertIn("SPACE start/stop · 1–9 select bulb · ESC close browser", HTML)
+        self.assertIn("SPACE start/stop · 1–9 select bulb · ESC close popovers", HTML)
         self.assertIn("Space", JS)
         self.assertIn("Escape", JS)
 

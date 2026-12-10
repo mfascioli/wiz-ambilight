@@ -526,6 +526,7 @@
   function renderAll() {
     if (!state.snapshot) return;
     renderTransport();
+    if (shellTab === "now") renderNow();
     renderBrowserLights();
     renderGroupList();
     renderDevicesTab();
@@ -535,6 +536,7 @@
     renderTrackPopover();
     renderGroupBus();
     renderShaper();
+    if (shellTab === "rooms") renderStageSummary();
     renderChannels();
     renderEqBands();
     renderEqControls();
@@ -567,17 +569,20 @@
     setText($("syncLabel"), running ? "SYNC LIVE" : "STOPPED");
     const enabled = lights().filter((light) => light.enabled).length;
     setText($("syncMeta"), `${cfg.mode || "attach"} · ${enabled} ${enabled === 1 ? "bulb" : "bulbs"}`);
-    $("playBtn").classList.toggle("active", running);
-    $("stopBtn").classList.toggle("active", !running);
+    // Play is the primary action while stopped; Stop stays neutral
+    // until there is something running to stop.
+    $("playBtn").classList.toggle("active", !running);
+    $("stopBtn").classList.toggle("active", running);
     $("statusDot").classList.toggle("crazy", Boolean(snapshot.crazy?.active));
     setText($("modeChip"), isVideo ? "VIDEO" : "AUDIO");
     const online = lights().filter((light) => light.online).length;
     setText($("onlineChip"), `${online} / ${lights().length} online`);
     fillSelect(
       $("reactionSelect"),
-      (snapshot.reactions || []).map((item) => [item.id, `${item.group.toUpperCase()} · ${item.label}`]),
+      (snapshot.reactions || []).map((item) => [item.id, item.label]),
       cfg.react,
     );
+    setAttr($("reactionSelect"), "title", $("reactionSelect")?.selectedOptions?.[0]?.textContent || "");
     if (document.activeElement !== $("modeSelect")) $("modeSelect").value = cfg.mode === "launch" ? "launch" : "attach";
     const mode = String(cfg.mode || "attach").toUpperCase();
     const media = String(cfg.media || "").split("/").filter(Boolean).pop() || "";
@@ -968,13 +973,19 @@
       setText($("bulbWatts"), "—");
       setText($("bulbModel"), "—");
       if ($("bulbGroupSelect")) {
-        $("bulbGroupSelect").innerHTML = '<option value="">No group</option>';
-        $("bulbGroupSelect").dataset.sig = "";
-        $("bulbGroupSelect").disabled = true;
+        const groupSelect = $("bulbGroupSelect");
+        if (groupSelect.dataset.sig !== "") {
+          groupSelect.innerHTML = '<option value="">No group</option>';
+          groupSelect.dataset.sig = "";
+        }
+        if (!groupSelect.disabled) groupSelect.disabled = true;
       }
-      if ($("bulbEnabled")) $("bulbEnabled").checked = false;
-      if ($("bulbZone")) $("bulbZone").innerHTML = '<option>auto</option>';
-      if ($("bulbForget")) $("bulbForget").disabled = true;
+      if ($("bulbEnabled") && $("bulbEnabled").checked) $("bulbEnabled").checked = false;
+      if ($("bulbZone") && $("bulbZone").dataset.zone !== "") {
+        $("bulbZone").innerHTML = '<option>auto</option>';
+        $("bulbZone").dataset.zone = "";
+      }
+      if ($("bulbForget") && !$("bulbForget").disabled) $("bulbForget").disabled = true;
       return;
     }
     if ($("bulbForget")) $("bulbForget").disabled = false;
@@ -1074,11 +1085,11 @@
         board.innerHTML = '<div class="empty">No groups yet. Create one in the browser, then capture a scene.</div>';
         RENDER_KEYS.set(board, "empty");
       }
-      $("sceneStatus").textContent = "no groups";
+      setText($("sceneStatus"), "no groups");
       return;
     }
     const columns = list.reduce((total, group) => total + 1 + group.ips.length, 0);
-    const rows = Math.max(BOARD_MIN_ROWS, scenes.length);
+    const rows = scenes.length;
     const cells = [];
     const corner = document.createElement("div");
     corner.className = "scene-cell corner";
@@ -1234,7 +1245,7 @@
       summary: clipName(),
     });
     if (mountNodes(board, cells, key)) {
-      board.style.gridTemplateColumns = `86px repeat(${Math.max(1, columns)}, minmax(0, 1fr))`;
+      board.style.gridTemplateColumns = `128px repeat(${Math.max(1, columns)}, minmax(0, 1fr))`;
     }
     syncBoardColors(board);
     const heldCount = tracks().filter((track) => track.hold).length;
@@ -1324,6 +1335,7 @@
     if (document.activeElement !== $("mediaInput")) $("mediaInput").value = cfg.media || "";
     const reaction = reactionInfo();
     setText($("sourceReactionName"), reaction ? reaction.label : "—");
+    setAttr($("sourceReactionName"), "title", reaction ? reaction.label : "");
     setText($("reactTag"), reaction ? reaction.group.toUpperCase() : "—");
     const profile = (reaction?.profiles || []).find((item) => item.id === cfg.react_profile);
     setText($("reactHintShort"), `${profile ? `${profile.label} · ` : ""}${reaction?.audio ? "audio" : "video"}`);
@@ -1361,6 +1373,504 @@
     renderPalette();
   }
 
+  // ------------------------------------------------------------- shell + now (R1)
+  // Five full-screen views moved around the existing panels (ids are
+  // preserved; nothing re-mounts on a tab switch). Now is an honest
+  // summary over real state only: every control reuses the setters the
+  // owning modules already use (setSelectedGroup, applyScene/stopClips,
+  // patchConfig for brightness/vibrance).
+  let shellTab = "now";
+
+  function openShellTab(tab, focus = false) {
+    const previous = shellTab;
+    shellTab = tab;
+    document.querySelectorAll(".shell-tabs button").forEach((button) => {
+      const active = button.dataset.shellTab === tab;
+      button.classList.toggle("active", active);
+      setAttr(button, "aria-selected", String(active));
+      const tabIndex = active ? 0 : -1;
+      if (button.tabIndex !== tabIndex) button.tabIndex = tabIndex;
+    });
+    // Focus was inside the view being hidden (e.g. a Now card acting as
+    // a door): move it to the destination shell tab instead of losing
+    // it to <body> when the activator disappears.
+    const previousPanel = document.getElementById(`view-${previous}`);
+    const focusWasInside =
+      previous !== tab && document.activeElement && previousPanel?.contains(document.activeElement);
+    document.querySelectorAll(".view").forEach((panel) => {
+      const active = panel.id === `view-${tab}`;
+      if (panel.hidden === active) panel.hidden = !active;
+    });
+    if (tab === "devices") {
+      drawEq();
+      drawScope();
+    }
+    if (focus || focusWasInside) {
+      const active = document.querySelector('.shell-tabs button[aria-selected="true"]');
+      if (active) active.focus();
+    }
+    if (tab === "now") renderNow();
+    if (tab === "rooms") renderStageSummary();
+  }
+
+  function bindShellTabs() {
+    const tabs = [...document.querySelectorAll(".shell-tabs button")];
+    tabs.forEach((button, index) => {
+      button.addEventListener("click", () => openShellTab(button.dataset.shellTab));
+      button.addEventListener("keydown", (event) => {
+        let next = null;
+        if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+        else if (event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+        else if (event.key === "Home") next = 0;
+        else if (event.key === "End") next = tabs.length - 1;
+        else return;
+        event.preventDefault();
+        openShellTab(tabs[next].dataset.shellTab, true);
+      });
+    });
+    on("view-now", "click", (event) => {
+      const stopAll = event.target.closest("[data-now-scene-stopall]");
+      if (stopAll) {
+        const name = stopAll.dataset.nowSceneStopall;
+        tracks().filter((t) => t.hold && t.clip === name).forEach((t) => stopClips(t.ip));
+        return undefined;
+      }
+      const playAll = event.target.closest("[data-now-scene-playall]");
+      if (playAll) return applyScene(playAll.dataset.nowScenePlayall, "all");
+      const stop = event.target.closest("[data-now-scene-stop]");
+      if (stop) return stopClips(stop.dataset.nowSceneStop);
+      const play = event.target.closest("[data-now-scene-play]");
+      if (play) return applyScene(play.dataset.nowScenePlay, play.dataset.nowSceneTarget || "all");
+      const room = event.target.closest("[data-now-group]");
+      if (room) {
+        setSelectedGroup(room.dataset.nowGroup);
+        return undefined;
+      }
+      const goto = event.target.closest("[data-now-goto]");
+      if (goto) openShellTab(goto.dataset.nowGoto);
+      return undefined;
+    });
+    on("nowPlayPause", "click", () => (state.snapshot?.session?.running ? $("stopBtn") : $("playBtn"))?.click());
+    on("nowStop", "click", () => $("stopBtn")?.click());
+    on("nowEqGlobal", "click", () => setEqScope("global"));
+    on("nowEqGroup", "click", () => setEqScope("group"));
+    on("nowBrightness", "input", () => {
+      setText($("nowBrightnessVal"), $("nowBrightness").value);
+      setAttr($("nowBrightness"), "aria-valuetext", `${$("nowBrightness").value}%`);
+    });
+    on("nowBrightness", "change", () => patchConfig({ brightness: Number($("nowBrightness").value) }));
+    on("nowVibrance", "input", () => {
+      const text = `${(Number($("nowVibrance").value) / 10).toFixed(1)}×`;
+      setText($("nowVibranceVal"), text);
+      setAttr($("nowVibrance"), "aria-valuetext", text);
+    });
+    on("nowVibrance", "change", () => patchConfig({ vibrance: Number($("nowVibrance").value) / 10 }));
+    on("roomsStageTiles", "click", (event) => {
+      const power = event.target.closest("[data-power-ip]");
+      if (power) return toggleBulbPower(power.dataset.powerIp);
+      const menu = event.target.closest("[data-track-menu]");
+      if (menu) return openTrackPopover(menu.dataset.trackMenu);
+      return undefined;
+    });
+    on("roomsStageTiles", "input", (event) => {
+      const slider = event.target.closest("[data-bulb-level]");
+      if (slider) setAttr(slider, "aria-valuetext", `${slider.value}%`);
+    });
+    on("roomsStageTiles", "change", (event) => {
+      const slider = event.target.closest("[data-bulb-level]");
+      if (slider) setTrackGain(slider.dataset.bulbLevel, Number(slider.value));
+    });
+    on("roomsStageGroups", "click", (event) => {
+      const card = event.target.closest("[data-stage-group]");
+      if (!card) return;
+      if (card.dataset.stageGroup === "__ungrouped__") {
+        // Clear the group selection through the central setter, then
+        // select the first ungrouped bulb so the stage derives the
+        // Ungrouped view from the selected bulb.
+        setSelectedGroup(null);
+        const rest = ungrouped();
+        if (rest[0]) selectIp(rest[0].ip);
+        return;
+      }
+      setSelectedGroup(card.dataset.stageGroup);
+    });
+  }
+
+  const NOW_ROOM_PAIRS = {
+    Walls: ["#FFB340", "#FF6B35"],
+    Shelf: ["#2DD4BF", "#1F7A8C"],
+    Desk: ["#64D2FF", "#0A84FF"],
+    Ambience: ["#BF5AF2", "#5E5CE6"],
+  };
+  const NOW_SCENE_PAIRS = {
+    Focus: ["#3E9BDE", "#7A5FD0"],
+    "Movie Night": ["#FF6B35", "#D9557A"],
+    "Warm Evening": ["#FFD60A", "#FF6B35"],
+  };
+  const NOW_PAIR_FALLBACKS = [
+    ["#FFB340", "#FF6B35"],
+    ["#2DD4BF", "#1F7A8C"],
+    ["#64D2FF", "#0A84FF"],
+    ["#BF5AF2", "#5E5CE6"],
+    ["#3E9BDE", "#7A5FD0"],
+    ["#FFD60A", "#FF6B35"],
+  ];
+
+  function nowPairFor(name, table) {
+    if (table[name]) return table[name];
+    let hash = 0;
+    for (const ch of String(name || "")) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    return NOW_PAIR_FALLBACKS[hash % NOW_PAIR_FALLBACKS.length];
+  }
+
+  function nowScenePair(scene) {
+    if (!scene) return null;
+    if (NOW_SCENE_PAIRS[scene.name]) return NOW_SCENE_PAIRS[scene.name];
+    const colors =
+      scene.colors && typeof scene.colors === "object"
+        ? Object.values(scene.colors).filter((v) => typeof v === "string" && v.startsWith("#"))
+        : [];
+    const unique = [...new Set(colors)];
+    if (unique.length >= 2) return [unique[0], unique[1]];
+    if (unique.length === 1) return [unique[0], unique[0]];
+    return nowPairFor(scene.name, NOW_SCENE_PAIRS);
+  }
+
+  function nowHeroPair(names) {
+    // Always a scene gradient: the playing/held scene when there is
+    // one, otherwise the first real library scene (dimmed by scrim).
+    const sceneName = names.length ? names[0] : sceneEntries()[0]?.name;
+    const scenePair = sceneName ? nowScenePair(sceneEntries().find((s) => s.name === sceneName)) : null;
+    if (scenePair) return scenePair;
+    if (names.length) {
+      const held = tracks().find((t) => t.hold && t.clip === names[0]);
+      if (held?.hold?.rgb) {
+        const c = `rgb(${held.hold.rgb.join(",")})`;
+        return [c, c];
+      }
+    }
+    const group = groupByName(state.selectedGroup);
+    return group ? nowPairFor(group.name, NOW_ROOM_PAIRS) : NOW_PAIR_FALLBACKS[0];
+  }
+
+  function renderNow() {
+    const snapshot = state.snapshot;
+    if (!snapshot) return;
+    const cfg = config();
+    const running = Boolean(snapshot.session?.running);
+    const reaction = reactionInfo();
+    const names = clipNames();
+    const hero = $("nowHero");
+    if (hero) {
+      const pair = nowHeroPair(names);
+      const bg = `radial-gradient(120% 140% at 18% 0%, ${pair[0]} 0%, ${pair[1]} 42%, #8e2a5c 74%, #4a1e5c 100%)`;
+      if (hero.dataset.bg !== bg) {
+        hero.dataset.bg = bg;
+        hero.style.setProperty("background", bg);
+      }
+      hero.classList.toggle("hero-dim", !running);
+    }
+    setText($("nowHeroChipText"), !running ? "Stopped" : names.length ? "Now playing · Scene" : "Now playing");
+    setText($("nowHeroRate"), `${reaction?.audio ? "Audio" : "Video"} · ${cfg.mode || "attach"}`);
+    setText($("nowState"), running ? (names.length ? names[0] : reaction ? reaction.label : "Live") : "Stopped");
+    setText(
+      $("nowScene"),
+      !names.length
+        ? running
+          ? "Live reaction — no scene hold"
+          : "No scene playing"
+        : names.length === 1
+          ? `“${names[0]}” ${running ? "playing" : "loaded — sync stopped"}`
+          : `${names.join(", ")} ${running ? "playing" : "loaded — sync stopped"}`,
+    );
+    const playPause = $("nowPlayPause");
+    if (playPause) {
+      const glyph = running ? "❚❚" : "▶";
+      if (playPause.textContent !== glyph) playPause.textContent = glyph;
+      const playLabel = running ? "Pause sync" : "Play sync";
+      if (playPause.getAttribute("aria-label") !== playLabel) playPause.setAttribute("aria-label", playLabel);
+      setAttr(playPause, "aria-pressed", String(running));
+    }
+    setText($("nowHeroSub"), running ? $("mediaName")?.textContent || "Live" : "Sync is stopped — press play");
+    const enabledCount = lights().filter((light) => light.enabled).length;
+    setText($("nowOnline"), `Dry run ${cfg.dry_run ? "on" : "off"} · ${enabledCount} / ${lights().length} lights online`);
+    renderNowRooms();
+    renderNowScenes();
+    renderNowSliders();
+    renderNowEq();
+    renderNowChain();
+    renderNowMixer();
+  }
+
+  function renderNowRooms() {
+    const host = $("nowRooms");
+    if (!host) return;
+    const list = groups();
+    setText($("nowRoomsCount"), `${list.length} groups · ${list.reduce((n, g) => n + g.ips.length, 0)} bulbs`);
+    const anySolo = list.some((g) => g.solo);
+    const key = JSON.stringify(list.map((g) => [g.name, g.ips, Math.round(g.gain * 100), g.mute, g.solo, anySolo, state.selectedGroup === g.name]));
+    const html = list.length
+      ? list.map((g) => {
+          const level = Math.round(g.gain * 100);
+          const names = g.ips.map((ip) => lightByIp(ip)?.name || ip).join(" · ");
+          const word = g.mute ? "Muted" : g.solo ? "Solo" : groupAudible(g.name) ? "On" : "Off";
+          return `<button type="button" class="now-room${state.selectedGroup === g.name ? " on" : ""}" data-now-group="${esc(g.name)}" aria-pressed="${state.selectedGroup === g.name}" aria-label="${esc(g.name)}, ${level}%, ${word}"><span class="r1"><span class="dot"></span><b>${esc(g.name)}</b><span class="pct">${level}%</span></span><span class="bulbs">${esc(names)} · ${word}</span><span class="bar"><i data-now-roomlevel="${level}"></i></span></button>`;
+        }).join("")
+      : '<div class="empty">No groups yet. Create one in Rooms.</div>';
+    if (mountHTML(host, html, key)) {
+      host.querySelectorAll("[data-now-roomlevel]").forEach((fill) => {
+        const room = fill.closest(".now-room");
+        if (!room) return;
+        const pair = nowPairFor(room.dataset.nowGroup, NOW_ROOM_PAIRS);
+        room.style.setProperty("--c1", pair[0]);
+        room.style.setProperty("--c2", pair[1]);
+        const width = `${clamp(Number(fill.dataset.nowRoomlevel) || 0, 0, 200) / 2}%`;
+        if (fill.style.getPropertyValue("--lvl") !== width) fill.style.setProperty("--lvl", width);
+      });
+    }
+  }
+
+  function renderNowScenes() {
+    const host = $("nowScenes");
+    if (!host) return;
+    const scenes = sceneEntries();
+    const list = groups();
+    setText($("nowScenesNote"), scenes.length ? `${scenes.length} saved ${scenes.length === 1 ? "look" : "looks"} · tap to play per group` : "saved looks");
+    const key = JSON.stringify([scenes.map((s) => s.name), list.map((g) => [g.name, g.ips, g.ips.map(trackClip)])]);
+    const html = scenes.length && list.length
+      ? scenes.map((scene) => {
+          let anyPlaying = false;
+          let anyPartial = false;
+          for (const g of list) {
+            const clipState = groupClipState(g, scene);
+            if (clipState === "all") anyPlaying = true;
+            if (clipState === "some") anyPartial = true;
+          }
+          const stateWord = anyPlaying ? "Playing" : anyPartial ? "Partially playing" : "Not playing";
+          const buttons = `<button type="button" class="now-scene-play${anyPlaying ? " playing" : ""}" data-now-scene-playall="${esc(scene.name)}" aria-label="Play ${esc(scene.name)} everywhere" aria-pressed="${anyPlaying}" title="${esc(scene.name)} → every group">▶ Play</button><button type="button" class="now-scene-stop${anyPlaying || anyPartial ? " on" : ""}" data-now-scene-stopall="${esc(scene.name)}" aria-label="Stop ${esc(scene.name)} everywhere" title="Stop ${esc(scene.name)} everywhere">■ Stop</button>`;
+          return `<article class="now-scene-tile${anyPlaying ? " playing" : ""}"><span class="now-scene-orb" data-scene-orb="${esc(scene.name)}" aria-hidden="true"></span><b>${esc(scene.name)}</b><span class="now-scene-state">${stateWord}</span><div class="now-scene-groups">${buttons}</div></article>`;
+        }).join("")
+      : `<div class="empty">${scenes.length ? "No groups yet. Create one in Rooms." : "No scenes yet. Capture one in Scenes."}</div>`;
+    if (mountHTML(host, html, key)) {
+      host.querySelectorAll("[data-scene-orb]").forEach((orb) => {
+        const pair = nowPairFor(orb.dataset.sceneOrb, NOW_SCENE_PAIRS);
+        orb.style.setProperty("--c1", pair[0]);
+        orb.style.setProperty("--c2", pair[1]);
+      });
+    }
+  }
+
+  function renderNowSliders() {
+    const cfg = config();
+    const brightness = String(Math.round(Number(cfg.brightness ?? 100)));
+    const nowBrightness = $("nowBrightness");
+    if (nowBrightness && document.activeElement !== nowBrightness && nowBrightness.value !== brightness) {
+      nowBrightness.value = brightness;
+    }
+    setText($("nowBrightnessVal"), brightness);
+    if (nowBrightness) setAttr(nowBrightness, "aria-valuetext", `${brightness}%`);
+    const vibrance = Number(cfg.vibrance ?? 1);
+    const vibSlider = String(Math.round(clamp(vibrance, 0.1, 4) * 10));
+    const nowVibrance = $("nowVibrance");
+    if (nowVibrance && document.activeElement !== nowVibrance && nowVibrance.value !== vibSlider) {
+      nowVibrance.value = vibSlider;
+    }
+    setText($("nowVibranceVal"), `${vibrance.toFixed(1)}×`);
+    if (nowVibrance) setAttr(nowVibrance, "aria-valuetext", `${vibrance.toFixed(1)}×`);
+    setText($("nowLightFoot"), `Style ${cfg.style || "—"} · Vibrance ${vibrance.toFixed(1)}× · Auto Lux ${cfg.auto_lux ? "on" : "off"}`);
+  }
+
+  let nowEqCurveSig = "";
+
+  function drawNowEqCurve() {
+    const canvas = $("nowEqCanvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const w = canvas.width || 560;
+    const h = canvas.height || 58;
+    const sig = [state.eqScope, state.selectedGroup, state.eq.signature, state.eq.selected, w, h].join("|");
+    if (sig === nowEqCurveSig) return;
+    nowEqCurveSig = sig;
+    ctx.clearRect(0, 0, w, h);
+    const bands = eqBands();
+    if (!bands.length) return;
+    const yFor = (gain) => h - 6 - ((clamp(gain, -18, 18) + 18) / 36) * (h - 14);
+    ctx.beginPath();
+    for (let i = 0; i <= 120; i += 1) {
+      const f = 20 * Math.pow(1000, i / 120);
+      const x = (i / 120) * w;
+      const y = yFor(curveGain(f, bands));
+      if (i) ctx.lineTo(x, y);
+      else ctx.moveTo(x, y);
+    }
+    ctx.strokeStyle = "#f5f5f7";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, yFor(0));
+    ctx.lineTo(w, yFor(0));
+    ctx.strokeStyle = "#fcbe11";
+    ctx.lineWidth = 2;
+    ctx.globalAlpha = 0.85;
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    bands.forEach((band, index) => {
+      const freq = clamp(Number(band.freq) || 20, 20, 20000);
+      const x = (Math.log(freq / 20) / Math.log(1000)) * w;
+      const y = yFor(curveGain(freq, bands));
+      ctx.beginPath();
+      ctx.arc(x, y, index === state.eq.selected ? 6 : 5, 0, Math.PI * 2);
+      ctx.fillStyle = "#0b0b0f";
+      ctx.fill();
+      ctx.strokeStyle = "#f5f5f7";
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    });
+  }
+
+  function renderNowEq() {
+    const globalBtn = $("nowEqGlobal");
+    const groupBtn = $("nowEqGroup");
+    if (globalBtn) setAttr(globalBtn, "aria-pressed", String(state.eqScope !== "group"));
+    if (groupBtn) {
+      setAttr(groupBtn, "aria-pressed", String(state.eqScope === "group"));
+      const groupDisabled = !compGroupName();
+      if (groupBtn.disabled !== groupDisabled) groupBtn.disabled = groupDisabled;
+    }
+    const band = currentBand();
+    const sel = band ? `Band ${state.eq.selected + 1} · ${Math.round(Number(band.freq) || 0)} Hz · ${eqBandGainText(band)}` : "no band";
+    setText(
+      $("nowEqNote"),
+      `${(state.snapshot?.bands || []).length} bands · ${sel} · ${state.eqScope === "group" ? `Group ${state.selectedGroup || "—"}` : "Global"} · Audio only in Video`,
+    );
+    drawNowEqCurve();
+  }
+
+  function renderNowChain() {
+    const host = $("nowChain");
+    if (!host) return;
+    const cfg = config();
+    const comp = compEffective();
+    const selected = state.selectedGroup || "—";
+    const selGroup = groupByName(selected);
+    const light = selectedLight();
+    const note = [
+      `Mapper is read-only · ${(state.snapshot?.bands || []).length} bands`,
+      `${selected} trim ${Math.round((selGroup?.gain ?? 1) * 100)}`,
+      light ? `${light.name || light.ip} follows` : "no track selected",
+      `${String(cfg.mode || "attach").toUpperCase()} · ${reactionInfo()?.label || "—"}`,
+      `Dynamics ${comp.enabled ? "On" : "Bypassed"}`,
+    ].join(" · ");
+    const html = `<p><b>00 Source → 01 EQ → 02 Dynamics</b><br>03 Mapper → 04 Group bus → 05 Color Shaper</p><p class="now-note">${esc(note)}</p>`;
+    mountHTML(host, html, JSON.stringify([note, state.selectedGroup, cfg.mode, comp.enabled]));
+  }
+
+  function renderNowMixer() {
+    const host = $("nowMixer");
+    if (!host) return;
+    const list = groups();
+    const key = JSON.stringify(list.map((g) => [g.name, Math.round(g.gain * 100), g.mute, state.selectedGroup === g.name]));
+    const html = list.length
+      ? list.map((g) => {
+          const level = Math.round(g.gain * 100);
+          return `<button type="button" class="now-mixrow${g.mute ? " mutedrow" : ""}" data-now-goto="mixer" data-now-mixgroup="${esc(g.name)}" aria-label="${esc(g.name)} level ${level}%${g.mute ? ", muted" : ""}"><span>${esc(g.name)}</span><span class="bar"><i data-now-mixlevel="${level}"></i></span><output>${g.mute ? "Muted" : `${level}%`}</output></button>`;
+        }).join("")
+      : '<div class="empty">No groups yet.</div>';
+    if (mountHTML(host, html, key)) {
+      host.querySelectorAll("[data-now-mixlevel]").forEach((fill) => {
+        const row = fill.closest(".now-mixrow");
+        if (!row) return;
+        const pair = nowPairFor(row.dataset.nowMixgroup, NOW_ROOM_PAIRS);
+        row.style.setProperty("--c1", pair[0]);
+        row.style.setProperty("--c2", pair[1]);
+        const width = `${clamp(Number(fill.dataset.nowMixlevel) || 0, 0, 200) / 2}%`;
+        if (fill.style.getPropertyValue("--lvl") !== width) fill.style.setProperty("--lvl", width);
+      });
+    }
+  }
+
+  function renderStageSummary() {
+    const titleEl = $("roomsStageTitle");
+    if (!titleEl) return;
+    const list = groups();
+    const selLight = selectedLight();
+    const selGroupName = selLight ? groupOfIp(selLight.ip)?.name : null;
+    let stageName, stageIps, stageEntry = null;
+    if (selLight && !groupOfIp(selLight.ip) && ungrouped().length) {
+      // The selected bulb's own membership wins over the group-bus
+      // fallback selection, so Ungrouped stays shown after its click.
+      stageName = "Ungrouped";
+      stageIps = ungrouped().map((l) => l.ip);
+    } else if (selGroupName) {
+      stageEntry = list.find((g) => g.name === selGroupName) || null;
+      stageName = selGroupName;
+      stageIps = stageEntry ? stageEntry.ips : [];
+    } else if (!state.selectedGroup && ungrouped().length) {
+      stageName = "Ungrouped";
+      stageIps = ungrouped().map((l) => l.ip);
+    } else {
+      stageEntry = groupByName(state.selectedGroup) || list[0] || null;
+      stageName = stageEntry ? stageEntry.name : "Ungrouped";
+      stageIps = stageEntry ? stageEntry.ips : ungrouped().map((l) => l.ip);
+    }
+    setText(titleEl, stageName);
+    const word = !stageEntry ? "On" : stageEntry.mute ? "Muted" : stageEntry.solo ? "Solo" : groupAudible(stageName) ? "On" : "Off";
+    setText(
+      $("roomsStageSub"),
+      stageEntry
+        ? `${stageIps.length} bulbs · ${Math.round((stageEntry.gain ?? 1) * 100)}% · ${word}`
+        : `${stageIps.length} bulbs · No group trim · ${word}`,
+    );
+    setText($("roomsStageBulb"), selLight ? `Selected bulb · ${selLight.name || selLight.ip} · ${selLight.ip}` : "Select a bulb to drive it from the popover");
+    const dot = $("roomsStageDot");
+    if (dot) {
+      const color = stageEntry?.color || "#98989f";
+      if (dot.style.getPropertyValue("--c") !== color) dot.style.setProperty("--c", color);
+    }
+    const host = $("roomsStageTiles");
+    if (host) {
+      const sig = JSON.stringify([
+        stageName,
+        stageIps,
+        stageIps.map((ip) => {
+          const l = lightByIp(ip);
+          const t = trackByIp(ip);
+          return [l?.name, l?.state, l?.enabled, l?.zone, t?.gain, t?.mute, t?.hold ? 1 : 0];
+        }),
+        state.selectedIp,
+      ]);
+      const html = stageIps.length
+        ? stageIps.map((ip) => {
+            const light = lightByIp(ip);
+            if (!light) return "";
+            const track = trackByIp(ip);
+            const modeWord = light.enabled === false ? "Off" : track?.mute ? "Muted" : track?.hold ? "Held" : "Following";
+            const level = Number.isFinite(Number(track?.gain)) ? Math.round(Number(track.gain) * 100) : 100;
+            const on = Boolean(light.state);
+            return `<article class="bulb-tile"><button type="button" class="bulb-tile-main" data-track-menu="${esc(ip)}" aria-label="Open ${esc(light.name || ip)} controls"><span class="bulb-orb" data-c="${esc(colorOf(light))}"></span><b>${esc(light.name || ip)}</b><span>${esc(ip)} · ${esc(light.zone || "auto")} · ${esc(stageName)} · ${modeWord}</span></button><div class="bulb-tile-controls"><button type="button" class="bulb-power${on ? " on" : ""}" data-power-ip="${esc(ip)}" aria-pressed="${on}" aria-label="${esc(light.name || ip)} power, ${on ? "on" : "off"}">${on ? "ON" : "OFF"}</button><label class="bulb-level-wrap"><span>Level</span><input type="range" class="bulb-level" data-bulb-level="${esc(ip)}" min="0" max="200" step="1" value="${level}" aria-label="${esc(light.name || ip)} level" aria-valuetext="${level}%"></label></div></article>`;
+          }).join("")
+        : '<div class="empty">No bulbs here yet.</div>';
+      mountHTML(host, html, sig);
+    }
+    const groupsHost = $("roomsStageGroups");
+    if (groupsHost) {
+      const rest = ungrouped();
+      const key = JSON.stringify([
+        list.map((g) => [g.name, g.ips.length, Math.round(g.gain * 100), g.mute, state.selectedGroup === g.name]),
+        rest.map((l) => l.ip),
+        stageName,
+      ]);
+      const cards = list
+        .map((g) => `<button type="button" class="stage-group-card${state.selectedGroup === g.name ? " on" : ""}" data-stage-group="${esc(g.name)}" aria-pressed="${state.selectedGroup === g.name}"><b>${esc(g.name)}</b><span>${g.ips.length} bulbs · ${Math.round(g.gain * 100)}%${g.mute ? " · Muted" : ""}</span></button>`)
+        .join("");
+      const ungroupedCard = rest.length
+        ? `<button type="button" class="stage-group-card${stageName === "Ungrouped" ? " on" : ""}" data-stage-group="__ungrouped__" aria-pressed="${stageName === "Ungrouped"}"><b>Ungrouped</b><span>${rest.length} bulbs · No group trim</span></button>`
+        : "";
+      mountHTML(groupsHost, cards + ungroupedCard, key);
+    }
+  }
+
   function renderTrackPopover() {
     const root = $("trackPopover");
     if (!root) return;
@@ -1373,6 +1883,7 @@
     const group = groupByName(state.selectedGroup) || list[0] || null;
     if (group) setSelectedGroup(group.name);
     setText($("groupBusName"), group ? group.name : "no group");
+    setAttr($("groupBusName"), "title", group ? group.name : "");
     const bus = group ? groupBus(group.name) : {};
     const gain = group ? Math.round(clamp(group.gain * 100, 0, 200)) : 100;
     if ($("groupBusGain") && document.activeElement !== $("groupBusGain")) $("groupBusGain").value = String(gain);
@@ -1412,7 +1923,8 @@
     if (meter && group) {
       const levels = group.ips.map((ip) => trackByIp(ip)?.dimming ?? lightByIp(ip)?.dimming ?? 0).filter((value) => Number.isFinite(Number(value)));
       const live = levels.length ? Math.round(levels.reduce((sum, value) => sum + Number(value), 0) / levels.length) : 0;
-      meter.style.width = `${clamp(live, 0, 100)}%`;
+      const meterWidth = `${clamp(live, 0, 100)}%`;
+      if (meter.style.width !== meterWidth) meter.style.width = meterWidth;
     }
   }
 
@@ -1439,25 +1951,25 @@
     const label = $("shaperHoldLabel");
     if (hold?.off) {
       if (swatch) {
-        swatch.classList.add("empty");
+        if (!swatch.classList.contains("empty")) swatch.classList.add("empty");
         setColor(swatch, "#1b1b1c");
       }
       setText(label, "held off");
     } else if (hold?.rgb) {
       if (swatch) {
-        swatch.classList.remove("empty");
+        if (swatch.classList.contains("empty")) swatch.classList.remove("empty");
         setColor(swatch, `rgb(${hold.rgb.join(",")})`);
       }
       setText(label, `held · ${hold.rgb.map((value) => Number(value).toString(16).padStart(2, "0")).join("")} · ${hold.dim ?? 100}%`);
     } else {
       if (swatch) {
-        swatch.classList.add("empty");
+        if (!swatch.classList.contains("empty")) swatch.classList.add("empty");
         setColor(swatch, "#4a4a4d");
       }
       setText(label, light ? "live — follows the source" : "no track selected");
     }
-    $("shaperCapture").disabled = !light;
-    $("shaperRelease").disabled = !held;
+    if ($("shaperCapture").disabled !== !light) $("shaperCapture").disabled = !light;
+    if ($("shaperRelease").disabled !== !held) $("shaperRelease").disabled = !held;
     const palette = $("shaperPalette");
     if (palette) {
       const colors = savedColors();
@@ -1467,7 +1979,7 @@
       }).join("") || '<span class="sub">No saved colours.</span>';
       if (mountHTML(palette, html, JSON.stringify(colors.map((item) => item.hex)))) paintColors(palette);
     }
-    $("addColorBtn").disabled = false;
+    if ($("addColorBtn").disabled) $("addColorBtn").disabled = false;
   }
 
   function setSwitch(node, on) {
@@ -2307,22 +2819,39 @@
     return { bands: plan, scale: clamp(Number(eq.scale ?? globalScale), 0, 200) };
   }
 
+  function setEqScope(scope) {
+    if (scope === "group") {
+      if (!compGroupName() || state.eqScope === "group") return;
+      cancelEqGesture();
+      flushEqPending();
+      state.eqScope = "group";
+    } else {
+      if (state.eqScope === "global") return;
+      cancelEqGesture();
+      state.eqScope = "global";
+    }
+    syncEqFromSnapshot(true);
+  }
+
   function syncEqScopeUi() {
     if (state.eqScope === "group" && !(state.selectedGroup && groupByName(state.selectedGroup))) {
       state.eqScope = "global";
     }
     const groupMode = state.eqScope === "group";
     const name = groupMode ? state.selectedGroup : null;
+    // classList.toggle(..., force) with an unchanged state is a no-op in
+    // Chrome (no idle mutation), so these stay bare intentionally —
+    // unlike the property writes in this function, which are guarded.
     $("eqScopeGlobal")?.classList.toggle("on", !groupMode);
     setAttr($("eqScopeGlobal"), "aria-pressed", String(!groupMode));
     const groupButton = $("eqScopeGroup");
     if (groupButton) {
-      groupButton.disabled = !(state.selectedGroup && groupByName(state.selectedGroup));
+      const groupDisabled = !(state.selectedGroup && groupByName(state.selectedGroup));
+      if (groupButton.disabled !== groupDisabled) groupButton.disabled = groupDisabled;
       groupButton.classList.toggle("on", groupMode);
       setAttr(groupButton, "aria-pressed", String(groupMode));
-      groupButton.title = name
-        ? `Group ${name} — gains and scale only`
-        : "Select a group first";
+      const groupTitle = name ? `Group ${name} — gains and scale only` : "Select a group first";
+      if (groupButton.title !== groupTitle) groupButton.title = groupTitle;
     }
     const label = $("eqScopeState");
     if (label) {
@@ -2333,20 +2862,21 @@
     // and the gain knob remain enabled (6.2c.4).
     for (const id of ["eqPower", "eqDetect", "eqAdaptive", "eqSolo"]) {
       const control = $(id);
-      if (control) control.disabled = groupMode;
+      if (control && control.disabled !== groupMode) control.disabled = groupMode;
     }
     document.querySelectorAll("[data-count], [data-ab]").forEach((button) => {
-      button.disabled = groupMode;
+      if (button.disabled !== groupMode) button.disabled = groupMode;
     });
     // Band-row power/type/slope are global-only: native disabled also
     // drops them from the tab order, like the inert knobs' tabindex.
     document.querySelectorAll("[data-band-power], [data-band-type], [data-band-slope]").forEach((button) => {
-      button.disabled = groupMode;
+      if (button.disabled !== groupMode) button.disabled = groupMode;
     });
     document.querySelectorAll(".eq-knob").forEach((knob) => {
       const locked = groupMode && knob.dataset.eqknob !== "gain";
       setAttr(knob, "aria-disabled", String(locked));
-      knob.tabIndex = locked ? -1 : 0;
+      const tabIndex = locked ? -1 : 0;
+      if (knob.tabIndex !== tabIndex) knob.tabIndex = tabIndex;
     });
   }
 
@@ -2472,6 +3002,7 @@
     $("eqPower").classList.toggle("on", enabled);
     setAttr($("eqPower"), "aria-pressed", String(enabled));
     setText($("eqAssign"), `${bands.length} bands · ${active} active`);
+    setAttr($("eqAssign"), "title", `${bands.length} bands · ${active} active`);
     document.querySelectorAll("[data-count]").forEach((button) => {
       button.classList.toggle("on", Number(button.dataset.count) === bands.length);
     });
@@ -3174,14 +3705,16 @@
   function syncCompScopeUi(effective) {
     const name = compGroupName();
     const groupMode = state.compScope === "group" && Boolean(name);
+    // Same intentional no-op toggles as syncEqScopeUi (see there).
     $("compScopeGlobal")?.classList.toggle("on", !groupMode);
     setAttr($("compScopeGlobal"), "aria-pressed", String(!groupMode));
     const groupButton = $("compScopeGroup");
     if (groupButton) {
-      groupButton.disabled = !name;
+      if (groupButton.disabled !== !name) groupButton.disabled = !name;
       groupButton.classList.toggle("on", groupMode);
       setAttr(groupButton, "aria-pressed", String(groupMode));
-      groupButton.title = name ? `Edit Dynamics for group ${name}` : "Select a group first";
+      const groupTitle = name ? `Edit Dynamics for group ${name}` : "Select a group first";
+      if (groupButton.title !== groupTitle) groupButton.title = groupTitle;
     }
     const label = $("compScopeState");
     if (label) {
@@ -3191,7 +3724,10 @@
       );
     }
     const inherit = $("compInherit");
-    if (inherit) inherit.hidden = !(groupMode && effective.dyn);
+    if (inherit) {
+      const showInherit = !(groupMode && effective.dyn);
+      if (inherit.hidden !== showInherit) inherit.hidden = showInherit;
+    }
     $("compDevice")?.classList.toggle("group-scope", groupMode);
   }
 
@@ -3830,48 +4366,6 @@
     renderBrowserLights();
   }
 
-  const drawerQuery = window.matchMedia("(max-width: 1180px)");
-  let drawerReturnFocus = null;
-
-  function setDrawer(open) {
-    const browser = $("browser");
-    if (!browser) return;
-    if (!drawerQuery.matches) {
-      browser.classList.remove("open");
-      browser.inert = false;
-      browser.removeAttribute("aria-hidden");
-      drawerReturnFocus = null;
-      return;
-    }
-    browser.classList.toggle("open", open);
-    if (open) {
-      if (!drawerReturnFocus) drawerReturnFocus = document.activeElement;
-      browser.inert = false;
-      browser.removeAttribute("aria-hidden");
-      const target = browser.querySelector('[role="tab"][aria-selected="true"]') || browser.querySelector("input, button, select");
-      if (target) target.focus();
-    } else {
-      browser.inert = true;
-      browser.setAttribute("aria-hidden", "true");
-      const back = drawerReturnFocus;
-      drawerReturnFocus = null;
-      if (back && back !== document.body && document.contains(back)) back.focus();
-    }
-  }
-
-  function syncDrawerMode() {
-    const browser = $("browser");
-    if (!browser) return;
-    if (drawerQuery.matches) {
-      setDrawer(browser.classList.contains("open"));
-    } else {
-      browser.classList.remove("open");
-      browser.inert = false;
-      browser.removeAttribute("aria-hidden");
-      drawerReturnFocus = null;
-    }
-  }
-
   function openBrowserTab(tab, focus) {
     document.querySelectorAll(".browser-tabs button").forEach((button) => {
       const active = button.dataset.tab === tab;
@@ -3883,9 +4377,7 @@
       panel.classList.toggle("active", panel.dataset.panel === tab);
     });
     const browser = $("browser");
-    if (drawerQuery.matches && !browser.classList.contains("open")) {
-      setDrawer(true);
-    } else if (focus) {
+    if (focus) {
       const active = browser.querySelector('.browser-tabs button[aria-selected="true"]');
       if (active) active.focus();
     }
@@ -3933,8 +4425,6 @@
 
   function bindBrowser() {
     on("search", "input", filterLights);
-    on("browseBtn", "click", () => setDrawer(!$("browser").classList.contains("open")));
-    on("browserClose", "click", () => setDrawer(false));
     on("controlTargetSelect", "change", () => {
       state.control.target = $("controlTargetSelect").value || "all";
       renderControl();
@@ -4052,7 +4542,10 @@
       const jump = event.target.closest("[data-device-jump]");
       if (!jump) return;
       const node = $(jump.dataset.deviceJump);
-      if (node) node.scrollIntoView({ block: "nearest", inline: "start", behavior: "smooth" });
+      if (node) {
+      const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+      node.scrollIntoView({ block: "nearest", inline: "start", behavior });
+    }
     });
     on("hardwareList", "click", (event) => {
       const row = event.target.closest("[data-track-menu]");
@@ -4422,19 +4915,8 @@
     document.querySelectorAll("[data-edit-global]").forEach((button) => {
       button.addEventListener("click", setupEditor);
     });
-    on("eqScopeGlobal", "click", () => {
-      if (state.eqScope === "global") return;
-      cancelEqGesture();
-      state.eqScope = "global";
-      syncEqFromSnapshot(true);
-    });
-    on("eqScopeGroup", "click", () => {
-      if (!compGroupName() || state.eqScope === "group") return;
-      cancelEqGesture();
-      flushEqPending();
-      state.eqScope = "group";
-      syncEqFromSnapshot(true);
-    });
+    on("eqScopeGlobal", "click", () => setEqScope("global"));
+    on("eqScopeGroup", "click", () => setEqScope("group"));
     on("eqPower", "click", () => {
       if (eqLocked()) return;
       patchConfig({ react_eq_enabled: config().react_eq_enabled === false }, null);
@@ -4814,7 +5296,6 @@
       return;
     }
     if (event.key === "Escape") {
-      if (drawerQuery.matches && $("browser").classList.contains("open")) setDrawer(false);
       closeTrackPopover();
       $("activityDrawer").classList.add("hidden");
       closeGroupEditor();
@@ -4923,72 +5404,64 @@
 
   function jumpDevice(index) {
     const id = chainDevices()[index];
-    const root = $("devices");
     const device = id ? document.getElementById(id) : null;
-    if (!root || !device) return;
+    if (!device) return;
+    if (shellTab !== "devices") openShellTab("devices");
     chainActive = index;
     syncChainArrows();
-    root.scrollTo({ left: Math.max(0, device.offsetLeft - root.offsetLeft - 4), behavior: "smooth" });
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+    device.scrollIntoView({ block: "start", behavior });
+    const title = device.querySelector(".dev-title");
+    if (title) title.focus();
   }
 
   function scrollChain(direction) {
-    const root = $("devices");
-    if (!root) return;
-    chainActive = null;
-    root.scrollBy({ left: direction * Math.max(240, root.clientWidth * 0.8), behavior: "smooth" });
+    let base = chainActive;
+    if (base === null || base === undefined) {
+      base = chainDevices().findIndex(
+        (id) => document.querySelector(`#chainJump [data-chain-jump="${id}"]`)?.getAttribute("aria-current") === "true",
+      );
+    }
+    if (base === null || base === undefined || base < 0) base = 1;
+    jumpDevice((((base + direction) % 6) + 6) % 6);
   }
 
   function syncChainArrows() {
-    const root = $("devices");
-    if (!root) return;
-    const prev = $("chainPrev");
-    const next = $("chainNext");
-    const max = root.scrollWidth - root.clientWidth;
-    if (prev) prev.disabled = root.scrollLeft <= 2;
-    if (next) next.disabled = root.scrollLeft >= max - 2;
-    // The chip of the module at the left edge is the current one; at the end
-    // of the chain the last module wins, so the highlight never sticks to 00.
+    const center = $("devicesCenter");
     let active = chainActive;
-    if (active === null && max > 2) {
-      const edge = root.scrollLeft >= max - 2 ? root.scrollWidth : root.scrollLeft + 8;
-      const devices = chainDevices().map((id) => document.getElementById(id)).filter(Boolean);
-      active = 0;
-      devices.forEach((device, index) => {
-        if (device.offsetLeft - root.offsetLeft <= edge + 4) active = index;
+    if ((active === null || active === undefined) && center) {
+      // The module at the top of the centre scroller is the current one;
+      // the EQ hero is the default landing module.
+      const top = center.scrollTop + 24;
+      active = 1;
+      chainDevices().forEach((id, index) => {
+        const device = document.getElementById(id);
+        if (device && device.offsetTop <= top) active = index;
       });
     }
     document.querySelectorAll("#chainJump [data-chain-jump]").forEach((button) => {
-      button.classList.toggle(
-        "active",
-        active !== null && button.dataset.chainJump === chainDevices()[active]
-      );
+      const on = active !== null && active !== undefined && button.dataset.chainJump === chainDevices()[active];
+      button.classList.toggle("active", on);
+      setAttr(button, "aria-current", on ? "true" : "false");
     });
   }
 
   function bindChain() {
+    document.querySelectorAll(".dev-title").forEach((title) => {
+      title.tabIndex = -1;
+    });
     on("chainPrev", "click", () => scrollChain(-1));
     on("chainNext", "click", () => scrollChain(1));
     on("chainJump", "click", (event) => {
       const button = event.target.closest("[data-chain-jump]");
       if (button) jumpDevice(chainDevices().indexOf(button.dataset.chainJump));
     });
-    const root = $("devices");
-    if (!root) return;
-    root.addEventListener("scroll", () => {
+    const center = $("devicesCenter");
+    if (!center) return;
+    center.addEventListener("scroll", () => {
       chainActive = null;
       syncChainArrows();
     }, { passive: true });
-    // The wheel walks the chain sideways, except over a control that owns it
-    // (the EQ graph already consumes its own wheel and calls preventDefault).
-    root.addEventListener("wheel", (event) => {
-      if (event.defaultPrevented) return;
-      if (event.target.closest?.("input, select, textarea, canvas, .vf, .eq-knob, [data-wheel]")) return;
-      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-      if (!delta) return;
-      root.scrollLeft += delta;
-      event.preventDefault();
-    }, { passive: false });
-    window.addEventListener("resize", syncChainArrows);
     syncChainArrows();
   }
 
@@ -5004,6 +5477,7 @@
     bindMixer();
     bindDevices();
     bindChain();
+    bindShellTabs();
     on("logBtn", "click", logEditor);
     on("logClose", "click", () => hideDialog("logEditor"));
     on("activityBtn", "click", () => {
@@ -5057,9 +5531,6 @@
 
   function boot() {
     bindGlobal();
-    syncDrawerMode();
-    if (drawerQuery.addEventListener) drawerQuery.addEventListener("change", syncDrawerMode);
-    else drawerQuery.addListener(syncDrawerMode);
     paintColors();
     renderSource();
     refresh();

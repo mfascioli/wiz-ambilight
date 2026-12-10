@@ -2569,11 +2569,12 @@ class HttpTests(unittest.TestCase):
         self.assertIn("font-src 'self'", response.headers["Content-Security-Policy"])
 
     def test_serves_the_bundled_font(self):
-        with self.request("/fonts/Merriweather-Bold.ttf") as response:
+        with self.request("/fonts/Inter-Variable.woff2") as response:
             body = response.read()
         self.assertEqual(response.status, 200)
-        self.assertEqual(response.headers["Content-Type"], "font/ttf")
+        self.assertEqual(response.headers["Content-Type"], "font/woff2")
         self.assertGreater(len(body), 50_000)
+        self.assertEqual(body[:4], b"wOF2")
 
     def test_stylesheet_uses_the_mpv_config_palette(self):
         with self.request("/style.css") as response:

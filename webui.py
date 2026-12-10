@@ -3061,7 +3061,8 @@ STATIC_FILES = {
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-    "/fonts/Merriweather-Bold.ttf": ("fonts/Merriweather-Bold.ttf", "font/ttf"),
+    "/fonts/Inter-Variable.woff2": ("fonts/Inter-Variable.woff2", "font/woff2"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
 }
 
 

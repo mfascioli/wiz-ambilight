@@ -12,7 +12,7 @@ design lives in [`design.md`](design.md).
 ├── mpv_ambilight.py        # CLI, discovery, fade loop, UDP sender
 ├── webui.py                # local web panel server and config
 ├── web/                    # panel HTML/CSS/JS (no build step)
-│   └── fonts/              # bundled Merriweather Bold + SIL OFL licence
+│   └── fonts/              # bundled Inter Variable + SIL OFL licence
 ├── lua/wiz_ambilight.lua   # runs inside mpv, writes zone colors as JSON
 ├── tests/                  # dependency-free unit tests
 │   ├── test_design.py      # the mpv-config design contract

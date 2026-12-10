@@ -1,10 +1,15 @@
 # Panel design
 
-The local panel is an Ableton-inspired control surface: one dense rack on a
-dark neutral field, amber for values, teal for the live signal path, and
-square corners throughout. It borrows the grammar of a DAW — transport bar,
-browser, session board, device rack and mixer — so the
-whole sync reads as one instrument. This file records that language and the
+The local panel pairs an Apple-style tab shell with the DAW device
+grammar inside it: graphite layered surfaces, amber for values, teal for
+the live signal path, and graded radii — cards `24px`, panels `12px`,
+pills and the segmented tab bar `999px`, with subtle shadows on cards
+only. The top bar carries brand, sync state, transport, the
+`Now | Rooms | Scenes | Mixer | Devices` tabs and the
+demo/version/quit cluster; each view fills the screen, and the
+device grammar — browser, session board, device rack and mixer —
+lives inside its tab so the whole sync reads as one instrument. This
+file records that language and the
 layout rules;
 the product documentation lives in the [README](../README.md). The distilled
 Ableton reference, with sources and confidence labels, lives in
@@ -22,19 +27,22 @@ canonical design. When this file and the mockup disagree, the mockup wins.
 | --- | --- | --- |
 | Amber | `#FCBE11` | values, titles, active keys, focus, the version chip |
 | Teal | `#2DD4BF` | the live signal path, enabled devices, meters |
-| Hairline | `#1F1F1F` | borders, rack rules, table lines |
-| Shadow | `#33000000` | 20 % black behind floating surfaces (ARGB) |
-| Background | `#09090A` | page |
-| App | `#0D0D0E` | the outer frame |
-| Panel | `#141415` / `#1A1A1C` | rack surfaces and raised slots |
-| Well | `#0F0F10` | canvas wells, inputs, the browser list |
-| Radius | at most `2px` | every control, never pills or bubbles |
+| Hairline | `rgba(255,255,255,.09)` | borders, rack rules, table lines |
+| Shadow | `#33000000`, card `0 6px 20px rgba(0,0,0,.28)` | 20 % black behind floating surfaces (ARGB); subtle shadow on cards only, no blur over large areas |
+| Background | `#08080A` | page |
+| App | `#08080A` | the outer frame |
+| Panel | `rgba(255,255,255,.065)` / `.10` | frost fills over the page (no backdrop blur in production) |
+| Well | `rgba(255,255,255,.08)` | canvas wells, inputs, the browser list |
+| Radius | `24px` cards · `12px` panels · `999px` pills/segmented | graded radii from the Apple mockup; hero `32px` |
+| Focus | `#64D2FF`, 3px | focus ring; double ring (dark + light) over the hero gradient |
 
-Headings and titles are **Merriweather Bold 700**, served from `web/fonts/`
-under the SIL OFL, so the panel needs no network and no installed fonts. Body
-copy and labels use the system sans stack; numbers use a system mono stack
-(`--mono`). UI labels are tracked uppercase (`letter-spacing: .14em`,
-`text-transform: uppercase`), which is what makes the rack read as hardware.
+Type is **Inter Variable** (100–900, served from `web/fonts/` under the SIL
+OFL), so the panel needs no network and no installed fonts. Body copy and
+shell labels use the Inter/system sans stack at 12px and up — the segmented
+tabs read at 13px semibold — with tabular numbers (`tnum`) wherever a value
+changes; device-internal micro-data stays compact on the mono stack
+(`--mono`). Shell labels are tracked uppercase (`letter-spacing: .08em`,
+`text-transform: uppercase`).
 
 Dynamic colours never use inline styles. The panel writes a `--c` custom
 property through one `paintColors()` pass, driven by `data-c` attributes, so
@@ -43,34 +51,42 @@ the strict CSP (`style-src 'self'`, no `unsafe-inline`) still holds.
 ## Reading order
 
 The signal path is fixed and numbered on the devices: **00 Source → 01 EQ → 02
-Dynamics → 03 Mapper → 04 Group bus → 05 Color Shaper**. The transport sits
-above it (`mpv → Lua → Python → WiZ`), the browser drives the session board, and
-the mixer closes the loop back to the bulbs. The panels answer one question
-each: what is playing (transport), what is available (browser), what is assigned
-(session), how it is shaped (devices), and what is actually lit (mixer and
-meters).
+Dynamics → 03 Mapper → 04 Group bus → 05 Color Shaper**. The top bar sits
+above everything (`mpv → Lua → Python → WiZ`); the browser drives the
+session board, and the mixer closes the loop back to the bulbs. The views
+answer one question each: what is happening now (Now: live state, rooms,
+scenes, look, device and mixer summaries as doors to their tabs), what is
+available (Rooms, the browser), what is assigned (Scenes, the session
+board), how it is shaped (Devices, the six-module chain), and what is
+actually lit (Mixer and meters). The status bar stays global in every view.
 
 ## Layout
 
-The app is a five-row grid, then a two-column workspace:
+The app is a three-row grid — top bar, views, status bar — at `100dvh`
+with no page scroll on desktop:
 
-- **Row 1 — transport** (`52px`): brand and status square, **Browse**, sync
-  state, stop/start, the media name, live CPU/RAM/UDP figures, the version and
-  demo badges, and **Quit**.
-- **Row 2 — workspace**: the browser drawer and the centre session column.
-- **Row 3 — device chain** (`220px`): a navigation strip over the six modules
-  **00 Source → 01 EQ → 02 Dynamics → 03 Mapper → 04 Group bus → 05 Color
-  shaper**, in one horizontal band across the full width, like Ableton's Device
-  View.
-- **Row 4 — mixer** (`192px`): group and bulb channel strips and the master
-  fader, pinned to the right like a DAW master.
-- **Row 5 — status** (`24px`): run state, rates, live UDP/CPU/RAM, reachable
-  bulbs, **Activity**, **Log** and the version.
+- **Row 1 — top bar** (`56px`, pill): brand and status square, sync state,
+  stop/start, the media name, the segmented `Now | Rooms | Scenes |
+  Mixer | Devices` tablist, and the mode/online chips, demo and version
+  badges and **Quit** on the right.
+- **Row 2 — views**: five full-screen tab panels. Only the active view
+  is visible (`hidden` on the rest); switching tabs never re-mounts a
+  panel — the existing browser, session board, six-device chain and
+  mixer panels were **moved** into their views with every id intact.
+  **Now** is a new summary built from real state (see its section
+  below). **Rooms** holds the browser, **Scenes** the session board,
+  **Devices** the chain — a navigation strip over **00 Source → 01 EQ →
+  02 Dynamics → 03 Mapper → 04 Group bus → 05 Color shaper** in one
+  horizontal band, like Ableton's Device View — and **Mixer** the
+  channel strips, input analyser and master fader.
+- **Row 3 — status** (`28px`): run state, rates, live UDP/CPU/RAM,
+  reachable bulbs, **Activity**, **Log** and the version. It stays
+  global in every view.
 
-The workspace is `248px | 1fr`. The centre column is the **Session** board
-alone, so it keeps the whole workspace height. The device chain is a sibling of
-the workspace, not part of it: all six modules fit at `1600px`, and below that
-the band scrolls sideways and never stacks vertically.
+All six modules fit a `1600px` Devices view; below that the band scrolls
+sideways and never stacks vertically. The source/profile selects live
+in the Now hero (the same fields the Source module edits) because the
+top bar carries navigation instead.
 
 ### Transport
 
@@ -79,10 +95,29 @@ three taps inside three seconds toggle the five-second burst, and the square
 turns red while it runs. The gesture is deliberately undocumented in the panel
 copy; never turn it back into a visible button.
 
-**Browse** opens the browser drawer at mid widths. The centre shows stop before
+Narrow navigation is the **Rooms** tab (there is no drawer anymore). The centre shows stop before
 play, the current mode (`ATTACH` / `LAUNCH`) and the media name. The three
 figures follow the Activity series and update on every poll. **Quit** closes the
 panel and stops the sync it started.
+
+### Now
+
+**Now** is a summary over real state, not a second control surface. The
+hero reads the running state, the active reaction and any playing scene
+hold (`clipName()` over the mix bus); the Source and Profile selects that
+used to sit in the transport live here beside it. **Rooms** lists the
+real groups with bulb counts, levels and on/mute/solo words, and
+selecting one drives the same `setSelectedGroup` funnel as the browser.
+**Scenes** offers the library's real scenes with per-group Play
+(`applyScene(name, "group:…")`) and release (`stopClips`) buttons, the
+same setters the session board uses. **Brightness** and **Vibrance**
+sliders write the same `patchConfig` fields as the Source module's
+sliders and sync back from the snapshot in both directions without
+stepping on the focused slider. The device strip (00–05 with scope,
+power and selection words) and the mixer strip (group levels) are doors:
+they switch to the **Devices** / **Mixer** tabs and invent no controls
+of their own. Anything in a mockup with no real field behind it stays
+out of the summary rather than faking a control.
 
 ### Browser
 
@@ -303,24 +338,23 @@ a row or re-rendering the EQ therefore never drops focus to `body`.
 ### Responsive
 
 - The desktop layout is the screenshot and the test contract. It fills a
-  **1920×1080** screen: content caps at `1920px`, the app uses `100dvh`, and
-  the page itself never scrolls (`body` overflow hidden). Zones with long
-  content — browser, session board and the device chain — keep their own scroll.
-- Below `1000px` of viewport height the mixer compacts to `172px`; below
-  `820px` the status bar and transport tighten, the mixer drops to `150px` and
-  the chain keeps `218px`, enough for the navigation strip and six uncut
-  modules on a 1366×768 laptop.
+  **1920×1080** screen edge to edge (no centred cap), the app uses `100dvh`,
+  and the page itself never scrolls (`body` overflow hidden). Zones with
+  long content — Now, the browser, the session board and the device
+  chain — keep their own internal scroll.
+- Below `1000px` of viewport height the top bar and status bar tighten
+  (`52px`/`24px`); below `820px` they drop to `48px`/`22px`. The flexible
+  view row gives up the pixels, so a view never loses its content to a
+  shorter neighbour.
 - At **≤1320px** the Dynamics and Mapper header subtitles hide, the jump chips
   drop their names to `00–05` and the wheel hint hides; the six-module chain
   keeps scrolling sideways instead of stacking. A bypassed device also hides
   its subtitle, because the `BYPASSED` tag takes its place.
-- At **≤1180px** the workspace becomes one column and the browser turns into a
-  fixed drawer that slides in from the left (`translateX(-105%)`, `.browser.open`
-  shows it); the transport **Browse** button appears to reopen it. A closed
-  drawer is `inert` and `aria-hidden`, so its tabs and rows leave the tab order;
-  opening focuses the selected tab and closing returns focus to **Browse**. The
-  close button is visible at this width too. The session keeps the flexible
-  row and the device chain keeps its horizontal row.
+- At **≤1180px** the top bar scrolls sideways as one row (the segmented
+  tabs stay reachable without wrapping), the page still never scrolls,
+  and each view scrolls internally. There is no drawer: narrow
+  navigation is the **Rooms** tab itself, and the legacy drawer state
+  machine never engages.
 - At **≤720px** the device chain stays horizontal and scrolls sideways with its
   base minimums (`300 / 372 / 282 / 200 / 180 / 200px`), and channels narrow to
   `88px` (`96px` for groups).
@@ -358,8 +392,8 @@ the input level.
 ## Contract
 
 [`tests/test_design.py`](../tests/test_design.py) pins the tokens, the
-transport/workspace/mixer grid, the browser tabs, keyboard focus and tab
-semantics, the Groups workflow, the
+topbar/tab-views/status shell, both tablists (shell and browser) with
+their keyboard focus and tab semantics, the Groups workflow, the
 EQ → Dynamics → Mapper → Group bus → Color Shaper order and its navigation,
 the mapper read-only rule, the CSP-safe markup, the
 responsive rules and the chart IDs. A restyle that drifts back to a generic
@@ -367,8 +401,8 @@ card dashboard or a Rooms workflow fails CI; change the test only when the
 design decision changes.
 
 `docs/gui.png` is a real screenshot of the panel in `--demo` mode at
-**1920×1080**, with the sync started and a scene playing, so it shows the
-workflow instead of an empty rack. Demo mode installs eight bulbs, four groups,
-six colours and three scenes; retake the still at that size when the layout
-changes instead of mocking one up, and keep the whole shell inside the frame
+**1920×1080** on the default load state, so it shows the shell as a first
+visit sees it. Demo mode installs eight bulbs, four groups, six colours
+and three scenes; retake the still at that size when the layout changes
+instead of mocking one up, and keep the whole shell inside the frame
 without page scrolling.
