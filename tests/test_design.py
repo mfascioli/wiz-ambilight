@@ -2361,6 +2361,503 @@ const out = {};
         self.assertEqual(out["globalDrag"]["gain"], 10.2)
         self.assertEqual(out["globalDragWrites"], ["/api/config"])
 
+    def test_eq_pending_lifecycle_mirrors_dynamics(self):
+        # Behavioural (6.2c.5, S28): run the actual EQ capture/schedule/
+        # persist and suspend/restore/cancel helpers from app.js under
+        # Node with fake timers and a stubbed /api/state fetch, mirroring
+        # the 6.1 Dynamics scenarios: rename success retargets, rename
+        # failure reconciles+restores (genuine and ambiguous), delete
+        # success discards, delete failure reconciles+restores, and the
+        # groupEdits session record lifecycle (success clears carried
+        # keys, failure keeps them, rename moves them, cancel/delete/
+        # vanish discard only that group's).
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        block_a = JS[JS.index("function eqLocked"):JS.index("function bandGain")]
+        block_b = JS[JS.index("function captureGlobalEqPayload"):JS.index("function storeEqMemory")]
+        harness = """
+const elements = new Map();
+function el(id) {
+  if (!elements.has(id)) {
+    elements.set(id, {
+      disabled: false, hidden: false, textContent: "", title: "", tabIndex: 0, value: "", attrs: {},
+      classList: { _set: new Set(), toggle(cls, on) { on ? this._set.add(cls) : this._set.delete(cls); } },
+    });
+  }
+  return elements.get(id);
+}
+function $(id) { return el(id); }
+function setText(node, text) { if (node) node.textContent = text; }
+function setAttr(node, key, value) { if (node) { node.attrs = node.attrs || {}; node.attrs[key] = value; } }
+const document = { querySelector: () => null, querySelectorAll: () => [] };
+let timers = new Map();
+let nextTimer = 1;
+const window = {
+  setTimeout: (fn) => { const id = nextTimer++; timers.set(id, fn); return id; },
+  clearTimeout: (id) => timers.delete(id),
+};
+function fireTimers() { const fns = [...timers.values()]; timers.clear(); fns.forEach((fn) => fn()); }
+function clamp(value, lo, hi) { return Math.min(hi, Math.max(lo, value)); }
+function eqBands() { return state.eq.bands; }
+function renderEqBands() {}
+function renderEqControls() {}
+function drawEq() {}
+function renderAll() {}
+function toast() {}
+let writes = [];
+let failNext = false;
+let actionQueue = Promise.resolve();
+function action(path, body) {
+  writes.push([path, JSON.parse(JSON.stringify(body))]);
+  if (failNext) { failNext = false; return Promise.resolve(null); }
+  const run = actionQueue.then(() => ({}));
+  actionQueue = run.catch(() => {});
+  return run;
+}
+let freshGroups = null;
+function fetch(path, opts) {
+  return Promise.resolve({
+    json: async () => ({ config: { groups: Object.fromEntries((freshGroups || []).map((n) => [n, []])) } }),
+  });
+}
+const planBands = [
+  { freq: 100, type: "bell", slope: 24, q: 1.4, gain: 3, enabled: true, solo: false, color: "#111111" },
+  { freq: 1000, type: "bell", slope: 24, q: 1.4, gain: -2, enabled: true, solo: false, color: "#222222" },
+];
+let groupsData = null;
+function groupByName(name) { return groupsData && groupsData[name] ? { name } : null; }
+function groupBus(name) { return (groupsData && groupsData[name]) || {}; }
+function compGroupName() { return state.selectedGroup && groupByName(state.selectedGroup) ? state.selectedGroup : null; }
+const state = {
+  selectedGroup: "A",
+  eqScope: "group",
+  snapshot: { bands: planBands, config: { react_eq_scale: 100, react_eq_adaptive: true } },
+  eq: { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, pendingSave: null, groupEdits: {}, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null },
+};
+function config() { return state.snapshot.config; }
+""" + block_a + block_b + """
+const K0 = eqBandKey(planBands[0]);
+const K1 = eqBandKey(planBands[1]);
+const tick = () => new Promise((r) => setTimeout(r, 0));
+function reset(eqA) {
+  writes = []; failNext = false; freshGroups = null; timers.clear(); nextTimer = 1;
+  groupsData = {
+    A: { eq: eqA === undefined ? { scale: 50, gains: { [K0]: 6, [K1]: -3 } } : (eqA === null ? null : JSON.parse(JSON.stringify(eqA))) },
+    B: { eq: null },
+  };
+  state.selectedGroup = "A";
+  state.eqScope = "group";
+  state.snapshot = { bands: planBands, config: { react_eq_scale: 100, react_eq_adaptive: true } };
+  state.eq = { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, pendingSave: null, groupEdits: {}, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null };
+  actionQueue = Promise.resolve();
+  syncEqFromSnapshot(true);
+}
+function editGain(index, value) {
+  state.eq.bands[index].gain = value;
+  noteGroupEqGainEdit(index);
+  scheduleEqSave(60);
+}
+async function flush() { fireTimers(); await tick(); await tick(); }
+function cloneEdits() { return JSON.parse(JSON.stringify(state.eq.groupEdits || {})); }
+const out = {};
+(async () => {
+  // 1. Rename A->B succeeds before expiry: suspend, retarget, restore.
+  //    The write lands on B only; the edit record moved A->B and the
+  //    successful write then clears the carried keys.
+  reset(); editGain(0, 9);
+  const s1 = suspendPendingEqGroup("A"); s1.group = "B"; retargetGroupEqEdits("A", "B");
+  out.s1EditsAfterRetarget = cloneEdits();
+  restoreSuspendedEqSave(s1);
+  await flush();
+  out.s1 = writes; out.s1EditsFinal = cloneEdits();
+  // 2. Rename genuinely fails (A still exists): nothing fires while
+  //    suspended; reconcile keeps A and the restored timer writes A.
+  reset(); editGain(0, 9);
+  const s2 = suspendPendingEqGroup("A");
+  fireTimers(); await tick();
+  out.s2SuspendedWrites = writes.slice();
+  freshGroups = ["A", "B"];
+  await restoreSuspendedEqAfterRenameFailure(s2, "B");
+  await flush();
+  out.s2 = writes; out.s2Edits = cloneEdits();
+  // 3. Rename response lost but the server applied it (fresh list has
+  //    B, not A): reconcile retargets to B, record moves, write to B.
+  reset(); editGain(0, 9);
+  const s3 = suspendPendingEqGroup("A");
+  freshGroups = ["B"];
+  await restoreSuspendedEqAfterRenameFailure(s3, "B");
+  out.s3EditsAfterReconcile = cloneEdits();
+  await flush();
+  out.s3 = writes;
+  // 4. Delete A succeeds before expiry: suspend and drop. No write,
+  //    edit record discarded, pending flag released.
+  reset(); editGain(0, 9);
+  const s4 = suspendPendingEqGroup("A");
+  discardSuspendedEqSave(s4); discardGroupEqEdits("A");
+  await flush();
+  out.s4 = writes; out.s4Edits = cloneEdits(); out.s4Pending = state.eq.pending;
+  // 5. Delete genuinely fails (A still exists): reconcile + restore.
+  reset(); editGain(0, 9);
+  const s5 = suspendPendingEqGroup("A");
+  freshGroups = ["A", "B"];
+  await restoreSuspendedEqAfterDeleteFailure(s5);
+  await flush();
+  out.s5 = writes;
+  // 6. Delete response lost and the group is really gone: reconcile
+  //    discards the save and its edit record; nothing is written.
+  reset(); editGain(0, 9);
+  const s6 = suspendPendingEqGroup("A");
+  freshGroups = [];
+  await restoreSuspendedEqAfterDeleteFailure(s6);
+  await flush();
+  out.s6 = writes; out.s6Edits = cloneEdits(); out.s6Pending = state.eq.pending;
+  // 7. While A is suspended, a GLOBAL edit schedules; restoring A
+  //    flushes the global write first, then A follows. Both land.
+  reset(); editGain(0, 9);
+  const s7 = suspendPendingEqGroup("A");
+  state.eqScope = "global"; syncEqFromSnapshot(true);
+  state.eq.bands[0].gain = 8; scheduleEqSave(60);
+  restoreSuspendedEqSave(s7);
+  await flush();
+  out.s7 = writes;
+  // 8. After retargeting A->B, a cancel for the stale name A is a no-op.
+  reset(); editGain(0, 9);
+  const s8 = suspendPendingEqGroup("A"); s8.group = "B"; retargetGroupEqEdits("A", "B");
+  restoreSuspendedEqSave(s8);
+  cancelEqPending("A");
+  await flush();
+  out.s8 = writes;
+  // 9. Cancel of the edited group discards its pending save AND its
+  //    session edit record: no write, no stale keys.
+  reset(); editGain(0, 9);
+  cancelEqPending("A");
+  await flush();
+  out.s9 = { writes, edits: cloneEdits() };
+  // 10. Failed write keeps the edit record; the retry carries the
+  //     same keys and success then clears them.
+  reset(null); editGain(0, 5);
+  failNext = true;
+  await flush();
+  out.s10a = { writes: writes.slice(), edits: cloneEdits() };
+  scheduleEqSave(60);
+  await flush();
+  out.s10b = { writes, edits: cloneEdits() };
+  // 11. A second edit landing while the first save is in flight
+  //     survives the first success cleanup (only carried keys clear).
+  reset(null); editGain(0, 5);
+  fireTimers();
+  editGain(1, -7);
+  await tick(); await tick();
+  out.s11MidEdits = cloneEdits();
+  await flush();
+  out.s11Writes = writes; out.s11FinalEdits = cloneEdits();
+  // 12. Discarding one group's edit record leaves other groups alone.
+  reset();
+  state.eq.groupEdits = { A: { [K0]: 1 }, B: { [K0]: 2 } };
+  discardGroupEqEdits("A");
+  out.s12Edits = cloneEdits();
+  console.log(JSON.stringify(out));
+})();
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "eqlifecycle.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True, timeout=30
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        k0 = "f100.00|bell|24|1.40"
+        k1 = "f1000.00|bell|24|1.40"
+
+        def eq_of(write, group="A"):
+            return write[1]["groups"][group]["eq"]
+
+        # 1. Rename success: record moved to B, write only to B, then
+        #    the successful save clears the carried edit record.
+        self.assertEqual(out["s1EditsAfterRetarget"], {"B": {k0: 9}})
+        self.assertEqual(len(out["s1"]), 1)
+        self.assertEqual(out["s1"][0][0], "/api/mix")
+        self.assertEqual(eq_of(out["s1"][0], "B"), {"scale": 50, "gains": {k0: 9, k1: -3}})
+        self.assertEqual(out["s1EditsFinal"], {})
+        # 2. Genuine rename failure: suspended timer never fired; the
+        #    reconciled save writes to A and clears on success.
+        self.assertEqual(out["s2SuspendedWrites"], [])
+        self.assertEqual(len(out["s2"]), 1)
+        self.assertEqual(list(out["s2"][0][1]["groups"]), ["A"])
+        self.assertEqual(eq_of(out["s2"][0]), {"scale": 50, "gains": {k0: 9, k1: -3}})
+        self.assertEqual(out["s2Edits"], {})
+        # 3. Ambiguous rename (server applied it): retargeted to B.
+        self.assertEqual(out["s3EditsAfterReconcile"], {"B": {k0: 9}})
+        self.assertEqual(len(out["s3"]), 1)
+        self.assertEqual(list(out["s3"][0][1]["groups"]), ["B"])
+        # 4. Delete success: dropped silently, record + flag cleared.
+        self.assertEqual(out["s4"], [])
+        self.assertEqual(out["s4Edits"], {})
+        self.assertFalse(out["s4Pending"])
+        # 5. Genuine delete failure: restored against A and written.
+        self.assertEqual(len(out["s5"]), 1)
+        self.assertEqual(list(out["s5"][0][1]["groups"]), ["A"])
+        self.assertEqual(eq_of(out["s5"][0])["gains"][k0], 9)
+        # 6. Ambiguous delete, group gone: discarded, nothing written.
+        self.assertEqual(out["s6"], [])
+        self.assertEqual(out["s6Edits"], {})
+        self.assertFalse(out["s6Pending"])
+        # 7. Suspended A + newer GLOBAL pending: global first, then A.
+        self.assertEqual([w[0] for w in out["s7"]], ["/api/config", "/api/mix"])
+        self.assertEqual(list(out["s7"][1][1]["groups"]), ["A"])
+        # 8. Stale-name cancel after retarget is a no-op: B still writes.
+        self.assertEqual(len(out["s8"]), 1)
+        self.assertEqual(list(out["s8"][0][1]["groups"]), ["B"])
+        # 9. Cancel discards the pending save and its edit record.
+        self.assertEqual(out["s9"], {"writes": [], "edits": {}})
+        # 10. Failure keeps the record; retry succeeds and clears it.
+        self.assertEqual(out["s10a"]["edits"], {"A": {k0: 5}})
+        self.assertEqual(len(out["s10a"]["writes"]), 1)
+        self.assertEqual(eq_of(out["s10a"]["writes"][0]), {"scale": 100, "gains": {k0: 5}})
+        self.assertEqual(out["s10b"]["edits"], {})
+        self.assertEqual(len(out["s10b"]["writes"]), 2)
+        self.assertEqual(eq_of(out["s10b"]["writes"][1]), {"scale": 100, "gains": {k0: 5}})
+        # 11. First success clears only its carried key; the second
+        #     edit (landed mid-flight) survives and clears on its own
+        #     success.
+        self.assertEqual(out["s11MidEdits"], {"A": {k1: -7}})
+        self.assertEqual(eq_of(out["s11Writes"][0]), {"scale": 100, "gains": {k0: 5}})
+        self.assertEqual(eq_of(out["s11Writes"][1]), {"scale": 100, "gains": {k0: 5, k1: -7}})
+        self.assertEqual(out["s11FinalEdits"], {})
+        # 12. Discard is scoped to one group only.
+        self.assertEqual(out["s12Edits"], {"B": {k0: 2}})
+        # Productive handlers wire the EQ lifecycle around the same
+        # group requests, before the request fires.
+        save_editor = JS[JS.index("async function saveGroupEditor"):JS.index("async function saveGroupEditor") + 2200]
+        self.assertLess(
+            save_editor.index("suspendPendingEqGroup(dialog.previous)"),
+            save_editor.index('action("/api/group"'),
+        )
+        self.assertIn("suspendedEq.group = name", save_editor)
+        self.assertIn("await restoreSuspendedEqAfterRenameFailure(suspendedEq, name)", save_editor)
+        self.assertIn("retargetGroupEqEdits(dialog.previous, name)", save_editor)
+        delete_group = JS[JS.index("async function deleteGroup"):JS.index("async function deleteGroup") + 900]
+        self.assertLess(
+            delete_group.index("suspendPendingEqGroup(name)"),
+            delete_group.index('action("/api/group"'),
+        )
+        self.assertIn("await restoreSuspendedEqAfterDeleteFailure(suspendedEq)", delete_group)
+        self.assertIn("discardGroupEqEdits(name)", delete_group)
+
+    def test_eq_external_disappearance_cancels_only_that_group(self):
+        # Behavioural (6.2c.5, S31): run the production action() queue,
+        # applySnapshot, setter and EQ capture/persist blocks under
+        # Node with a deferred fake api. When the selected group
+        # vanishes externally while scope=GROUP: scope returns to
+        # GLOBAL immediately, only that group's pending EQ save is
+        # cancelled (GLOBAL pendings survive and flush), its edit
+        # record is discarded, an in-flight GROUP write is reconciled
+        # without resurrecting the group, and a later fallback
+        # selection never re-enters GROUP.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        action_block = JS[JS.index("let actionQueue"):JS.index("function applySnapshot")]
+        apply_block = JS[JS.index("function applySnapshot"):JS.index("function config()")]
+        block_a = JS[JS.index("function eqLocked"):JS.index("function bandGain")]
+        block_b = JS[JS.index("function captureGlobalEqPayload"):JS.index("function storeEqMemory")]
+        harness = """
+const elements = new Map();
+function el(id) {
+  if (!elements.has(id)) {
+    elements.set(id, {
+      disabled: false, hidden: false, textContent: "", title: "", tabIndex: 0, value: "", attrs: {},
+      classList: { _set: new Set(), toggle(cls, on) { on ? this._set.add(cls) : this._set.delete(cls); } },
+    });
+  }
+  return elements.get(id);
+}
+function $(id) { return el(id); }
+function setText(node, text) { if (node) node.textContent = text; }
+function setAttr(node, key, value) { if (node) { node.attrs = node.attrs || {}; node.attrs[key] = value; } }
+const document = { querySelector: () => null, querySelectorAll: () => [] };
+let timers = new Map();
+let nextTimer = 1;
+const window = {
+  setTimeout: (fn) => { const id = nextTimer++; timers.set(id, fn); return id; },
+  clearTimeout: (id) => timers.delete(id),
+};
+function fireTimers() { const fns = [...timers.values()]; timers.clear(); fns.forEach((fn) => fn()); }
+function clamp(value, lo, hi) { return Math.min(hi, Math.max(lo, value)); }
+function eqBands() { return state.eq.bands; }
+function renderEqBands() {}
+function renderEqControls() {}
+function drawEq() {}
+function renderAll() {}
+function syncCompFromSnapshot() {}
+function toast() {}
+let attempts = [];
+let deferreds = [];
+function api(path, body) {
+  attempts.push([path, JSON.parse(JSON.stringify(body))]);
+  return new Promise((resolve, reject) => deferreds.push({ path, body, resolve, reject }));
+}
+const planBands = [
+  { freq: 100, type: "bell", slope: 24, q: 1.4, gain: 3, enabled: true, solo: false, color: "#111111" },
+  { freq: 1000, type: "bell", slope: 24, q: 1.4, gain: -2, enabled: true, solo: false, color: "#222222" },
+];
+function groupByName(name) { return state.snapshot?.config?.groups?.[name] ? { name } : null; }
+function groupBus(name) { return state.snapshot?.mix?.groups?.[name] || {}; }
+function compGroupName() { return state.selectedGroup && groupByName(state.selectedGroup) ? state.selectedGroup : null; }
+const state = {
+  selectedGroup: "A",
+  selectedIp: null,
+  popoverIp: null,
+  eqScope: "group",
+  snapshot: null,
+  eq: { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, pendingSave: null, groupEdits: {}, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null },
+};
+function config() { return state.snapshot?.config || {}; }
+""" + action_block + apply_block + block_a + block_b + """
+const K0 = eqBandKey(planBands[0]);
+const K1 = eqBandKey(planBands[1]);
+const tick = () => new Promise((r) => setTimeout(r, 0));
+function initialSnapshot() {
+  return {
+    bands: [{ ...planBands[0] }, { ...planBands[1] }],
+    config: { groups: { A: ["192.0.2.11"], B: ["192.0.2.12"] }, react_eq_scale: 100, react_eq_adaptive: true },
+    mix: { groups: { A: { eq: { scale: 50, gains: { [K0]: 6, [K1]: -3 } } }, B: { eq: null } } },
+    lights: [],
+  };
+}
+function vanishSnapshot(band0Gain) {
+  return {
+    bands: [{ ...planBands[0], gain: band0Gain }, { ...planBands[1] }],
+    config: { groups: { B: ["192.0.2.12"] }, react_eq_scale: 100, react_eq_adaptive: true },
+    mix: { groups: { B: { eq: null } } },
+    lights: [],
+  };
+}
+function reset(scope) {
+  attempts = []; deferreds = []; timers.clear(); nextTimer = 1;
+  state.selectedGroup = "A";
+  state.selectedIp = null;
+  state.popoverIp = null;
+  state.eqScope = scope;
+  state.snapshot = initialSnapshot();
+  state.eq = { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, pendingSave: null, groupEdits: {}, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null };
+  actionQueue = Promise.resolve();
+  syncEqFromSnapshot(true);
+}
+function editGain(index, value) {
+  state.eq.bands[index].gain = value;
+  noteGroupEqGainEdit(index);
+  scheduleEqSave(60);
+}
+function cloneEdits() { return JSON.parse(JSON.stringify(state.eq.groupEdits || {})); }
+const out = {};
+(async () => {
+  // V1: pending GROUP edit for the selected group; the group vanishes
+  // externally. Only its pending save is cancelled (plus its edit
+  // record), scope falls back to GLOBAL at once, and a later render
+  // fallback selection stays in GLOBAL.
+  reset("group");
+  editGain(0, 9);
+  out.v1EditsBefore = cloneEdits();
+  applySnapshot(vanishSnapshot(3));
+  out.v1After = {
+    scope: state.eqScope, selected: state.selectedGroup,
+    pendingSave: state.eq.pendingSave, edits: cloneEdits(), pending: state.eq.pending,
+  };
+  fireTimers();
+  await tick();
+  out.v1Attempts = attempts.map((a) => a[0]);
+  setSelectedGroup("B");
+  out.v1Fallback = {
+    selected: state.selectedGroup, scope: state.eqScope,
+    working: state.eq.bands.map((b) => b.gain), scale: state.eq.scale,
+  };
+  // V2: a pending GLOBAL save is not the vanished group's — it
+  // survives the disappearance and the setter flushes it.
+  reset("global");
+  state.eq.bands[0].gain = 8;
+  scheduleEqSave(60);
+  applySnapshot(vanishSnapshot(3));
+  await tick();
+  out.v2AttemptsAfterVanish = attempts.map((a) => a[0]);
+  out.v2AfterVanish = { scope: state.eqScope, selected: state.selectedGroup };
+  deferreds[0].resolve(vanishSnapshot(8));
+  await tick(); await tick();
+  out.v2Attempts = attempts.map((a) => a[0]);
+  // V3: GROUP write already fired and is queued behind an in-flight
+  // GLOBAL write when the group vanishes. The GLOBAL write resolves,
+  // then the GROUP persist reconciles: group gone, never sent.
+  reset("global");
+  state.eq.bands[0].gain = 8;
+  scheduleEqSave(60);
+  cancelEqGesture();
+  flushEqPending();
+  state.eqScope = "group";
+  syncEqFromSnapshot(true);
+  await tick();
+  out.v3AfterGlobalSent = attempts.map((a) => a[0]);
+  editGain(0, 9);
+  fireTimers();
+  await tick();
+  out.v3BeforeResolve = attempts.map((a) => a[0]);
+  applySnapshot(vanishSnapshot(3));
+  out.v3AfterVanish = { scope: state.eqScope, edits: cloneEdits() };
+  deferreds[0].resolve(vanishSnapshot(8));
+  await tick(); await tick(); await tick();
+  out.v3Attempts = attempts.map((a) => a[0]);
+  out.v3Final = { scope: state.eqScope, selected: state.selectedGroup, pending: state.eq.pending };
+  console.log(JSON.stringify(out));
+})();
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "eqvanish.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True, timeout=30
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        k0 = "f100.00|bell|24|1.40"
+        k1 = "f1000.00|bell|24|1.40"
+        # V1: pending cancelled + record discarded + GLOBAL fallback.
+        self.assertEqual(out["v1EditsBefore"], {"A": {k0: 9}})
+        self.assertEqual(
+            out["v1After"],
+            {"scope": "global", "selected": None, "pendingSave": None, "edits": {}, "pending": False},
+        )
+        self.assertEqual(out["v1Attempts"], [])
+        # renderGroupBus fallback selects B through the setter and
+        # never re-enters GROUP; B inherits the global plan.
+        self.assertEqual(out["v1Fallback"]["selected"], "B")
+        self.assertEqual(out["v1Fallback"]["scope"], "global")
+        self.assertEqual(out["v1Fallback"]["working"], [3, -2])
+        self.assertEqual(out["v1Fallback"]["scale"], 100)
+        # V2: GLOBAL pending survives and is flushed by the setter.
+        self.assertEqual(out["v2AttemptsAfterVanish"], ["/api/config"])
+        self.assertEqual(out["v2AfterVanish"], {"scope": "global", "selected": None})
+        self.assertEqual(out["v2Attempts"], ["/api/config"])
+        # V3: in-flight GROUP write never reaches the wire after the
+        # group vanished — no resurrection, edit record discarded.
+        self.assertEqual(out["v3AfterGlobalSent"], ["/api/config"])
+        self.assertEqual(out["v3BeforeResolve"], ["/api/config"])
+        self.assertEqual(out["v3AfterVanish"], {"scope": "global", "edits": {}})
+        self.assertEqual(out["v3Attempts"], ["/api/config"])
+        self.assertEqual(
+            out["v3Final"],
+            {"scope": "global", "selected": None, "pending": False},
+        )
+        # The fallback path goes through the centralized setter (which
+        # never re-enters GROUP), and applySnapshot cancels before it.
+        bus = JS[JS.index("function renderGroupBus"):JS.index("function renderGroupBus") + 400]
+        self.assertIn("setSelectedGroup(group.name)", bus)
+        apply_slice = JS[JS.index("function applySnapshot"):JS.index("function applySnapshot") + 1500]
+        self.assertLess(
+            apply_slice.index("cancelEqPending(vanished)"),
+            apply_slice.index("setSelectedGroup(null)"),
+        )
+
     def test_bypass_keeps_the_band_plan(self):
         self.assertIn("react_eq_enabled", JS)
         self.assertIn("react_eq_enabled", WEBUI)

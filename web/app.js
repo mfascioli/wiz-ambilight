@@ -209,6 +209,16 @@
       state.popoverIp = null;
     }
     if (state.selectedGroup && !data.config.groups?.[state.selectedGroup]) {
+      const vanished = state.selectedGroup;
+      // External disappearance: cancel only that group's pending EQ
+      // save (GLOBAL and other groups survive) and discard its edit
+      // record. An already in-flight write reconciles when it
+      // settles — persistEq re-checks the group before sending, and
+      // the server's unknown-group rejection is the backstop. The
+      // setter returns GROUP scope to GLOBAL; a later renderGroupBus
+      // fallback selection never re-enters GROUP.
+      cancelEqPending(vanished);
+      discardGroupEqEdits(vanished);
       setSelectedGroup(null);
     }
     syncEqFromSnapshot();
@@ -1944,13 +1954,15 @@
       toast("Pick at least one bulb.", true);
       return;
     }
-    // Suspend a pending Dynamics save for the old name while the rename
-    // is in flight; on success it follows the group to its new name, on
-    // failure it is restored against the name that still exists.
+    // Suspend a pending Dynamics/EQ save for the old name while the
+    // rename is in flight; on success it follows the group to its new
+    // name, on failure it is restored against the name that exists.
     const suspended =
       dialog.previous && dialog.previous !== name
         ? suspendPendingCompGroup(dialog.previous)
         : null;
+    const suspendedEq =
+      dialog.previous && dialog.previous !== name ? suspendPendingEqGroup(dialog.previous) : null;
     const data = await action("/api/group", {
       name,
       previous: dialog.previous || "",
@@ -1959,13 +1971,19 @@
     }, null, $("groupSave"));
     if (!data) {
       restoreSuspendedCompSave(await reconciledSuspendedSave(suspended, name));
+      await restoreSuspendedEqAfterRenameFailure(suspendedEq, name);
       return;
     }
     if (suspended) {
       suspended.group = name;
       restoreSuspendedCompSave(suspended);
     }
+    if (suspendedEq) {
+      suspendedEq.group = name;
+      restoreSuspendedEqSave(suspendedEq);
+    }
     if (dialog.previous && dialog.previous !== name) {
+      retargetGroupEqEdits(dialog.previous, name);
       delete state.groupUi[dialog.previous];
       saveJson(GROUP_UI_KEY, state.groupUi);
     }
@@ -1976,15 +1994,19 @@
 
   async function deleteGroup(name) {
     if (!window.confirm(`Delete the group “${name}”? The bulbs stay paired.`)) return;
-    // Suspend the group's pending Dynamics save while the delete is in
-    // flight: dropped on success, restored untouched on failure. Other
-    // targets' pending saves are never affected.
+    // Suspend the group's pending Dynamics/EQ saves while the delete
+    // is in flight: dropped on success, restored untouched on failure.
+    // Other targets' pending saves are never affected.
     const suspended = suspendPendingCompGroup(name);
+    const suspendedEq = suspendPendingEqGroup(name);
     const data = await action("/api/group", { name, delete: true }, `Deleted group “${name}”`);
     if (!data) {
       restoreSuspendedCompSave(await reconciledSuspendedSave(suspended));
+      await restoreSuspendedEqAfterDeleteFailure(suspendedEq);
       return;
     }
+    discardSuspendedEqSave(suspendedEq);
+    discardGroupEqEdits(name);
     delete state.groupUi[name];
     saveJson(GROUP_UI_KEY, state.groupUi);
     closeGroupEditor();
@@ -2125,10 +2147,36 @@
     fireEqSave();
   }
 
-  // Target-scoped cancellation of the captured EQ save (the group
-  // lifecycle in 6.2c.5 is its caller): a group-specific cancel only
-  // ever touches that group's pending save — a GLOBAL pending save or
-  // another group's must survive, mirroring cancelPendingCompSave.
+  // Session record of explicit GROUP gain edits, per group
+  // (noteGroupEqGainEdit): cleared for the keys a successful group
+  // save carried, kept when the write fails, moved on rename and
+  // discarded on delete/vanish — a stale record must never resurrect
+  // keys into a later scale-only save.
+  function discardGroupEqEdits(name) {
+    if (state.eq.groupEdits) delete state.eq.groupEdits[name];
+  }
+
+  function retargetGroupEqEdits(oldName, newName) {
+    const edits = state.eq.groupEdits;
+    if (!edits || !edits[oldName] || oldName === newName) return;
+    edits[newName] = { ...(edits[newName] || {}), ...edits[oldName] };
+    delete edits[oldName];
+  }
+
+  function clearCapturedGroupEqEdits(name, gains) {
+    const edits = state.eq.groupEdits?.[name];
+    if (!edits) return;
+    for (const [key, value] of Object.entries(gains || {})) {
+      if (edits[key] === value) delete edits[key];
+    }
+    if (!Object.keys(edits).length) delete state.eq.groupEdits[name];
+  }
+
+  // Target-scoped cancellation of the captured EQ save: a
+  // group-specific cancel only ever touches that group's pending
+  // save — a GLOBAL pending save or another group's must survive,
+  // mirroring cancelPendingCompSave. Cancelling a group save also
+  // discards its session edit record.
   function cancelEqPending(groupName = null) {
     if (!state.eq.pendingSave) return;
     if (
@@ -2137,9 +2185,101 @@
     ) {
       return;
     }
+    const target = state.eq.pendingSave;
     window.clearTimeout(state.eq.scheduled);
     state.eq.pendingSave = null;
     state.eq.pending = false;
+    if (target.scope === "group") discardGroupEqEdits(target.group);
+  }
+
+  // While a group rename/delete request is in flight, its pending EQ
+  // save is suspended: taken out of the slot with its timer stopped,
+  // so nothing can fire mid-operation. The caller resolves it from
+  // the outcome — retargeted on rename success, restored as-is on
+  // failure, dropped on delete success, restored on delete failure —
+  // by mutating `.group` (rename) and calling restoreSuspendedEqSave.
+  function suspendPendingEqGroup(name) {
+    const pending = state.eq.pendingSave;
+    if (!pending || pending.scope !== "group" || pending.group !== name) return null;
+    window.clearTimeout(state.eq.scheduled);
+    state.eq.pendingSave = null;
+    return pending;
+  }
+
+  // After a failed lifecycle request the outcome can be ambiguous
+  // (the server may have applied it before the response was lost).
+  // Decide from the server's current group list: a renamed group
+  // resolves to the new name, a vanished group discards the save,
+  // anything else keeps the original target. Unknown list (null)
+  // keeps the target.
+  function resolveSuspendedEqAfterFailure(suspended, groupNames, newName = null) {
+    if (!suspended) return null;
+    if (!Array.isArray(groupNames)) return suspended;
+    if (
+      newName &&
+      groupNames.includes(newName) &&
+      !groupNames.includes(suspended.group)
+    ) {
+      suspended.group = newName;
+      return suspended;
+    }
+    if (!groupNames.includes(suspended.group)) return null;
+    return suspended;
+  }
+
+  async function reconciledSuspendedEqSave(suspended, newName = null) {
+    if (!suspended) return null;
+    let groupNames = null;
+    try {
+      const response = await fetch("/api/state", { cache: "no-store" });
+      const fresh = await response.json();
+      groupNames = fresh?.config?.groups ? Object.keys(fresh.config.groups) : null;
+    } catch {
+      groupNames = null;
+    }
+    return resolveSuspendedEqAfterFailure(suspended, groupNames, newName);
+  }
+
+  function restoreSuspendedEqSave(suspended) {
+    if (!suspended) return;
+    if (state.eq.pendingSave) {
+      // A newer save for the same target supersedes the suspended
+      // one; a different target's pending save is flushed first.
+      if (eqSaveTargetKey(state.eq.pendingSave) === eqSaveTargetKey(suspended)) return;
+      flushEqPending();
+    }
+    state.eq.pendingSave = suspended;
+    window.clearTimeout(state.eq.scheduled);
+    state.eq.pending = true;
+    state.eq.scheduled = window.setTimeout(fireEqSave, 380);
+  }
+
+  // A suspended save resolved as dropped (delete success, or a fresh
+  // snapshot proves the group gone): discard its edit record and
+  // release the pending flag unless a newer save owns the slot now.
+  function discardSuspendedEqSave(suspended) {
+    if (!suspended) return;
+    discardGroupEqEdits(suspended.group);
+    if (!state.eq.pendingSave) state.eq.pending = false;
+  }
+
+  async function restoreSuspendedEqAfterRenameFailure(suspended, newName) {
+    if (!suspended) return;
+    const oldName = suspended.group;
+    const reconciled = await reconciledSuspendedEqSave(suspended, newName);
+    if (!reconciled) {
+      discardSuspendedEqSave(suspended);
+      return;
+    }
+    if (reconciled.group !== oldName) retargetGroupEqEdits(oldName, reconciled.group);
+    restoreSuspendedEqSave(reconciled);
+  }
+
+  async function restoreSuspendedEqAfterDeleteFailure(suspended) {
+    if (!suspended) return;
+    const reconciled = await reconciledSuspendedEqSave(suspended);
+    if (reconciled) restoreSuspendedEqSave(reconciled);
+    else discardSuspendedEqSave(suspended);
   }
 
   // Canonical band identity, mirroring the backend `band_key`: only
@@ -2567,6 +2707,15 @@
         queue = actionQueue;
         await queue;
       } while (actionQueue !== queue);
+      // Reconciled against current server state: a group that no
+      // longer exists (renamed away, deleted, vanished externally)
+      // is never resurrected by this delayed write; the server's
+      // unknown-group rejection remains the backstop for writes
+      // already on the wire.
+      if (!groupByName(captured.group)) {
+        if (!state.eq.pendingSave) state.eq.pending = false;
+        return null;
+      }
       const planKeys = new Set((state.snapshot?.bands || []).map((band) => eqBandKey(band)));
       const gains = {};
       for (const [key, value] of Object.entries(captured.eq.gains || {})) {
@@ -2574,7 +2723,12 @@
       }
       const eq = { scale: captured.eq.scale, gains };
       try {
-        return await action("/api/mix", { groups: { [captured.group]: { eq } } }, null);
+        const result = await action("/api/mix", { groups: { [captured.group]: { eq } } }, null);
+        // A successful write turns the carried edits into stored
+        // overrides: drop their session record. A failed write
+        // (null) keeps it, so a later save can carry them again.
+        if (result) clearCapturedGroupEqEdits(captured.group, eq.gains);
+        return result;
       } finally {
         if (!state.eq.pendingSave) state.eq.pending = false;
       }
