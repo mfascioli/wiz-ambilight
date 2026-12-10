@@ -60,7 +60,7 @@ from paths import is_windows as shared_is_windows
 from paths import mpv_scripts_dir as shared_mpv_scripts_dir
 from paths import runtime_dir as shared_runtime_dir
 
-VERSION = "1.13.0"
+VERSION = "1.14.0"
 DEFAULT_PORT = 38899
 ZONE_NAMES = {"all", "left", "right", "top", "bottom", "t1", "t2", "t3"}
 

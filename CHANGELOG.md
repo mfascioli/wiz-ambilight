@@ -4,6 +4,16 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
 
 ## Unreleased
 
+## 1.14.0 - 2026-12-10
+
+- **Per-group EQ scope (Stage 6.2c):** the EQ module gained a
+  GLOBAL/GROUP selector. In GROUP scope only per-band gains and the
+  group scale of the selected group are editable, stored as sparse
+  overrides (`groups[name].eq`) with captured, serialized persistence;
+  untouched bands keep inheriting live global gains and orphan keys
+  are pruned only when the affected group's save lands. Geometry,
+  detection, assignments and the other global controls stay inert in
+  GROUP scope.
 - **Per-group EQ gains (Stage 6.2, Tier P):** a group can carry its own EQ
   gain curve and scale (`groups[name].eq` in the mix bus) over the shared
   global analyser bank, applied per lamp from the next processed frame in
