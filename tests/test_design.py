@@ -745,7 +745,7 @@ class EqTests(unittest.TestCase):
         handlers = JS[JS.index('on("eqScopeGlobal"'):JS.index('on("eqPower"')]
         self.assertNotIn("scheduleEqSave", handlers)
         self.assertNotIn("persistEq(", handlers)
-        self.assertIn("flushPendingGlobalEq()", handlers)
+        self.assertIn("flushEqPending()", handlers)
 
     def test_selected_group_assignment_is_centralized(self):
         # R7: exactly one assignment site (the setter) may write
@@ -909,6 +909,12 @@ const window = { clearTimeout() {}, setTimeout: () => 7 };
 function clamp(value, lo, hi) { return Math.min(hi, Math.max(lo, value)); }
 let apiCalls = [];
 function api(path, body) { apiCalls.push(body.react_eq.map((b) => b.gain)); return Promise.resolve({}); }
+let actionQueue = Promise.resolve();
+function action(path, body) {
+  const run = actionQueue.then(async () => api(path, body));
+  actionQueue = run.catch(() => {});
+  return run;
+}
 function toast() {}
 function renderEqBands() {}
 function renderEqControls() {}
@@ -929,7 +935,7 @@ const state = {
   eq: { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null },
 };
 function config() { return state.snapshot.config; }
-""" + block + JS[JS.index("function captureEqPayload"):JS.index("function storeEqMemory")] + """
+""" + block + JS[JS.index("function captureGlobalEqPayload"):JS.index("function storeEqMemory")] + """
 function gains() { return state.eq.bands.map((b) => b.gain); }
 const out = {};
 // Global scope: snapshot plan verbatim.
@@ -950,15 +956,18 @@ state.eqScope = "global";
 syncEqFromSnapshot(true);
 scheduleEqSave(60);
 apiCalls = [];
-setSelectedGroup("B");
-out.flushGains = apiCalls;
-out.afterSwitch = [state.selectedGroup, gains(), state.eq.scale];
-// Vanishing selection returns scope and working copy to global.
-state.eqScope = "group";
-syncEqFromSnapshot(true);
-setSelectedGroup(null);
-out.afterVanish = [state.selectedGroup, state.eqScope, gains(), state.eq.scale];
-console.log(JSON.stringify(out));
+(async () => {
+  setSelectedGroup("B");
+  await new Promise((r) => setTimeout(r, 0));
+  out.flushGains = apiCalls;
+  out.afterSwitch = [state.selectedGroup, gains(), state.eq.scale];
+  // Vanishing selection returns scope and working copy to global.
+  state.eqScope = "group";
+  syncEqFromSnapshot(true);
+  setSelectedGroup(null);
+  out.afterVanish = [state.selectedGroup, state.eqScope, gains(), state.eq.scale];
+  console.log(JSON.stringify(out));
+})();
 """
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "eqplan.js"
@@ -1060,7 +1069,7 @@ console.log(JSON.stringify(out));
         if not node:
             self.skipTest("node is not available for the JS behaviour test")
         block_a = JS[JS.index("function eqLocked"):JS.index("function bandGain")]
-        block_b = JS[JS.index("function captureEqPayload"):JS.index("function storeEqMemory")]
+        block_b = JS[JS.index("function captureGlobalEqPayload"):JS.index("function storeEqMemory")]
         harness = """
 const elements = new Map();
 function el(id) {
@@ -1090,6 +1099,12 @@ function api(path, body) {
   apiCalls.push([path, body]);
   return new Promise((resolve) => { resolveApi = resolve; });
 }
+let actionQueue = Promise.resolve();
+function action(path, body) {
+  const run = actionQueue.then(async () => api(path, body));
+  actionQueue = run.catch(() => {});
+  return run;
+}
 const planBands = [
   { freq: 100, type: "bell", slope: 24, q: 1.4, gain: 3, enabled: true, solo: false, color: "#111111" },
   { freq: 1000, type: "bell", slope: 24, q: 1.4, gain: -2, enabled: true, solo: false, color: "#222222" },
@@ -1116,6 +1131,7 @@ function gains() { return state.eq.bands.map((b) => b.gain); }
   // then derives A's effective view from the still-old snapshot.
   state.eqScope = "group";
   setSelectedGroup("A");
+  await new Promise((r) => setTimeout(r, 0));
   const flushed = apiCalls.map(([path, body]) => [path, body.react_eq.map((b) => b.gain)]);
   const afterSwitch = [gains(), state.eq.scale, state.eqScope];
   // The /api/config response lands afterwards with the new global plan.
@@ -1165,7 +1181,7 @@ function gains() { return state.eq.bands.map((b) => b.gain); }
         if not node:
             self.skipTest("node is not available for the JS behaviour test")
         block_a = JS[JS.index("function eqLocked"):JS.index("function bandGain")]
-        block_b = JS[JS.index("function captureEqPayload"):JS.index("function storeEqMemory")]
+        block_b = JS[JS.index("function captureGlobalEqPayload"):JS.index("function storeEqMemory")]
         harness = """
 const elements = new Map();
 function el(id) {
@@ -1195,6 +1211,12 @@ function api(path, body) {
   apiCalls.push([path, body]);
   return new Promise((resolve) => { resolveApi = resolve; });
 }
+let actionQueue = Promise.resolve();
+function action(path, body) {
+  const run = actionQueue.then(async () => api(path, body));
+  actionQueue = run.catch(() => {});
+  return run;
+}
 const planBands = [
   { freq: 100, type: "bell", slope: 24, q: 1.4, gain: 3, enabled: true, solo: false, color: "#111111" },
   { freq: 1000, type: "bell", slope: 24, q: 1.4, gain: -2, enabled: true, solo: false, color: "#222222" },
@@ -1220,6 +1242,7 @@ function gains() { return state.eq.bands.map((b) => b.gain); }
   // flight, unresolved) and derives A's effective view.
   state.eqScope = "group";
   setSelectedGroup("A");
+  await new Promise((r) => setTimeout(r, 0));
   const afterFirst = [apiCalls.map(([, body]) => body.react_eq.map((b) => b.gain)), gains(), state.eq.scale];
   // Second selection change during the flight: must not re-fire.
   setSelectedGroup("B");
@@ -1254,6 +1277,378 @@ function gains() { return state.eq.bands.map((b) => b.gain); }
         self.assertEqual(out["afterSecond"], [1, [3, -2], 100])
         # After the response, B (no override) shows the new global plan.
         self.assertEqual(out["afterResponse"], [1, [8, -2], 100, "group", False])
+
+    def test_captured_eq_saves_keep_their_target(self):
+        # Behavioural (6.2c.3): run the actual EQ scope/setter block and
+        # the capture/schedule/persist block from app.js under Node with
+        # fake timers. A scheduled save is captured with its scope,
+        # group and complete values: selecting another group before
+        # expiry still writes to the captured group (S26b), switching
+        # GLOBAL<->GROUP preserves both writes in order (S27), and a
+        # group-scoped cancel never touches a GLOBAL or other group's
+        # pending save.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        block_a = JS[JS.index("function eqLocked"):JS.index("function bandGain")]
+        block_b = JS[JS.index("function captureGlobalEqPayload"):JS.index("function storeEqMemory")]
+        harness = """
+const elements = new Map();
+function el(id) {
+  if (!elements.has(id)) {
+    elements.set(id, {
+      disabled: false, hidden: false, textContent: "", title: "", tabIndex: 0,
+      classList: { _set: new Set(), toggle(cls, on) { on ? this._set.add(cls) : this._set.delete(cls); } },
+    });
+  }
+  return elements.get(id);
+}
+function $(id) { return el(id); }
+function setText(node, text) { if (node) node.textContent = text; }
+function setAttr(node, key, value) { if (node) node[key] = value; }
+const document = { querySelector: () => null, querySelectorAll: () => [] };
+let timers = new Map();
+let nextTimer = 1;
+const window = {
+  setTimeout: (fn) => { const id = nextTimer++; timers.set(id, fn); return id; },
+  clearTimeout: (id) => timers.delete(id),
+};
+function fireTimers() { const fns = [...timers.values()]; timers.clear(); fns.forEach((fn) => fn()); }
+function clamp(value, lo, hi) { return Math.min(hi, Math.max(lo, value)); }
+function eqBands() { return state.eq.bands; }
+function renderEqBands() {}
+function renderEqControls() {}
+function drawEq() {}
+function renderAll() {}
+function toast() {}
+let writes = [];
+let actionQueue = Promise.resolve();
+function action(path, body) {
+  writes.push([path, JSON.parse(JSON.stringify(body))]);
+  const run = actionQueue.then(() => ({}));
+  actionQueue = run.catch(() => {});
+  return run;
+}
+const planBands = [
+  { freq: 100, type: "bell", slope: 24, q: 1.4, gain: 3, enabled: true, solo: false, color: "#111111" },
+  { freq: 1000, type: "bell", slope: 24, q: 1.4, gain: -2, enabled: true, solo: false, color: "#222222" },
+];
+let groupsData = null;
+function groupByName(name) { return groupsData && groupsData[name] ? { name } : null; }
+function groupBus(name) { return (groupsData && groupsData[name]) || {}; }
+function compGroupName() { return state.selectedGroup && groupByName(state.selectedGroup) ? state.selectedGroup : null; }
+const state = {
+  selectedGroup: "A",
+  eqScope: "global",
+  snapshot: { bands: planBands, config: { react_eq_scale: 100, react_eq_adaptive: true } },
+  eq: { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, pendingSave: null, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null },
+};
+function config() { return state.snapshot.config; }
+""" + block_a + block_b + """
+const K0 = eqBandKey(planBands[0]);
+const K1 = eqBandKey(planBands[1]);
+const tick = () => new Promise((r) => setTimeout(r, 0));
+function reset(scope, selected) {
+  writes = []; timers.clear(); nextTimer = 1;
+  groupsData = { A: { eq: { scale: 50, gains: { [K0]: 6, [K1]: -3 } } }, B: { eq: null } };
+  state.selectedGroup = selected;
+  state.eqScope = scope;
+  state.snapshot = { bands: planBands, config: { react_eq_scale: 100, react_eq_adaptive: true } };
+  state.eq = { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, pendingSave: null, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null };
+  actionQueue = Promise.resolve();
+  syncEqFromSnapshot(true);
+}
+const out = {};
+(async () => {
+  // S26b: pending GROUP edit for A, select B before expiry. The setter
+  // flushes on selection change; the captured write still lands on A
+  // with the values captured at schedule time, and B gets nothing.
+  reset("group", "A");
+  state.eq.bands[0].gain = 9;
+  state.eq.scale = 75;
+  scheduleEqSave(60);
+  setSelectedGroup("B");
+  await tick();
+  fireTimers();
+  await tick();
+  out.s26b = writes;
+  // S27 GLOBAL -> GROUP: the eqScopeGroup handler flushes the captured
+  // global write first; the group edit then writes to A. Both survive.
+  reset("global", "A");
+  state.eq.bands[0].gain = 8;
+  scheduleEqSave(60);
+  cancelEqGesture();
+  flushEqPending();
+  state.eqScope = "group";
+  syncEqFromSnapshot(true);
+  await tick();
+  state.eq.bands[1].gain = -7;
+  scheduleEqSave(60);
+  fireTimers();
+  await tick();
+  out.s27a = writes;
+  // S27 GROUP -> GLOBAL: the eqScopeGlobal handler does not flush; the
+  // captured A write survives the scope change and the later GLOBAL
+  // schedule flushes it first, then the global write follows.
+  reset("group", "A");
+  state.eq.bands[0].gain = 11;
+  scheduleEqSave(60);
+  cancelEqGesture();
+  state.eqScope = "global";
+  syncEqFromSnapshot(true);
+  state.eq.bands[0].gain = 4;
+  scheduleEqSave(60);
+  await tick();
+  fireTimers();
+  await tick();
+  out.s27b = writes;
+  // A cancel scoped to B leaves A's pending GROUP save alive.
+  reset("group", "A");
+  state.eq.bands[0].gain = 9;
+  scheduleEqSave(60);
+  cancelEqPending("B");
+  fireTimers();
+  await tick();
+  out.cancelOther = writes;
+  // A cancel scoped to A drops A's pending save: no write at all.
+  reset("group", "A");
+  state.eq.bands[0].gain = 9;
+  scheduleEqSave(60);
+  cancelEqPending("A");
+  fireTimers();
+  await tick();
+  out.cancelOwn = writes;
+  // A group-scoped cancel never touches a pending GLOBAL save.
+  reset("global", "A");
+  state.eq.bands[0].gain = 8;
+  scheduleEqSave(60);
+  cancelEqPending("A");
+  fireTimers();
+  await tick();
+  out.cancelGlobal = writes;
+  console.log(JSON.stringify(out));
+})();
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "eqcapture.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True, timeout=30
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        k0 = "f100.00|bell|24|1.40"
+        k1 = "f1000.00|bell|24|1.40"
+        # S26b: exactly one write, to A, with the captured scale/gains.
+        self.assertEqual(
+            out["s26b"],
+            [["/api/mix", {"groups": {"A": {"eq": {"scale": 75, "gains": {k0: 9, k1: -3}}}}}]],
+        )
+        # S27 GLOBAL -> GROUP: config write first (captured global
+        # payload), then the group write with A's effective values.
+        self.assertEqual([w[0] for w in out["s27a"]], ["/api/config", "/api/mix"])
+        self.assertEqual([b["gain"] for b in out["s27a"][0][1]["react_eq"]], [8, -2])
+        self.assertEqual(
+            out["s27a"][1][1]["groups"]["A"]["eq"],
+            {"scale": 50, "gains": {k0: 6, k1: -7}},
+        )
+        # S27 GROUP -> GLOBAL: mix write for A first, then the config.
+        self.assertEqual([w[0] for w in out["s27b"]], ["/api/mix", "/api/config"])
+        self.assertEqual(
+            out["s27b"][0][1]["groups"]["A"]["eq"],
+            {"scale": 50, "gains": {k0: 11, k1: -3}},
+        )
+        self.assertEqual([b["gain"] for b in out["s27b"][1][1]["react_eq"]], [4, -2])
+        # Target-scoped cancel: B's cancel leaves A; A's cancel drops
+        # only A; a group cancel leaves GLOBAL untouched.
+        self.assertEqual([w[0] for w in out["cancelOther"]], ["/api/mix"])
+        self.assertEqual(list(out["cancelOther"][0][1]["groups"]), ["A"])
+        self.assertEqual(out["cancelOwn"], [])
+        self.assertEqual([w[0] for w in out["cancelGlobal"]], ["/api/config"])
+
+    def test_eq_global_and_group_writes_serialize(self):
+        # Behavioural (6.2c.3, S30): run the production action() queue
+        # plus the EQ capture/persist blocks under Node against a
+        # deferred fake api. A GROUP save captured while a GLOBAL
+        # geometry save is still in flight must not be sent (let alone
+        # built) until the global write resolves; its keys then come
+        # from the resulting normalized plan. A rejected GLOBAL write
+        # resolves to null inside action() and must not poison the
+        # queue: the captured GROUP write still lands afterwards.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        action_block = JS[JS.index("let actionQueue"):JS.index("function applySnapshot")]
+        block_a = JS[JS.index("function eqLocked"):JS.index("function bandGain")]
+        block_b = JS[JS.index("function captureGlobalEqPayload"):JS.index("function storeEqMemory")]
+        harness = """
+const elements = new Map();
+function el(id) {
+  if (!elements.has(id)) {
+    elements.set(id, {
+      disabled: false, hidden: false, textContent: "", title: "", tabIndex: 0,
+      classList: { _set: new Set(), toggle(cls, on) { on ? this._set.add(cls) : this._set.delete(cls); } },
+    });
+  }
+  return elements.get(id);
+}
+function $(id) { return el(id); }
+function setText(node, text) { if (node) node.textContent = text; }
+function setAttr(node, key, value) { if (node) node[key] = value; }
+const document = { querySelector: () => null, querySelectorAll: () => [] };
+let timers = new Map();
+let nextTimer = 1;
+const window = {
+  setTimeout: (fn) => { const id = nextTimer++; timers.set(id, fn); return id; },
+  clearTimeout: (id) => timers.delete(id),
+};
+function fireTimers() { const fns = [...timers.values()]; timers.clear(); fns.forEach((fn) => fn()); }
+function clamp(value, lo, hi) { return Math.min(hi, Math.max(lo, value)); }
+function eqBands() { return state.eq.bands; }
+function renderEqBands() {}
+function renderEqControls() {}
+function drawEq() {}
+function renderAll() {}
+function toast() {}
+let attempts = [];
+let deferreds = [];
+function api(path, body) {
+  attempts.push([path, JSON.parse(JSON.stringify(body))]);
+  return new Promise((resolve, reject) => deferreds.push({ path, body, resolve, reject }));
+}
+function applySnapshot(data) {
+  if (data && data.config) {
+    state.snapshot = data;
+    syncEqFromSnapshot();
+  }
+}
+const planBands = [
+  { freq: 100, type: "bell", slope: 24, q: 1.4, gain: 3, enabled: true, solo: false, color: "#111111" },
+  { freq: 1000, type: "bell", slope: 24, q: 1.4, gain: -2, enabled: true, solo: false, color: "#222222" },
+];
+let groupsData = null;
+function groupByName(name) { return groupsData && groupsData[name] ? { name } : null; }
+function groupBus(name) { return (groupsData && groupsData[name]) || {}; }
+function compGroupName() { return state.selectedGroup && groupByName(state.selectedGroup) ? state.selectedGroup : null; }
+const state = {
+  selectedGroup: "A",
+  eqScope: "global",
+  snapshot: { bands: planBands, config: { react_eq_scale: 100, react_eq_adaptive: true } },
+  eq: { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, pendingSave: null, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null },
+};
+function config() { return state.snapshot.config; }
+""" + action_block + block_a + block_b + """
+const K0 = "f100.00|bell|24|1.40";
+const K1 = "f1000.00|bell|24|1.40";
+const tick = () => new Promise((r) => setTimeout(r, 0));
+function reset(scope, selected) {
+  attempts = []; deferreds = []; timers.clear(); nextTimer = 1;
+  groupsData = { A: { eq: { scale: 50, gains: { [K0]: 6, [K1]: -3 } } }, B: { eq: null } };
+  state.selectedGroup = selected;
+  state.eqScope = scope;
+  state.snapshot = { bands: planBands, config: { react_eq_scale: 100, react_eq_adaptive: true } };
+  state.eq = { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, pendingSave: null, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null };
+  actionQueue = Promise.resolve();
+  syncEqFromSnapshot(true);
+}
+const out = {};
+(async () => {
+  // GLOBAL geometry edit (band 1: 1000 -> 1200 Hz) flushes on entering
+  // GROUP; the GROUP edit is captured against the still-old plan and
+  // its timer fires while the global request is still in flight.
+  reset("global", "A");
+  state.eq.bands[0].gain = 8;
+  state.eq.bands[1].freq = 1200;
+  scheduleEqSave(60);
+  cancelEqGesture();
+  flushEqPending();
+  state.eqScope = "group";
+  syncEqFromSnapshot(true);
+  await tick();
+  out.afterGlobalSent = attempts.map(([p]) => p);
+  state.eq.bands[0].gain = 9;
+  state.eq.bands[1].gain = -9;
+  state.eq.scale = 75;
+  scheduleEqSave(60);
+  fireTimers();
+  await tick();
+  out.beforeGlobalResolve = attempts.map(([p]) => p);
+  const newBands = [{ ...planBands[0], gain: 8 }, { ...planBands[1], freq: 1200 }];
+  deferreds[0].resolve({ config: { react_eq_scale: 100, react_eq_adaptive: true }, bands: newBands });
+  await tick();
+  await tick();
+  out.afterResolve = attempts;
+  groupsData.A.eq = deferreds[1].body.groups.A.eq;
+  deferreds[1].resolve({ config: { react_eq_scale: 100, react_eq_adaptive: true }, bands: newBands });
+  await tick();
+  await tick();
+  out.finalA = groupsData.A.eq;
+  out.finalPending = state.eq.pending;
+  // Rejected GLOBAL write: the queue must not be poisoned; the
+  // captured GROUP write still lands afterwards, unchanged.
+  reset("global", "A");
+  state.eq.bands[0].gain = 8;
+  scheduleEqSave(60);
+  cancelEqGesture();
+  flushEqPending();
+  state.eqScope = "group";
+  syncEqFromSnapshot(true);
+  await tick();
+  state.eq.bands[0].gain = 9;
+  state.eq.scale = 75;
+  scheduleEqSave(60);
+  fireTimers();
+  await tick();
+  out.rejectBefore = attempts.map(([p]) => p);
+  deferreds[0].reject(new Error("boom"));
+  await tick();
+  await tick();
+  out.rejectAfter = attempts;
+  groupsData.A.eq = deferreds[1].body.groups.A.eq;
+  deferreds[1].resolve({ config: { react_eq_scale: 100, react_eq_adaptive: true }, bands: planBands });
+  await tick();
+  await tick();
+  out.rejectFinalA = groupsData.A.eq;
+  out.rejectGlobalGain = state.snapshot.bands[0].gain;
+  console.log(JSON.stringify(out));
+})();
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "eqserialize.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True, timeout=30
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        k0 = "f100.00|bell|24|1.40"
+        k1 = "f1000.00|bell|24|1.40"
+        # Only the global write is sent while it is in flight; the
+        # group write waits behind it in the same action queue.
+        self.assertEqual(out["afterGlobalSent"], ["/api/config"])
+        self.assertEqual(out["beforeGlobalResolve"], ["/api/config"])
+        # After the global geometry resolves, the group payload is
+        # built from the resulting plan: the renamed band's old key
+        # (1000 Hz) is gone, the surviving override keeps its value.
+        self.assertEqual([w[0] for w in out["afterResolve"]], ["/api/config", "/api/mix"])
+        self.assertEqual(out["afterResolve"][0][1]["react_eq"][1]["freq"], 1200)
+        self.assertEqual(
+            out["afterResolve"][1][1]["groups"]["A"]["eq"],
+            {"scale": 75, "gains": {k0: 9}},
+        )
+        self.assertEqual(out["finalA"], {"scale": 75, "gains": {k0: 9}})
+        self.assertFalse(out["finalPending"])
+        # Rejection: global attempted, group still sent afterwards
+        # with its full captured payload; final group state correct
+        # and the rejected global gain never reached the snapshot.
+        self.assertEqual(out["rejectBefore"], ["/api/config"])
+        self.assertEqual([w[0] for w in out["rejectAfter"]], ["/api/config", "/api/mix"])
+        self.assertEqual(
+            out["rejectAfter"][1][1]["groups"]["A"]["eq"],
+            {"scale": 75, "gains": {k0: 9, k1: -3}},
+        )
+        self.assertEqual(out["rejectFinalA"], {"scale": 75, "gains": {k0: 9, k1: -3}})
+        self.assertEqual(out["rejectGlobalGain"], 3)
 
     def test_bypass_keeps_the_band_plan(self):
         self.assertIn("react_eq_enabled", JS)

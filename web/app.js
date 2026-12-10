@@ -2084,8 +2084,9 @@
   // The working copy derives its effective values immediately (6.2c.2):
   // shared geometry from the normalized snapshot plan, gains/scale from
   // the selected group's sparse override when present. Editing stays
-  // locked in GROUP scope until persistence lands in 6.2c.3/.4, so every
-  // EQ editing path refuses to mutate while GROUP is selected.
+  // locked in GROUP scope until 6.2c.4 enables it; 6.2c.3 lands only
+  // the captured persistence machinery below, so every EQ editing path
+  // still refuses to mutate while GROUP is selected.
   function eqLocked() {
     return state.eqScope === "group";
   }
@@ -2104,17 +2105,16 @@
     if (changed) {
       cancelEqGesture();
       if (!valid && state.eqScope === "group") state.eqScope = "global";
-      // A pending GLOBAL save still holds the global working copy in
-      // state.eq.bands; flush it (persistEq captures its payload
-      // synchronously) before derivation overwrites that copy with the
-      // newly selected group's effective values.
-      flushPendingGlobalEq();
+      // A captured pending EQ save (either scope) flushes with its
+      // captured payload before derivation overwrites the working copy
+      // with the newly selected group's effective values.
+      flushEqPending();
       syncEqFromSnapshot(true);
     }
     syncEqScopeUi();
   }
 
-  function flushPendingGlobalEq() {
+  function flushEqPending() {
     // Only a captured, not-yet-fired save can flush. Once it has fired
     // (pendingSave consumed), a selection/scope change during the
     // in-flight request must never re-enter persistEq: the working
@@ -2122,6 +2122,23 @@
     if (!state.eq.pendingSave) return;
     window.clearTimeout(state.eq.scheduled);
     fireEqSave();
+  }
+
+  // Target-scoped cancellation of the captured EQ save (the group
+  // lifecycle in 6.2c.5 is its caller): a group-specific cancel only
+  // ever touches that group's pending save — a GLOBAL pending save or
+  // another group's must survive, mirroring cancelPendingCompSave.
+  function cancelEqPending(groupName = null) {
+    if (!state.eq.pendingSave) return;
+    if (
+      groupName !== null &&
+      (state.eq.pendingSave.scope !== "group" || state.eq.pendingSave.group !== groupName)
+    ) {
+      return;
+    }
+    window.clearTimeout(state.eq.scheduled);
+    state.eq.pendingSave = null;
+    state.eq.pending = false;
   }
 
   // Canonical band identity, mirroring the backend `band_key`: only
@@ -2425,10 +2442,12 @@
     scheduleEqSave();
   }
 
-  // The global save payload is captured immutably at schedule time, so
-  // a later scope/selection change (which re-derives the working copy)
-  // can never rewrite what a pending or in-flight save will POST.
-  function captureEqPayload() {
+  // The EQ save payload is captured immutably at schedule time — scope,
+  // group and complete values — so a later scope/selection change
+  // (which re-derives the working copy) can never rewrite what a
+  // pending or in-flight save will POST. This is the one EQ
+  // persistence path; there is no live-state fallback.
+  function captureGlobalEqPayload() {
     return {
       selectedFreq: eqBands()[state.eq.selected]?.freq,
       bands: eqBands().map((band) => ({
@@ -2446,6 +2465,38 @@
     };
   }
 
+  function captureGroupEqPayload(name) {
+    // Sparse by design: only bands with an explicit stored override
+    // carry a key. Keys come only from the normalized snapshot plan;
+    // values are read positionally from the effective working copy,
+    // which the derivation keeps in plan order — never keyed from
+    // mutable working-copy geometry.
+    const existing = groupBus(name).eq || null;
+    const existingGains = existing?.gains || {};
+    const gains = {};
+    (state.snapshot?.bands || []).forEach((band, index) => {
+      const key = eqBandKey(band);
+      if (Object.prototype.hasOwnProperty.call(existingGains, key)) {
+        const working = state.eq.bands[index];
+        gains[key] = working ? Number(working.gain) || 0 : Number(existingGains[key]);
+      }
+    });
+    return { scale: clamp(Number(state.eq.scale) || 0, 0, 200), gains };
+  }
+
+  function captureEqSave() {
+    if (state.eqScope === "group") {
+      const name = compGroupName();
+      if (!name) return null;
+      return { scope: "group", group: name, eq: captureGroupEqPayload(name) };
+    }
+    return { scope: "global", payload: captureGlobalEqPayload() };
+  }
+
+  function eqSaveTargetKey(save) {
+    return save.scope === "group" ? `group:${save.group}` : "global";
+  }
+
   function fireEqSave() {
     const captured = state.eq.pendingSave;
     if (!captured) return;
@@ -2454,19 +2505,56 @@
   }
 
   function scheduleEqSave(delay = 380) {
-    if (eqLocked()) return;
-    state.eq.pendingSave = captureEqPayload();
+    // Persistence machinery for both scopes. The editing entry points
+    // above guard themselves with eqLocked() (GROUP stays read-only
+    // until 6.2c.4), so nothing here can schedule from the UI in GROUP.
+    const captured = captureEqSave();
+    if (!captured) return;
+    // Same target: coalesce into the pending debounce. Different
+    // target: flush the captured write first (it rides actionQueue
+    // ahead of anything scheduled later), then schedule the new one.
+    if (
+      state.eq.pendingSave &&
+      eqSaveTargetKey(state.eq.pendingSave) !== eqSaveTargetKey(captured)
+    ) {
+      flushEqPending();
+    }
+    state.eq.pendingSave = captured;
     window.clearTimeout(state.eq.scheduled);
     state.eq.pending = true;
     state.eq.scheduled = window.setTimeout(fireEqSave, delay);
   }
 
   async function persistEq(captured) {
-    // The core keeps bands sorted by frequency, so a drag can change the
-    // index of the selected band. Remember which frequency was selected and
-    // re-find it once the saved snapshot comes back.
-    const cap = captured || captureEqPayload();
-    const selectedFreq = cap.selectedFreq;
+    if (captured?.scope === "group") {
+      // Build the payload against the normalized snapshot plan only
+      // after every write queued ahead of this one has resolved — a
+      // pending or in-flight GLOBAL geometry save included — so the
+      // keys below always come from that resulting plan, never from
+      // mutable working-copy geometry. The write itself then rides
+      // the same actionQueue behind anything enqueued meanwhile.
+      let queue;
+      do {
+        queue = actionQueue;
+        await queue;
+      } while (actionQueue !== queue);
+      const planKeys = new Set((state.snapshot?.bands || []).map((band) => eqBandKey(band)));
+      const gains = {};
+      for (const [key, value] of Object.entries(captured.eq.gains || {})) {
+        if (planKeys.has(key)) gains[key] = value;
+      }
+      const eq = { scale: captured.eq.scale, gains };
+      try {
+        return await action("/api/mix", { groups: { [captured.group]: { eq } } }, null);
+      } finally {
+        if (!state.eq.pendingSave) state.eq.pending = false;
+      }
+    }
+    // GLOBAL: the core keeps bands sorted by frequency, so a drag can
+    // change the index of the selected band. Remember which frequency
+    // was selected and re-find it once the saved snapshot comes back.
+    const selectedFreq = captured.payload.selectedFreq;
+    const cap = captured.payload;
     const payload = {
       react_eq: cap.bands,
       react_eq_bands: cap.bands.length,
@@ -2474,10 +2562,10 @@
       react_eq_adaptive: cap.adaptive,
     };
     try {
-      const data = await api("/api/config", payload);
+      const data = await action("/api/config", payload, null);
       if (data && data.config) {
         state.snapshot = data;
-        state.eq.pending = false;
+        if (!state.eq.pendingSave) state.eq.pending = false;
         syncEqFromSnapshot(true);
         if (Number.isFinite(selectedFreq)) {
           let best = state.eq.selected;
@@ -2499,7 +2587,7 @@
     } catch (error) {
       toast(error.message, true);
     } finally {
-      state.eq.pending = false;
+      if (!state.eq.pendingSave) state.eq.pending = false;
     }
   }
 
@@ -4139,7 +4227,7 @@
     on("eqScopeGroup", "click", () => {
       if (!compGroupName() || state.eqScope === "group") return;
       cancelEqGesture();
-      flushPendingGlobalEq();
+      flushEqPending();
       state.eqScope = "group";
       syncEqFromSnapshot(true);
     });
