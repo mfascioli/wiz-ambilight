@@ -3107,7 +3107,7 @@
       return `<div class="eq-band${index === state.eq.selected ? " selected" : ""}${band.enabled === false ? " off" : ""}${cut ? " cut" : ""}" data-band-index="${index}" tabindex="0">
         <button class="band-power ${band.enabled === false ? "" : "on"}" data-band-power="${index}" title="Enable or mute band ${index + 1}" aria-pressed="${band.enabled !== false}"${eqLocked() ? " disabled" : ""}>●</button>
         <button class="type-btn" data-band-type="${index}" title="${esc(TYPE_LABEL[band.type] || band.type)} — click to cycle the shape"${eqLocked() ? " disabled" : ""}><svg viewBox="0 0 24 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">${icon}</svg></button>
-        <span class="read"><span class="freq" data-band-freq="${index}">${esc(fmtFreq(band.freq))} Hz</span><span class="gain" data-band-gain="${index}">${eqBandGainText(band)}</span></span>
+        <span class="read"><span class="freq" data-band-freq="${index}" title="${esc(fmtFreq(band.freq))} Hz">${esc(fmtFreq(band.freq))}</span><span class="gain" data-band-gain="${index}">${eqBandGainText(band)}</span></span>
         <button class="slope-btn" data-band-slope="${index}" title="Slope — click to cycle"${eqLocked() ? " disabled" : ""}>${Number(band.slope) || 24}</button>
       </div>`;
     }).join("");
@@ -3129,7 +3129,10 @@
     const freq = column.querySelector(`[data-band-freq="${index}"]`);
     const power = column.querySelector(`[data-band-power="${index}"]`);
     const slope = column.querySelector(`[data-band-slope="${index}"]`);
-    if (freq) setText(freq, `${fmtFreq(band.freq)} Hz`);
+    if (freq) {
+      setText(freq, String(fmtFreq(band.freq)));
+      setAttr(freq, "title", `${fmtFreq(band.freq)} Hz`);
+    }
     if (gain) setText(gain, eqBandGainText(band));
     if (power) {
       power.classList.toggle("on", band.enabled !== false);
@@ -5552,8 +5555,11 @@
   }
 
   // Null means "derive it from the scroll position"; a click pins the chip
-  // until the chain scrolls again.
+  // until the chain scrolls again. The pin must survive the smooth scroll
+  // the jump itself starts: scroll events during that animation used to
+  // clear it mid-flight and leave aria-current derived (stale) on landing.
   let chainActive = null;
+  let chainJumpTimer = null;
 
   function jumpDevice(index) {
     const id = chainDevices()[index];
@@ -5566,6 +5572,8 @@
     device.scrollIntoView({ block: "start", behavior });
     const title = device.querySelector(".dev-title");
     if (title) title.focus();
+    window.clearTimeout(chainJumpTimer);
+    chainJumpTimer = window.setTimeout(() => { chainJumpTimer = null; }, 800);
   }
 
   function scrollChain(direction) {
@@ -5611,7 +5619,22 @@
     });
     const center = $("devicesCenter");
     if (!center) return;
+    // A wheel or touch gesture during the jump pin means the user takes
+    // the chain back: drop pin and timer so scroll derivation resumes.
+    const clearJumpPin = () => {
+      window.clearTimeout(chainJumpTimer);
+      chainJumpTimer = null;
+      chainActive = null;
+      syncChainArrows();
+    };
+    center.addEventListener("wheel", clearJumpPin, { passive: true });
+    center.addEventListener("touchstart", clearJumpPin, { passive: true });
     center.addEventListener("scroll", () => {
+      if (chainJumpTimer) {
+        // Programmatic jump still travelling: keep the pinned chip.
+        syncChainArrows();
+        return;
+      }
       chainActive = null;
       syncChainArrows();
     }, { passive: true });

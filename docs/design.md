@@ -178,7 +178,10 @@ compact navigation strip above the modules carries previous/next chevrons, the
 `00–05` jump chips (`Alt+0`–`Alt+5`) and a wheel hint. The wheel walks the chain
 sideways except over controls that own it; a visible scrollbar and the chevrons
 keep every module reachable when the band is narrower than the six modules. The
-devices share one height and sit side by side; the band never stacks.
+devices share one height and sit side by side; the band never stacks. Each
+module distributes its full body height — EQ graph and band strip, dynamics
+transfer and knobs, mapper rows, group members and shaper rows — instead of
+packing its controls at the top over dead space.
 
 **01 · EQ** (parametric, 2–16 bands, default 8). The main body is a three-zone
 grid: a knob rail (`FREQ` / `GAIN` / `Q`), the response canvas with the band

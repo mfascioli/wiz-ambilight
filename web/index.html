@@ -379,12 +379,6 @@
           <span class="dev-scope" id="compScopeState">GLOBAL</span>
           <button type="button" class="ghost" id="compInherit" hidden>Inherit global</button>
           <button class="ghost edit-global" data-edit-global="1" title="Open the global source settings">edit global</button>
-          <label class="tool">Preset
-            <select id="compPreset"><option>Custom</option></select>
-          </label>
-          <label class="tool">Auto
-            <select id="compAuto"><option>Off</option></select>
-          </label>
         </div>
       </header>
       <div class="comp-main dev-body">
@@ -413,6 +407,14 @@
           <div class="knob" role="slider" tabindex="0" aria-label="Fall time" aria-valuemin="20" aria-valuemax="1000" aria-valuenow="55" title="Fall — drag vertically, double-click to reset" data-knob="release" data-min="20" data-max="1000" data-value="55">
             <div class="dial"><span class="needle"></span></div>
             <output>55 ms</output><span>FALL</span>
+          </div>
+          <div class="comp-tools">
+            <label class="tool">Preset
+              <select id="compPreset"><option>Custom</option></select>
+            </label>
+            <label class="tool">Auto
+              <select id="compAuto"><option>Off</option></select>
+            </label>
           </div>
           <div class="comp-note">Shapes the light drive only. mpv's audio is never compressed.</div>
         </div>

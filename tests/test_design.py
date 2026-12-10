@@ -278,6 +278,43 @@ class ShellTests(unittest.TestCase):
             with self.subTest(device=device):
                 self.assertIn(f'id="{device}"', HTML)
 
+    def test_devices_interior_distributes_every_module_height(self):
+        # R4: no module keeps a dead middle — every body distributes its
+        # full height, and the rail targets/sync stay honest.
+        # EQ: the band readout is a 24px strip (it used to inherit the
+        # generic dev-body flex:1 and swallow the graph's height), the
+        # strip labels are 11px on tiles wide enough to hold them.
+        self.assertIn(".eq-device .band-detail {", CSS)
+        self.assertIn("min-height: 24px", CSS)
+        self.assertIn(".eq-band .freq { font: 11px/1.2", CSS)
+        self.assertIn(".eq-band .gain { font: 11px/1.2", CSS)
+        self.assertIn("flex: 1 1 96px; min-width: 96px;", CSS)
+        # The read cell drops the Hz suffix (the unit lives in the knob
+        # header); the full value with unit stays in the title.
+        self.assertIn('title="${esc(fmtFreq(band.freq))} Hz"', JS)
+        self.assertNotIn("setText(freq, `${fmtFreq(band.freq)} Hz`)", JS)
+        self.assertIn('setText(freq, String(fmtFreq(band.freq)))', JS)
+        # Dynamics: knob rows distribute, preset/auto anchored at the
+        # bottom of the knobs column (ids unchanged, setters untouched).
+        self.assertIn("grid-template-rows: repeat(2, minmax(0, 1fr)) auto auto", CSS)
+        self.assertIn(".comp-tools {", CSS)
+        self.assertLess(HTML.index('id="knobs"'), HTML.index('id="compPreset"'))
+        self.assertLess(HTML.index('id="compPreset"'), HTML.index('class="comp-note"'))
+        # Group members stretch over the middle but cap at 88px, and the
+        # shaper rows distribute with space-evenly over the body height.
+        self.assertIn(".gb-members button {", CSS)
+        self.assertIn("flex: 1 0 auto; max-height: 88px;", CSS)
+        self.assertIn(".shp-knobs { display: flex; flex-direction: column; justify-content: space-evenly;", CSS)
+        # Dynamics preset/auto selects keep a 32px target in their scope.
+        self.assertIn(".comp-tools select {\n  height: 32px; min-height: 32px;", CSS)
+        # Rail: arrows are 44px targets and the jump pin survives the
+        # smooth scroll it starts, so aria-current lands correctly.
+        self.assertIn("width: 100%; height: 44px;", CSS)
+        self.assertIn("let chainJumpTimer = null;", JS)
+        self.assertIn("if (chainJumpTimer) {", JS)
+        self.assertIn('center.addEventListener("wheel", clearJumpPin', JS)
+        self.assertIn('center.addEventListener("touchstart", clearJumpPin', JS)
+
     def test_chain_has_visible_navigation(self):
         for control in ("chain", "chainPrev", "chainNext", "chainJump"):
             with self.subTest(control=control):

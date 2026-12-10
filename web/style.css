@@ -768,7 +768,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 }
 .chain-arrow {
   flex: 0 0 auto;
-  width: 100%; height: 40px;
+  width: 100%; height: 44px;
   padding: 0;
   border: 1px solid var(--line-2);
   border-radius: 12px;
@@ -951,9 +951,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
   transform: translateX(-.5px) rotate(calc(-135deg + var(--turn) * 270deg));
   z-index: 2; opacity: .85;
 }
-.eq-knob output { font: 7.5px/1 var(--mono); color: var(--amber); cursor: text; }
+.eq-knob output { font: 9px/1 var(--mono); color: var(--amber); cursor: text; }
 .eq-knob.disabled output { color: var(--dim); }
-.eq-knob span { font: 5.6px/1 var(--mono); letter-spacing: .12em; color: var(--dim); }
+.eq-knob span { font: 7px/1 var(--mono); letter-spacing: .12em; color: var(--dim); }
 .eq-num-input {
   position: absolute;
   left: 2px; right: 2px; top: 50%;
@@ -994,7 +994,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .eq-graph canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; cursor: crosshair; }
 .eq-bands { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px 3px; overflow-x: hidden; overflow-y: auto; min-height: 0; }
 .eq-band {
-  flex: 1 1 56px; min-width: 56px;
+  flex: 1 1 96px; min-width: 96px;
   display: grid;
   grid-template-columns: 14px 15px minmax(0, 1fr) auto;
   align-items: center;
@@ -1020,9 +1020,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .eq-band.off .type-btn { color: var(--dim); }
 .eq-band .type-btn svg { width: 15px; height: 11px; display: block; }
 .eq-band .read { display: grid; gap: 1px; min-width: 0; }
-.eq-band .freq { font: 9px/1.2 var(--mono); color: var(--muted); overflow: hidden; white-space: nowrap; }
+.eq-band .freq { font: 11px/1.2 var(--mono); color: var(--muted); overflow: hidden; white-space: nowrap; }
 .eq-band.selected .freq { color: var(--text); }
-.eq-band .gain { font: 9px/1.2 var(--mono); color: var(--amber); overflow: hidden; white-space: nowrap; }
+.eq-band .gain { font: 11px/1.2 var(--mono); color: var(--amber); overflow: hidden; white-space: nowrap; }
 .eq-band.off .gain { color: var(--dim); }
 .eq-band .slope-btn {
   display: none;
@@ -1059,13 +1059,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 }
 .vf.bipolar .vf-fill { background: color-mix(in srgb, var(--amber) 55%, transparent); }
 .vf.disabled { opacity: .4; pointer-events: none; }
-.band-detail {
+.eq-device .band-detail {
   display: flex; align-items: center; gap: 9px;
   flex: 0 0 auto;
-  height: 20px; padding: 0 7px;
+  min-height: 24px; padding: 2px 7px;
   border-bottom: 1px solid var(--line);
   background: #131315;
-  font: 6.5px/1 var(--mono); color: var(--dim);
+  font: 10px/1.2 var(--mono); color: var(--dim);
   white-space: nowrap; overflow: hidden;
 }
 .band-detail b { color: var(--text); font-weight: 500; }
@@ -1086,8 +1086,15 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .scope-head .win { color: var(--dim); flex-basis: 100%; }
 .scope-body { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--well); }
 .scope-body canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
-.knobs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1px 3px; padding: 2px 6px 1px; align-content: start; }
-.knob { display: grid; justify-items: center; gap: 2px; padding: 1px 0; cursor: ns-resize; touch-action: none; user-select: none; }
+.knobs { display: grid; grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(2, minmax(0, 1fr)) auto auto; gap: 1px 3px; padding: 2px 6px 1px; align-content: stretch; min-height: 0; }
+.knob { display: grid; justify-items: center; align-content: center; gap: 2px; padding: 1px 0; cursor: ns-resize; touch-action: none; user-select: none; }
+.comp-tools { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; min-width: 0; padding-top: 2px; }
+.comp-tools .tool { display: flex; align-items: center; gap: 5px; font: 11px/1 var(--mono); color: var(--muted); white-space: nowrap; }
+.comp-tools select {
+  height: 32px; min-height: 32px; min-width: 0; padding: 0 4px;
+  border: 1px solid var(--line-2); background: #101011;
+  color: var(--muted); font: 11px/1 var(--mono);
+}
 .knob:hover .dial { filter: brightness(1.1); }
 .knob:hover output { color: var(--text); }
 .knob:focus-visible { outline-offset: 3px; border-radius: 2px; }
@@ -1886,6 +1893,7 @@ button.scene-cell.name:hover { color: var(--amber); }
 }
 .gb-members button {
   display: flex; align-items: center; gap: 5px;
+  flex: 1 0 auto; max-height: 88px;
   min-height: 17px; padding: 1px 4px;
   border: 1px solid transparent; background: #101011;
   color: var(--muted); font: 7px/1 var(--mono); text-align: left;
@@ -1917,8 +1925,8 @@ button.scene-cell.name:hover { color: var(--amber); }
   text-transform: uppercase; letter-spacing: .08em;
 }
 .shp-seg button.on { border-color: #4a3a08; background: #2a2105; color: var(--amber); }
-.shp-knobs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-.shp-knob { display: grid; gap: 1px; min-width: 0; font: 6px/1 var(--mono); color: var(--dim); }
+.shp-knobs { display: flex; flex-direction: column; justify-content: space-evenly; gap: 6px; flex: 1; min-height: 0; }
+.shp-knob { display: grid; gap: 2px; min-width: 0; font: 6px/1 var(--mono); color: var(--dim); }
 .shp-knob b { color: var(--amber); font-weight: 500; }
 .shp-knob .slider { width: 100%; }
 .shp-hold { display: flex; align-items: center; gap: 6px; font: 7px/1 var(--mono); color: var(--dim); }
