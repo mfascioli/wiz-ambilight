@@ -74,7 +74,10 @@ with no page scroll on desktop:
   panel — the existing browser, session board, six-device chain and
   mixer panels were **moved** into their views with every id intact.
   **Now** is a new summary built from real state (see its section
-  below). **Rooms** holds the browser, **Scenes** the session board,
+  below). **Rooms** holds the browser beside a stage of its groups and
+  a read-only detail of the selected bulb — the track popover stays the
+  only direct-control surface, and the detail's group trim reuses the
+  group-bus fader wiring. **Scenes** the session board,
   **Devices** the chain — a navigation strip over **00 Source → 01 EQ →
   02 Dynamics → 03 Mapper → 04 Group bus → 05 Color shaper** in one
   horizontal band, like Ableton's Device View — and **Mixer** the

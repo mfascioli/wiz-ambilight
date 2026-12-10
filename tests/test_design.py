@@ -187,6 +187,75 @@ class ShellTests(unittest.TestCase):
         self.assertIn(".view[hidden]", CSS)
         self.assertIn("-apple-system", TOKENS["--ui"])
 
+    def test_rooms_detail_panel_and_full_device_list(self):
+        # R2: Rooms completes the stage with a read-only detail of the
+        # selected bulb; the popover remains the only direct control.
+        for node in ("roomsDetail", "roomsDetailBody"):
+            with self.subTest(node=node):
+                self.assertIn(f'id="{node}"', HTML)
+        self.assertLess(HTML.index('class="rooms-main"'), HTML.index('id="roomsDetail"'))
+        for function in ("bulbStateWord", "renderBulbDetail"):
+            with self.subTest(function=function):
+                self.assertIn(f"function {function}", JS)
+        for word in ('"On"', '"Standby"', '"Muted"', '"Solo"', '"Held"', '"Offline"'):
+            with self.subTest(word=word):
+                self.assertIn(word, JS)
+        # Hardware fields only when the light object carries them.
+        self.assertIn('if (light.model) rows.push(["Model", light.model]);', JS)
+        self.assertIn("light.rssi != null", JS)
+        self.assertIn("`${light.rssi} dBm`", JS)
+        self.assertIn("Open track controls", JS)
+        self.assertIn('on("roomsDetail"', JS)
+        # The trim is the existing group-dim preview/commit wiring.
+        self.assertIn('data-group-dim="${esc(trimGroup.name)}"', JS)
+        self.assertIn('data-group-val="${esc(trimGroup.name)}"', JS)
+        self.assertIn("Group trim", JS)
+        # Honest empty states with the Scan / New group way out.
+        self.assertIn("No bulbs in this group yet.", JS)
+        self.assertIn("No groups yet. Use <b>+ New group</b>", JS)
+        self.assertIn("Use <b>Scan</b> in the browser to find them.", JS)
+        # The browser Devices list carries all six modules, and a click
+        # jumps through the chain rail instead of scrolling in place.
+        self.assertIn('["groupDevice", "04", "GROUP BUS"', JS)
+        self.assertIn('["shaperDevice", "05", "COLOR SHAPER"', JS)
+        self.assertIn("chainDevices().indexOf(jump.dataset.deviceJump)", JS)
+        self.assertIn("jumpDevice(index)", JS)
+        # Desktop: detail beside the stage; narrow: stacked under it.
+        self.assertIn(".rooms-detail { flex: 0 0 320px;", CSS)
+        self.assertIn(".rooms-main { flex-direction: column; }", CSS)
+        self.assertIn(".rooms-detail-open {\n  min-height: 44px;", CSS)
+        # R2b: the tiles stretch over the full stage height beside the
+        # detail, pushing the group cards to the bottom.
+        self.assertIn(".rooms-stage-tiles { flex: 1; min-height: 0;", CSS)
+        self.assertIn("grid-auto-rows: minmax(0, 1fr)", CSS)
+        self.assertIn(".rooms-stage-tiles { flex: none; }", CSS)
+        # R2b: the detail signature is computed before any HTML is built,
+        # the watts value ticks through a directed node update, and the
+        # signature carries what the card shows (group on-flag included).
+        detail = JS[JS.index("function renderBulbDetail"):JS.index("function renderStageSummary")]
+        self.assertLess(detail.index("const sig ="), detail.index("const html ="))
+        self.assertNotIn("light.power ?? null", detail)
+        self.assertIn("groupUi(group.name).on", detail)
+        self.assertIn("rooms-detail-power", JS)
+        self.assertIn(".rooms-detail-power", JS)
+        # The hardware list rounds watts to display precision in its key.
+        self.assertIn("round1(Number(light.power))", JS)
+        # The tiles signature carries the orb colour it paints.
+        self.assertIn("colorOf(l)]", JS)
+        # One word precedence: disabled reads Off before Muted everywhere.
+        word_fn = JS[JS.index("function bulbStateWord"):JS.index("function renderBulbDetail")]
+        self.assertLess(word_fn.index("light.enabled === false"), word_fn.index('"Muted"'))
+        # R2b a11y: 44px trim hit height scoped to the detail, the exact
+        # visible label as aria-label, and % valuetext from the preview.
+        self.assertIn('.rooms-detail input[type="range"].gc-slider { height: 44px; min-height: 44px;', CSS)
+        self.assertIn('aria-label="Group trim · ${esc(trimGroup.name)}"', JS)
+        preview = JS[JS.index("const previewGroupDim"):JS.index("const onRange")]
+        self.assertIn('setAttribute("aria-valuetext"', preview)
+        # Browser Devices rows are legible without growing the row height.
+        self.assertIn("font: 11px/1.2 var(--mono)", CSS)
+        self.assertIn(".device-row .idx { color: var(--teal); font-size: 10px; }", CSS)
+        self.assertIn(".device-row .scope-tag { margin-left: auto; color: var(--dim); font-size: 10px; }", CSS)
+
     def test_critical_ids_are_unique(self):
         ids = re.findall(r'id="([^"]+)"', HTML)
         self.assertEqual(len(ids), len(set(ids)))

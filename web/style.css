@@ -270,7 +270,53 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 #view-rooms .group-row { font-size: 11px; }
 #view-rooms .group-row .gcount { font-size: 11px; }
 #view-rooms .group-row .gval { font-size: 11px; }
-.rooms-stage-tiles { flex: 1; align-content: stretch; grid-auto-rows: 1fr; }
+.rooms-stage-tiles { flex: 1; min-height: 0; align-content: stretch; grid-auto-rows: minmax(0, 1fr); }
+.rooms-main { display: flex; gap: 20px; flex: 1; min-height: 0; }
+.rooms-stage-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 16px; }
+.rooms-detail { flex: 0 0 320px; width: 320px; position: sticky; top: 0; align-self: flex-start; min-width: 0; }
+.rooms-detail-card {
+  border-radius: 24px;
+  background: rgba(255,255,255,.06);
+  border: 1px solid rgba(255,255,255,.08);
+  padding: 20px;
+  display: flex; flex-direction: column; gap: 14px;
+}
+.rooms-detail-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.rooms-detail-orb { width: 44px; height: 44px; }
+.rooms-detail-head .rooms-detail-name { min-width: 0; }
+.rooms-detail-head b { display: block; font-size: 19px; letter-spacing: -.01em; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rooms-detail-head .rooms-detail-sub { display: block; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rooms-detail-word {
+  margin-left: auto; flex: none;
+  padding: 6px 12px; border-radius: 980px;
+  border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.08);
+  font: 700 12px/1 var(--ui); color: var(--text);
+}
+.rooms-detail-rows { display: flex; flex-direction: column; }
+.rooms-detail-row {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  padding: 8px 0; border-top: 1px solid rgba(255,255,255,.08);
+}
+.rooms-detail-row:first-child { border-top: 0; }
+.rooms-detail-row .k { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); flex: none; }
+.rooms-detail-row .v { font-size: 13px; color: var(--text); text-align: right; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rooms-detail-trim { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid rgba(255,255,255,.08); padding-top: 14px; }
+.rooms-detail-trim-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.rooms-detail-trim-head .t { font-size: 12px; font-weight: 700; color: var(--text); }
+.rooms-detail-trim-head .gc-val { font-size: 13px; }
+.rooms-detail-note { margin: 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.rooms-detail-open {
+  min-height: 44px; padding: 0 18px; width: 100%;
+  border-radius: 980px;
+  border: 1px solid var(--line-2);
+  background: rgba(255,255,255,.10);
+  color: var(--text);
+  font: 700 13px/1 var(--ui);
+}
+.rooms-detail-open:hover { background: rgba(255,255,255,.16); }
+/* The detail trim keeps the shared slider look at a 44px hit height,
+   scoped here so the group cards keep their compact rows. */
+.rooms-detail input[type="range"].gc-slider { height: 44px; min-height: 44px; margin: 0; }
 
 /* ------------------------------------------------------------------ now */
 .now-scroll {
@@ -1902,15 +1948,15 @@ button.scene-cell.name:hover { color: var(--amber); }
   border: 0; border-bottom: 1px solid #1c1c1e;
   background: transparent;
   color: var(--muted);
-  font: 8px/1 var(--mono);
+  font: 11px/1.2 var(--mono);
   text-align: left;
 }
 .device-row:hover, .hw-row:hover { background: #19191b; color: var(--text); }
-.device-row .idx { color: var(--teal); font-size: 6.5px; }
-.device-row .scope-tag { margin-left: auto; color: var(--dim); font-size: 6.5px; }
+.device-row .idx { color: var(--teal); font-size: 10px; }
+.device-row .scope-tag { margin-left: auto; color: var(--dim); font-size: 10px; }
 .hw-row .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex: 0 0 auto; }
 .hw-row .hw-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hw-row .hw-meta { color: var(--dim); font-size: 6.5px; }
+.hw-row .hw-meta { color: var(--dim); font-size: 10px; }
 .hw-row.off { opacity: .5; }
 
 /* ------------------------------------------------------------- session extras */
@@ -1969,6 +2015,12 @@ button.scene-cell.name:hover { color: var(--amber); }
   .center { grid-template-rows: minmax(0, 1fr); }
   .status { position: sticky; bottom: 0; z-index: 20; }
   .track-popover { top: 8px; right: 8px; max-height: calc(100vh - 16px); }
+  /* R2: the Rooms detail stacks under the stage; the stage keeps the
+     internal scroll, so the page itself never scrolls. */
+  .rooms-main { flex-direction: column; }
+  .rooms-stage-main { width: 100%; }
+  .rooms-stage-tiles { flex: none; }
+  .rooms-detail { position: static; flex: none; width: 100%; }
 }
 @media (max-width: 720px) {
   .app { grid-template-rows: auto minmax(0, 1fr) 28px; }

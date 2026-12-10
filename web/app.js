@@ -739,7 +739,7 @@
             <span class="gc-val" data-group-val="${esc(group.name)}">${group.dim}</span>
             <button class="power ${ui.on ? "on" : ""}" data-group-power="${esc(group.name)}" aria-label="Power ${esc(group.name)}" aria-pressed="${ui.on}"><i></i></button>
           </div>
-          <input class="slider gc-slider" type="range" min="0" max="100" value="${group.dim}" data-group-dim="${esc(group.name)}" aria-label="${esc(group.name)} group brightness">
+          <input class="slider gc-slider" type="range" min="0" max="100" value="${group.dim}" data-group-dim="${esc(group.name)}" aria-label="${esc(group.name)} group brightness" aria-valuetext="${group.dim}%">
           <div class="gc-members">
             ${members.map((light) => `<button data-select-ip="${esc(light.ip)}"><i data-c="${colorOf(light)}"></i>${esc(light.name || light.ip)}</button>`).join("") || '<span class="sub">empty group</span>'}
           </div>
@@ -780,11 +780,15 @@
 
   function renderDevicesTab() {
     const isVideo = isVideoMode();
+    const selGroup = groupByName(state.selectedGroup) || groups()[0] || null;
+    const selTrack = selectedLight();
     const rows = [
       ["sourceDevice", "00", "SOURCE", "GLOBAL"],
       ["eqDevice", "01", "EQ", isVideo ? "AUDIO ONLY" : "SHARED"],
       ["compDevice", "02", "DYNAMICS", isVideo ? "AUDIO ONLY" : "SHARED"],
       ["mapperDevice", "03", "MAPPER", "SHARED"],
+      ["groupDevice", "04", "GROUP BUS", selGroup ? selGroup.name : "NO GROUP"],
+      ["shaperDevice", "05", "COLOR SHAPER", selTrack ? selTrack.name || selTrack.ip : "NO TRACK"],
     ];
     const root = $("deviceList");
     if (root) {
@@ -817,7 +821,7 @@
         <span class="hw-meta">${esc(meta)}</span>
       </button>`;
     }).join("");
-    mountHTML(hardware, html, JSON.stringify(list.map((light) => [light.ip, light.name, light.online, light.model, light.firmware, light.power])));
+    mountHTML(hardware, html, JSON.stringify(list.map((light) => [light.ip, light.name, light.online, light.model, light.firmware, light.power != null && Number.isFinite(Number(light.power)) ? round1(Number(light.power)) : null])));
     paintColors(hardware);
   }
 
@@ -1480,6 +1484,11 @@
       const slider = event.target.closest("[data-bulb-level]");
       if (slider) setTrackGain(slider.dataset.bulbLevel, Number(slider.value));
     });
+    on("roomsDetail", "click", (event) => {
+      const menu = event.target.closest("[data-track-menu]");
+      if (menu) return openTrackPopover(menu.dataset.trackMenu);
+      return undefined;
+    });
     on("roomsStageGroups", "click", (event) => {
       const card = event.target.closest("[data-stage-group]");
       if (!card) return;
@@ -1490,9 +1499,11 @@
         setSelectedGroup(null);
         const rest = ungrouped();
         if (rest[0]) selectIp(rest[0].ip);
+        renderStageSummary();
         return;
       }
       setSelectedGroup(card.dataset.stageGroup);
+      renderStageSummary();
     });
   }
 
@@ -1790,6 +1801,83 @@
     }
   }
 
+  // One word precedence for every surface (tiles, stage head, detail):
+  // Offline -> Off (enabled === false) -> Muted -> Held -> Solo ->
+  // inaudible group (Off) -> On/Standby. The tiles share this order and
+  // read "Following" for the last step instead of the power word.
+  function bulbStateWord(light) {
+    const track = trackByIp(light.ip);
+    const group = groupOfIp(light.ip);
+    if (!light.online) return "Offline";
+    if (light.enabled === false) return "Off";
+    if (track?.mute || group?.mute) return "Muted";
+    if (track?.hold) return "Held";
+    if (group?.solo) return "Solo";
+    if (group && !groupAudible(group.name)) return "Off";
+    return light.state ? "On" : "Standby";
+  }
+
+  // R2: read-only detail of the selected bulb beside the stage. Model,
+  // firmware, RSSI and watts appear only when the light object carries
+  // them (the same fields the track popover reads); the popover stays the
+  // only direct-control surface, and the trim reuses the group-dim
+  // preview/commit wiring (data-group-dim/data-group-val) verbatim.
+  function renderBulbDetail(stageEntry) {
+    const host = $("roomsDetailBody");
+    if (!host) return;
+    const light = selectedLight();
+    if (!light) {
+      mountHTML(host, '<div class="rooms-detail-card"><b>No bulb selected</b><span class="rooms-detail-note">No bulbs yet. Use <b>Scan</b> in the browser to find them.</span></div>', "empty");
+      return;
+    }
+    const group = groupOfIp(light.ip);
+    const trimGroup = group || stageEntry;
+    const track = trackByIp(light.ip);
+    const watts = Number(light.power);
+    const hasPower = light.power != null && Number.isFinite(watts);
+    // Key first, like renderChannels: everything the card shows except the
+    // watts value and RSSI. Power presence flips the row in/out (rare), but
+    // the value itself ticks through a directed setText below, so attach
+    // watts never remount the card mid-drag. RSSI stays out on purpose: no
+    // snapshot carries the field today (constant null), so it cannot change
+    // the card; the row still renders when present at mount time.
+    const sig = JSON.stringify([
+      light.ip, light.name, light.zone, light.online, light.state, light.enabled,
+      light.model || "", light.firmware || "", hasPower,
+      group?.name || "", group?.mute, group?.solo, anySolo(),
+      group ? groupUi(group.name).on : null,
+      track?.mute, track?.hold ? 1 : 0,
+      trimGroup?.name || "", trimGroup?.dim,
+      colorOf(light),
+    ]);
+    if (sameRender(host, sig)) {
+      const node = host.querySelector(".rooms-detail-power");
+      if (node && hasPower) setText(node, `${round1(watts)} W`);
+      return;
+    }
+    const rows = [
+      ["IP", light.ip],
+      ["Zone", light.zone || "auto"],
+      ["Group", group ? group.name : "Ungrouped"],
+    ];
+    if (light.model) rows.push(["Model", light.model]);
+    if (light.firmware) rows.push(["Firmware", `FW ${light.firmware}`]);
+    if (light.rssi != null && light.rssi !== "" && Number.isFinite(Number(light.rssi))) rows.push(["RSSI", `${light.rssi} dBm`]);
+    if (hasPower) rows.push(["Power", `${round1(watts)} W`]);
+    const name = light.name || light.ip;
+    const trim = trimGroup
+      ? `<div class="rooms-detail-trim"><div class="rooms-detail-trim-head"><span class="t">Group trim · ${esc(trimGroup.name)}</span><span class="gc-val" data-group-val="${esc(trimGroup.name)}">${trimGroup.dim}</span></div><input class="slider gc-slider" type="range" min="0" max="100" value="${trimGroup.dim}" data-group-dim="${esc(trimGroup.name)}" aria-label="Group trim · ${esc(trimGroup.name)}" aria-valuetext="${trimGroup.dim}%"></div>`
+      : '<p class="rooms-detail-note">Ungrouped — no group trim applies.</p>';
+    const html = `<article class="rooms-detail-card">
+      <header class="rooms-detail-head"><span class="bulb-orb rooms-detail-orb" data-c="${esc(colorOf(light))}"></span><span class="rooms-detail-name"><b>${esc(name)}</b><span class="rooms-detail-sub">${esc(light.ip)} · ${esc(light.zone || "auto")}</span></span><span class="rooms-detail-word">${esc(bulbStateWord(light))}</span></header>
+      <div class="rooms-detail-rows">${rows.map(([k, v]) => `<div class="rooms-detail-row"><span class="k">${esc(k)}</span><span class="v${k === "Power" ? " rooms-detail-power" : ""}" title="${esc(v)}">${esc(v)}</span></div>`).join("")}</div>
+      ${trim}
+      <button type="button" class="rooms-detail-open" data-track-menu="${esc(light.ip)}" aria-label="Open ${esc(name)} controls in the track popover">Open track controls</button>
+    </article>`;
+    mountHTML(host, html, sig);
+    paintColors(host);
+  }
+
   function renderStageSummary() {
     const titleEl = $("roomsStageTitle");
     if (!titleEl) return;
@@ -1836,7 +1924,7 @@
         stageIps.map((ip) => {
           const l = lightByIp(ip);
           const t = trackByIp(ip);
-          return [l?.name, l?.state, l?.enabled, l?.zone, t?.gain, t?.mute, t?.hold ? 1 : 0];
+          return [l?.name, l?.state, l?.enabled, l?.zone, t?.gain, t?.mute, t?.hold ? 1 : 0, colorOf(l)];
         }),
         state.selectedIp,
       ]);
@@ -1850,7 +1938,7 @@
             const on = Boolean(light.state);
             return `<article class="bulb-tile"><button type="button" class="bulb-tile-main" data-track-menu="${esc(ip)}" aria-label="Open ${esc(light.name || ip)} controls"><span class="bulb-orb" data-c="${esc(colorOf(light))}"></span><b>${esc(light.name || ip)}</b><span>${esc(ip)} · ${esc(light.zone || "auto")} · ${esc(stageName)} · ${modeWord}</span></button><div class="bulb-tile-controls"><button type="button" class="bulb-power${on ? " on" : ""}" data-power-ip="${esc(ip)}" aria-pressed="${on}" aria-label="${esc(light.name || ip)} power, ${on ? "on" : "off"}">${on ? "ON" : "OFF"}</button><label class="bulb-level-wrap"><span>Level</span><input type="range" class="bulb-level" data-bulb-level="${esc(ip)}" min="0" max="200" step="1" value="${level}" aria-label="${esc(light.name || ip)} level" aria-valuetext="${level}%"></label></div></article>`;
           }).join("")
-        : '<div class="empty">No bulbs here yet.</div>';
+        : `<div class="empty">${lights().length ? "No bulbs in this group yet." : "No bulbs yet. Use <b>Scan</b> in the browser to find them."}</div>`;
       mountHTML(host, html, sig);
     }
     const groupsHost = $("roomsStageGroups");
@@ -1867,8 +1955,9 @@
       const ungroupedCard = rest.length
         ? `<button type="button" class="stage-group-card${stageName === "Ungrouped" ? " on" : ""}" data-stage-group="__ungrouped__" aria-pressed="${stageName === "Ungrouped"}"><b>Ungrouped</b><span>${rest.length} bulbs · No group trim</span></button>`
         : "";
-      mountHTML(groupsHost, cards + ungroupedCard, key);
+      mountHTML(groupsHost, cards + ungroupedCard || '<div class="empty">No groups yet. Use <b>+ New group</b> in the browser Groups tab.</div>', key);
     }
+    renderBulbDetail(stageEntry);
   }
 
   function renderTrackPopover() {
@@ -2294,6 +2383,7 @@
     document.querySelectorAll(`[data-group-val="${CSS.escape(name)}"]`).forEach((node) => { node.textContent = String(dim); });
     document.querySelectorAll(`[data-group-dim="${CSS.escape(name)}"]`).forEach((node) => {
       if (node !== document.activeElement) node.value = String(dim);
+      if (node.type === "range") node.setAttribute("aria-valuetext", `${dim}%`);
     });
     const fader = document.querySelector(`.channel.group[data-group="${CSS.escape(name)}"] .vf`);
     if (fader) {
@@ -4343,6 +4433,7 @@
     renderChannels();
     renderSessionBoard();
     renderShaper();
+    if (shellTab === "rooms") renderStageSummary();
   }
 
   function openTrackPopover(ip) {
@@ -4356,6 +4447,7 @@
     renderChannels();
     renderSessionBoard();
     renderShaper();
+    if (shellTab === "rooms") renderStageSummary();
     $("trackPopoverClose").focus();
   }
 
@@ -4536,16 +4628,14 @@
         setSelectedGroup(card.dataset.groupSelect);
         renderGroupList();
         renderGroupBus();
+        if (shellTab === "rooms") renderStageSummary();
       }
     });
     on("deviceList", "click", (event) => {
       const jump = event.target.closest("[data-device-jump]");
       if (!jump) return;
-      const node = $(jump.dataset.deviceJump);
-      if (node) {
-      const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
-      node.scrollIntoView({ block: "nearest", inline: "start", behavior });
-    }
+      const index = chainDevices().indexOf(jump.dataset.deviceJump);
+      if (index >= 0) jumpDevice(index);
     });
     on("hardwareList", "click", (event) => {
       const row = event.target.closest("[data-track-menu]");
@@ -4851,6 +4941,7 @@
       document.querySelectorAll(`[data-group-val="${CSS.escape(name)}"]`).forEach((node) => { node.textContent = String(value); });
       document.querySelectorAll(`[data-group-dim="${CSS.escape(name)}"]`).forEach((node) => {
         if (node !== document.activeElement && node.type === "range") node.value = String(value);
+        if (node.type === "range") node.setAttribute("aria-valuetext", `${value}%`);
       });
       const fader = document.querySelector(`.channel.group[data-group="${CSS.escape(name)}"] .vf`);
       if (fader && fader !== vfDrag) {
