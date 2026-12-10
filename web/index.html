@@ -196,6 +196,11 @@
         <span class="dev-scope audio">AUDIO ONLY</span>
         <span class="bypass-tag">BYPASSED</span>
         <div class="dev-tools">
+          <span class="eq-scope" role="group" aria-label="EQ scope">
+            <button type="button" id="eqScopeGlobal" class="ghost on" aria-pressed="true">GLOBAL</button>
+            <button type="button" id="eqScopeGroup" class="ghost" aria-pressed="false" disabled>GROUP</button>
+          </span>
+          <span class="dev-scope" id="eqScopeState">GLOBAL</span>
           <button class="ghost edit-global" data-edit-global="1" title="Open the global source settings">edit global</button>
           <span class="tool">Bands
             <button class="ghost" data-count="2" title="2 bands" aria-label="Use 2 bands">2</button>

@@ -118,12 +118,14 @@
       pending: false,
       scheduled: 0,
       dragging: null,
+      rowDrag: null,
       signature: "",
       memories: loadJson(EQ_MEMORY_KEY, {}),
       memory: "",
     },
     comp: { ...COMP_DEFAULTS },
     compScope: "global",
+    eqScope: "global",
     control: { temp: 3000, speed: 100, target: "" },
     meter: { at: 0, active: false, db: null, rms: null, peak: null, bands: [] },
     perf: [],
@@ -205,7 +207,7 @@
       state.popoverIp = null;
     }
     if (state.selectedGroup && !data.config.groups?.[state.selectedGroup]) {
-      state.selectedGroup = null;
+      setSelectedGroup(null);
     }
     syncEqFromSnapshot();
     syncCompFromSnapshot();
@@ -1357,7 +1359,7 @@
   function renderGroupBus() {
     const list = groups();
     const group = groupByName(state.selectedGroup) || list[0] || null;
-    if (group) state.selectedGroup = group.name;
+    if (group) setSelectedGroup(group.name);
     setText($("groupBusName"), group ? group.name : "no group");
     const bus = group ? groupBus(group.name) : {};
     const gain = group ? Math.round(clamp(group.gain * 100, 0, 200)) : 100;
@@ -2077,6 +2079,67 @@
     return eqBands()[state.eq.selected] || eqBands()[0] || null;
   }
 
+  // Stage 6.2c.1: EQ scope + the centralized selection setter (R7).
+  // GROUP scope is read-only in this stage: scoped effective-value
+  // synchronization lands in 6.2c.2 and persistence in 6.2c.3, so every
+  // EQ editing path refuses to mutate while GROUP is selected.
+  function eqLocked() {
+    return state.eqScope === "group";
+  }
+
+  function cancelEqGesture() {
+    state.eq.dragging = null;
+    state.eq.knobDrag = null;
+    state.eq.rowDrag = null;
+    document.querySelector(".eq-num-input")?.remove();
+  }
+
+  function setSelectedGroup(name) {
+    const valid = name && groupByName(name) ? name : null;
+    const changed = valid !== state.selectedGroup;
+    state.selectedGroup = valid;
+    if (changed) {
+      cancelEqGesture();
+      if (!valid && state.eqScope === "group") state.eqScope = "global";
+    }
+    syncEqScopeUi();
+  }
+
+  function syncEqScopeUi() {
+    if (state.eqScope === "group" && !(state.selectedGroup && groupByName(state.selectedGroup))) {
+      state.eqScope = "global";
+    }
+    const groupMode = state.eqScope === "group";
+    const name = groupMode ? state.selectedGroup : null;
+    $("eqScopeGlobal")?.classList.toggle("on", !groupMode);
+    setAttr($("eqScopeGlobal"), "aria-pressed", String(!groupMode));
+    const groupButton = $("eqScopeGroup");
+    if (groupButton) {
+      groupButton.disabled = !(state.selectedGroup && groupByName(state.selectedGroup));
+      groupButton.classList.toggle("on", groupMode);
+      setAttr(groupButton, "aria-pressed", String(groupMode));
+      groupButton.title = name
+        ? `Group ${name} — EQ scope is read-only in this stage`
+        : "Select a group first";
+    }
+    const label = $("eqScopeState");
+    if (label) {
+      setText(label, groupMode ? `GROUP · READ-ONLY` : "GLOBAL");
+    }
+    $("eqDevice")?.classList.toggle("group-scope", groupMode);
+    for (const id of ["eqPower", "eqDetect", "eqScale", "eqAdaptive", "eqSolo"]) {
+      const control = $(id);
+      if (control) control.disabled = groupMode;
+    }
+    document.querySelectorAll("[data-count], [data-ab]").forEach((button) => {
+      button.disabled = groupMode;
+    });
+    document.querySelectorAll(".eq-knob").forEach((knob) => {
+      setAttr(knob, "aria-disabled", String(groupMode));
+      knob.tabIndex = groupMode ? -1 : 0;
+    });
+  }
+
   function syncEqFromSnapshot(force = false) {
     const cfg = config();
     if (!force && state.eq.pending) return;
@@ -2089,6 +2152,7 @@
     state.eq.scale = clamp(Number(cfg.react_eq_scale ?? 100), 0, 200);
     state.eq.adaptive = cfg.react_eq_adaptive !== false;
     state.eq.selected = clamp(state.eq.selected, 0, Math.max(0, state.eq.bands.length - 1));
+    syncEqScopeUi();
   }
 
   function bandGain(freq, band) {
@@ -2270,6 +2334,7 @@
   }
 
   function setBandEnabled(index, enabled) {
+    if (eqLocked()) return;
     const band = eqBands()[index];
     if (!band) return;
     band.enabled = Boolean(enabled);
@@ -2282,6 +2347,7 @@
   }
 
   function cycleBandType(index) {
+    if (eqLocked()) return;
     const band = eqBands()[index];
     if (!band) return;
     const types = EQ_TYPES.filter((type) => (state.snapshot?.eq_limits?.types || []).some((item) => item.id === type) || !state.snapshot?.eq_limits);
@@ -2298,6 +2364,7 @@
   }
 
   function cycleBandSlope(index) {
+    if (eqLocked()) return;
     const band = eqBands()[index];
     if (!band || !EQ_SLOPE_TYPES.has(band.type)) return;
     const slopes = state.snapshot?.eq_limits?.slopes || [12, 24, 48];
@@ -2310,6 +2377,7 @@
   }
 
   function scheduleEqSave(delay = 380) {
+    if (eqLocked()) return;
     window.clearTimeout(state.eq.scheduled);
     state.eq.pending = true;
     state.eq.scheduled = window.setTimeout(persistEq, delay);
@@ -2367,6 +2435,7 @@
   }
 
   function storeEqMemory(slot) {
+    if (eqLocked()) return;
     state.eq.memories[slot] = {
       bands: eqBands().map((band) => ({ ...band, solo: false })),
       scale: state.eq.scale,
@@ -2379,6 +2448,7 @@
   }
 
   function recallEqMemory(slot) {
+    if (eqLocked()) return;
     const memory = state.eq.memories[slot];
     if (!memory) {
       storeEqMemory(slot);
@@ -2402,6 +2472,7 @@
   }
 
   function addBand(freq) {
+    if (eqLocked()) return;
     const max = state.snapshot?.eq_limits?.max || 16;
     if (eqBands().length >= max) {
       toast(`${max} bands is the maximum.`, true);
@@ -2427,6 +2498,7 @@
   }
 
   function setBandCount(count) {
+    if (eqLocked()) return;
     const next = clamp(Number(count) || 8, state.snapshot?.eq_limits?.min || 2, state.snapshot?.eq_limits?.max || 16);
     const current = eqBands();
     if (next === current.length) return;
@@ -2629,6 +2701,7 @@
   }
 
   function startEqDrag(event) {
+    if (eqLocked()) return;
     const point = eqPoint(event);
     const index = eqHitNode(point.x, point.y);
     if (index < 0) return;
@@ -2678,6 +2751,7 @@
   }
 
   function eqWheel(event) {
+    if (eqLocked()) return;
     const point = eqPoint(event);
     const index = eqHitNode(point.x, point.y);
     const band = eqBands()[index >= 0 ? index : state.eq.selected];
@@ -3574,7 +3648,7 @@
       }
       const head = event.target.closest(".group-row");
       if (head) {
-        state.selectedGroup = head.dataset.group;
+        setSelectedGroup(head.dataset.group);
         toggleGroupCollapsed(head.dataset.group);
         renderGroupBus();
         return;
@@ -3608,7 +3682,7 @@
       if (bulb) return selectIp(bulb.dataset.selectIp);
       const card = event.target.closest("[data-group-select]");
       if (card) {
-        state.selectedGroup = card.dataset.groupSelect;
+        setSelectedGroup(card.dataset.groupSelect);
         renderGroupList();
         renderGroupBus();
       }
@@ -3987,7 +4061,20 @@
     document.querySelectorAll("[data-edit-global]").forEach((button) => {
       button.addEventListener("click", setupEditor);
     });
+    on("eqScopeGlobal", "click", () => {
+      if (state.eqScope === "global") return;
+      cancelEqGesture();
+      state.eqScope = "global";
+      syncEqScopeUi();
+    });
+    on("eqScopeGroup", "click", () => {
+      if (!compGroupName() || state.eqScope === "group") return;
+      cancelEqGesture();
+      state.eqScope = "group";
+      syncEqScopeUi();
+    });
     on("eqPower", "click", () => {
+      if (eqLocked()) return;
       patchConfig({ react_eq_enabled: config().react_eq_enabled === false }, null);
       state.eq.pending = true;
       window.setTimeout(() => { state.eq.pending = false; }, 700);
@@ -4002,20 +4089,30 @@
     document.querySelectorAll("[data-count]").forEach((button) => {
       button.addEventListener("click", () => setBandCount(Number(button.dataset.count)));
     });
-    on("eqDetect", "change", () => patchConfig({ react_active_bands: $("eqDetect").checked }));
+    on("eqDetect", "change", () => {
+      if (eqLocked()) return;
+      patchConfig({ react_active_bands: $("eqDetect").checked });
+    });
     on("eqScale", "input", () => {
+      if (eqLocked()) return;
       state.eq.scale = Number($("eqScale").value);
       setText($("eqScaleOut"), `${Math.round(state.eq.scale)}%`);
       drawEq();
     });
-    on("eqScale", "change", () => { state.eq.scale = Number($("eqScale").value); scheduleEqSave(60); });
+    on("eqScale", "change", () => {
+      if (eqLocked()) return;
+      state.eq.scale = Number($("eqScale").value);
+      scheduleEqSave(60);
+    });
     on("eqAdaptive", "click", () => {
+      if (eqLocked()) return;
       state.eq.adaptive = !state.eq.adaptive;
       renderEqControls();
       drawEq();
       scheduleEqSave(60);
     });
     on("eqSolo", "click", () => {
+      if (eqLocked()) return;
       const band = currentBand();
       if (!band) return;
       band.solo = !band.solo;
@@ -4061,6 +4158,7 @@
         setBandEnabled(index, band.enabled === false);
         return;
       }
+      if (eqLocked()) return;
       const fine = event.shiftKey ? 0.2 : 1;
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         event.preventDefault();
@@ -4077,17 +4175,18 @@
       scheduleEqSave();
     });
 
-    let rowDrag = null;
     on("eqBands", "pointerdown", (event) => {
       const column = event.target.closest(".eq-band");
       if (!column || event.target.closest("button")) return;
+      if (eqLocked()) return;
       const index = Number(column.dataset.bandIndex);
       selectBand(index);
       const band = eqBands()[index];
-      rowDrag = { index, startX: event.clientX, startY: event.clientY, freq: band.freq, gain: Number(band.gain) || 0 };
+      state.eq.rowDrag = { index, startX: event.clientX, startY: event.clientY, freq: band.freq, gain: Number(band.gain) || 0 };
       event.preventDefault();
     });
     window.addEventListener("pointermove", (event) => {
+      const rowDrag = state.eq.rowDrag;
       if (!rowDrag) return;
       const band = eqBands()[rowDrag.index];
       if (!band) return;
@@ -4101,8 +4200,8 @@
       drawEq();
     });
     window.addEventListener("pointerup", () => {
-      if (!rowDrag) return;
-      rowDrag = null;
+      if (!state.eq.rowDrag) return;
+      state.eq.rowDrag = null;
       scheduleEqSave();
     });
 
@@ -4129,6 +4228,7 @@
     document.querySelectorAll(".eq-knob").forEach((knob) => {
       knob.addEventListener("pointerdown", (event) => {
         if (event.target.closest("output")) return;
+        if (eqLocked()) return;
         const band = currentBand();
         if (!band) return;
         const key = knob.dataset.eqknob;
@@ -4136,6 +4236,7 @@
         event.preventDefault();
       });
       knob.addEventListener("dblclick", (event) => {
+        if (eqLocked()) return;
         if (event.target.closest("output")) {
           eqNumericEntry(knob.dataset.eqknob, knob);
           return;
@@ -4150,6 +4251,7 @@
         scheduleEqSave();
       });
       knob.addEventListener("wheel", (event) => {
+        if (eqLocked()) return;
         const band = currentBand();
         if (!band) return;
         const key = knob.dataset.eqknob;
@@ -4256,6 +4358,7 @@
   }
 
   function eqNumericEntry(key, anchor) {
+    if (eqLocked()) return;
     const band = currentBand();
     if (!band) return;
     const input = document.createElement("input");
@@ -4356,6 +4459,7 @@
       return;
     }
     if (event.code === "KeyS" && !event.ctrlKey && !event.metaKey) {
+      if (eqLocked()) return;
       const band = currentBand();
       if (!band) return;
       event.preventDefault();

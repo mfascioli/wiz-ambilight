@@ -731,6 +731,148 @@ class EqTests(unittest.TestCase):
         self.assertIn('"lowpass"', CORE)
         self.assertIn("anull", LUA)
 
+    def test_eq_scope_selector_and_readonly_state(self):
+        # Stage 6.2c.1: EQ scope state only — GROUP is read-only in this
+        # stage (sync arrives in 6.2c.2, persistence in 6.2c.3).
+        for element_id in ("eqScopeGlobal", "eqScopeGroup", "eqScopeState"):
+            with self.subTest(element=element_id):
+                self.assertIn(f'id="{element_id}"', HTML)
+        self.assertIn("READ-ONLY", JS)
+        self.assertIn("group-scope", JS)
+        self.assertIn(".eq-device.group-scope .eq-main", CSS)
+        # Scope changes never schedule a save by themselves.
+        handlers = JS[JS.index('on("eqScopeGlobal"'):JS.index('on("eqPower"')]
+        self.assertNotIn("scheduleEqSave", handlers)
+        self.assertNotIn("persistEq", handlers)
+
+    def test_selected_group_assignment_is_centralized(self):
+        # R7: exactly one assignment site (the setter) may write
+        # state.selectedGroup; all four paths route through it.
+        self.assertEqual(len(re.findall(r"state\.selectedGroup\s*=(?!=)", JS)), 1)
+        self.assertIn("function setSelectedGroup", JS)
+        for call in (
+            "setSelectedGroup(null)",
+            "setSelectedGroup(group.name)",
+            "setSelectedGroup(head.dataset.group)",
+            "setSelectedGroup(card.dataset.groupSelect)",
+        ):
+            with self.subTest(call=call):
+                self.assertIn(call, JS)
+
+    def test_eq_gesture_cancellation_and_setter_behaviour(self):
+        # Behavioural: run the actual eqLocked/cancel/setter/scope-UI
+        # block from app.js under Node with DOM stubs.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        start = JS.index("function eqLocked")
+        end = JS.index("function syncEqFromSnapshot")
+        block = JS[start:end]
+        harness = """
+const elements = new Map();
+function el(id) {
+  if (!elements.has(id)) {
+    elements.set(id, {
+      disabled: false, hidden: false, textContent: "", title: "", tabIndex: 0,
+      classList: { _set: new Set(), toggle(cls, on) { on ? this._set.add(cls) : this._set.delete(cls); } },
+    });
+  }
+  return elements.get(id);
+}
+function $(id) { return el(id); }
+function setText(node, text) { if (node) node.textContent = text; }
+function setAttr(node, key, value) { if (node) node[key] = value; }
+let removedNumeric = false;
+const document = {
+  querySelector: () => ({ remove() { removedNumeric = true; } }),
+  querySelectorAll: () => [],
+};
+function groupByName(name) { return name === "A" || name === "B" ? { name } : null; }
+const state = {
+  selectedGroup: "A",
+  eqScope: "group",
+  eq: { dragging: { index: 1 }, knobDrag: { key: "gain" }, rowDrag: { index: 2 } },
+};
+""" + block + """
+const out = {};
+out.lockedInGroup = eqLocked();
+cancelEqGesture();
+out.afterCancel = [state.eq.dragging, state.eq.knobDrag, state.eq.rowDrag, removedNumeric];
+// Re-selecting the same group must not cancel an active gesture.
+state.eq.dragging = { index: 3 };
+setSelectedGroup("A");
+out.sameGroupKeepsGesture = state.eq.dragging !== null;
+// Switching group cancels gestures and keeps GROUP scope.
+setSelectedGroup("B");
+out.afterSwitch = [state.selectedGroup, state.eq.dragging, state.eqScope, el("eqScopeState").textContent];
+// Vanishing selection returns scope to GLOBAL.
+state.eq.dragging = { index: 0 };
+setSelectedGroup(null);
+out.afterVanish = [state.selectedGroup, state.eqScope, state.eq.dragging, el("eqScopeState").textContent];
+// Unknown names are invalid selections.
+setSelectedGroup("nope");
+out.afterUnknown = [state.selectedGroup, state.eqScope];
+console.log(JSON.stringify(out));
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "eqscope.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True,
+                encoding="utf-8", timeout=30,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertTrue(out["lockedInGroup"])
+        self.assertEqual(out["afterCancel"], [None, None, None, True])
+        self.assertTrue(out["sameGroupKeepsGesture"])
+        self.assertEqual(out["afterSwitch"], ["B", None, "group", "GROUP · READ-ONLY"])
+        self.assertEqual(out["afterVanish"], [None, "global", None, "GLOBAL"])
+        self.assertEqual(out["afterUnknown"], [None, "global"])
+
+    def test_keys_shortcut_respects_group_readonly(self):
+        # Behavioural: run the actual KeyS branch extracted from app.js
+        # under Node. In GROUP scope it must not mutate band.solo (the
+        # mutation would otherwise survive into a later GLOBAL save);
+        # in GLOBAL scope it keeps toggling and scheduling as before.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        start = JS.index('if (event.code === "KeyS"')
+        end = JS.index("scheduleEqSave(60);", start) + len("scheduleEqSave(60);")
+        closes = JS.index("\n    }", end) + len("\n    }")
+        branch = JS[start:closes]
+        harness = """
+let band = { solo: false };
+let saves = 0;
+let locked = true;
+function eqLocked() { return locked; }
+function currentBand() { return band; }
+function renderEqControls() {}
+function drawEq() {}
+function scheduleEqSave() { saves += 1; }
+function triggerKeyS(event) {
+""" + branch + """
+}
+const event = { code: "KeyS", ctrlKey: false, metaKey: false, preventDefault() {} };
+triggerKeyS(event);
+const groupSolo = band.solo;
+const groupSaves = saves;
+locked = false;
+triggerKeyS(event);
+console.log(JSON.stringify({ groupSolo, groupSaves, globalSolo: band.solo, globalSaves: saves }));
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "keys.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True,
+                encoding="utf-8", timeout=30,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual(out, {"groupSolo": False, "groupSaves": 0, "globalSolo": True, "globalSaves": 1})
+
     def test_bypass_keeps_the_band_plan(self):
         self.assertIn("react_eq_enabled", JS)
         self.assertIn("react_eq_enabled", WEBUI)
