@@ -517,6 +517,11 @@ together, and a sideways drag keeps the band gain.
   notch it trims how much of the removed band still reaches the lights.
   **Scale** (0–200 %) multiplies every band's gain, and **Solo** isolates the
   selected band.
+- **Scope** — the header `GLOBAL | GROUP` selector chooses what the
+  device edits. **GLOBAL** edits the shared plan above. **GROUP** (with
+  a group selected) edits only that group's per-band gains and EQ scale
+  as sparse overrides in the mix bus; geometry, power, band count,
+  detection, Adapt Q, Solo, assignments and A/B memories stay global.
 - **Lamp** assigns the band to one enabled bulb, in the panel's light order.
   **Auto** keeps the even spread.
 - **Solo** (the **S** on each fader) makes every bulb follow only the soloed

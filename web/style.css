@@ -1389,7 +1389,14 @@ button.scene-cell.name:hover { color: var(--amber); }
 .eq-scope { display: inline-flex; gap: 4px; }
 #eqScopeState { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .eq-device.group-scope #eqScopeState { color: var(--amber); border-color: #4a3a08; background: #2a2105; }
-.eq-device.group-scope .eq-main { opacity: .55; }
+/* GROUP scope (6.2c.6): live gain/scale/canvas controls stay at full
+   opacity; only the inert global-only controls are dimmed. */
+.eq-device.group-scope .eq-band button:disabled { opacity: .35; }
+.eq-device.group-scope #eqPower:disabled,
+.eq-device.group-scope #eqDetect:disabled,
+.eq-device.group-scope [data-count]:disabled,
+.eq-device.group-scope [data-ab]:disabled,
+.eq-device.group-scope .eg-toggle:disabled { opacity: .45; }
 #compScopeState { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .comp-device.group-scope #compScopeState { color: var(--amber); border-color: #4a3a08; background: #2a2105; }
 .edit-global { display: none; }

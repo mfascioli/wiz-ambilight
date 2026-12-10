@@ -740,7 +740,13 @@ class EqTests(unittest.TestCase):
                 self.assertIn(f'id="{element_id}"', HTML)
         self.assertIn("GROUP · GAINS + SCALE", JS)
         self.assertIn("group-scope", JS)
-        self.assertIn(".eq-device.group-scope .eq-main", CSS)
+        # 6.2c.6 visual QA: no blanket dim over the live EQ main area;
+        # only the inert global-only controls dim in GROUP scope.
+        self.assertNotIn(".eq-device.group-scope .eq-main", CSS)
+        self.assertIn(".eq-device.group-scope .eq-band button:disabled", CSS)
+        self.assertIn(".eq-device.group-scope #eqPower:disabled", CSS)
+        self.assertIn(".eq-device.group-scope #eqDetect:disabled", CSS)
+        self.assertIn(".eq-knob.disabled", CSS)
         # Scope changes never schedule a save by themselves; entering
         # GROUP only flushes an already-captured pending global save.
         handlers = JS[JS.index('on("eqScopeGlobal"'):JS.index('on("eqPower"')]
@@ -884,7 +890,9 @@ console.log(JSON.stringify({ groupSolo, groupSaves, globalSolo: band.solo, globa
         # derive effective gains/scale per scope from the normalized
         # snapshot plan, resync immediately on selection change, and
         # flush a pending GLOBAL save with the global values before any
-        # derivation overwrites them.
+        # derivation overwrites them. Also covers the S33 display half
+        # (6.2c.6): a changed plan under GROUP — removed band gone,
+        # newly added band inheriting global gain x group scale.
         node = shutil.which("node")
         if not node:
             self.skipTest("node is not available for the JS behaviour test")
@@ -922,6 +930,9 @@ function renderEqControls() {}
 function drawEq() {}
 function renderAll() {}
 function eqBands() { return state.eq.bands; }
+const EQ_GAIN_TYPES = new Set(["bell", "bandpass", "highpass", "lowpass", "notch", "flat"]);
+function bandAllowsGain(band) { return EQ_GAIN_TYPES.has(band.type || "bell"); }
+function effectiveQ(band) { return Number(band.q) || 1.4; }
 const planBands = [
   { freq: 100, type: "bell", slope: 24, q: 1.4, gain: 3, enabled: true, solo: false, color: "#111111" },
   { freq: 1000, type: "bell", slope: 24, q: 1.4, gain: -2, enabled: true, solo: false, color: "#222222" },
@@ -936,7 +947,7 @@ const state = {
   eq: { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null },
 };
 function config() { return state.snapshot.config; }
-""" + block + JS[JS.index("function captureGlobalEqPayload"):JS.index("function storeEqMemory")] + """
+""" + block + JS[JS.index("function bandGain"):JS.index("function renderEqBands")] + JS[JS.index("function captureGlobalEqPayload"):JS.index("function storeEqMemory")] + """
 function gains() { return state.eq.bands.map((b) => b.gain); }
 const out = {};
 // Global scope: snapshot plan verbatim.
@@ -967,6 +978,22 @@ apiCalls = [];
   syncEqFromSnapshot(true);
   setSelectedGroup(null);
   out.afterVanish = [state.selectedGroup, state.eqScope, gains(), state.eq.scale];
+  // S33 display half: the plan changes under GROUP (band 2 removed, a
+  // new 10 kHz band added). The new band's base gain is the global
+  // gain (5); at its centre the real curve gain is 5 x scale/100 = 2.5.
+  groupsData.A.eq = { scale: 50, gains: { [eqBandKey(planBands[0])]: 6, [eqBandKey(planBands[1])]: -3 } };
+  state.selectedGroup = "A";
+  state.eqScope = "group";
+  state.snapshot = {
+    bands: [
+      { ...planBands[0] },
+      { freq: 10000, type: "bell", slope: 24, q: 1.4, gain: 5, enabled: true, solo: false, color: "#333333" },
+    ],
+    config: { react_eq_scale: 100, react_eq_adaptive: true },
+  };
+  syncEqFromSnapshot(true);
+  out.afterPlanChange = [state.eq.bands.map((b) => [b.freq, b.gain]), state.eq.scale];
+  out.newBandEffective = bandGain(10000, state.eq.bands[1]);
   console.log(JSON.stringify(out));
 })();
 """
@@ -986,6 +1013,10 @@ apiCalls = [];
         self.assertEqual(out["flushGains"], [[3, -2]])
         self.assertEqual(out["afterSwitch"], ["B", [3, -2], 100])
         self.assertEqual(out["afterVanish"], [None, "global", [3, -2], 100])
+        # S33 display: removed band gone, new band base = global gain
+        # under the group's 50% scale (effective 2.5 at centre).
+        self.assertEqual(out["afterPlanChange"], [[[100, 6], [10000, 5]], 50])
+        self.assertEqual(out["newBandEffective"], 2.5)
 
     def test_eq_zero_values_are_explicit_overrides(self):
         # Behavioural (6.2c.2 edge cases): 0 is a valid stored gain and
@@ -2044,9 +2075,10 @@ function makeKnob(key) {
   };
 }
 const knobEls = [makeKnob("freq"), makeKnob("gain"), makeKnob("q")];
+const rowButtons = [{ disabled: false }, { disabled: false }, { disabled: false }];
 const document = {
   querySelector: () => null,
-  querySelectorAll: (sel) => (sel === ".eq-knob" ? knobEls : []),
+  querySelectorAll: (sel) => (sel === ".eq-knob" ? knobEls : (sel.includes("[data-band-power]") ? rowButtons : [])),
   createElement: () => makeInput(),
 };
 let timers = new Map();
@@ -2133,6 +2165,10 @@ const out = {};
     freqAria: knobEls[0].attrs["aria-disabled"], freqTab: knobEls[0].tabIndex,
     qAria: knobEls[2].attrs["aria-disabled"], qTab: knobEls[2].tabIndex,
   };
+  out.rowButtonsGroup = rowButtons.map((b) => b.disabled);
+  state.eqScope = "global";
+  syncEqFromSnapshot(true);
+  out.rowButtonsGlobal = rowButtons.map((b) => b.disabled);
   // Canvas drag in GROUP: gain moves, freq/Q stay.
   reset();
   startEqDrag({ clientX: 100, clientY: 180, button: 0, altKey: false, preventDefault() {} });
@@ -2292,6 +2328,13 @@ const out = {};
                 "freqAria": "true", "freqTab": -1, "qAria": "true", "qTab": -1,
             },
         )
+        # Band-row buttons: disabled in GROUP, re-enabled in GLOBAL
+        # by the syncEqScopeUi loop; the renderEqBands template emits
+        # the disabled attribute for power/type/slope under eqLocked.
+        self.assertEqual(out["rowButtonsGroup"], [True, True, True])
+        self.assertEqual(out["rowButtonsGlobal"], [False, False, False])
+        bands_template = JS[JS.index("function renderEqBands"):JS.index("function eqBandGainText")]
+        self.assertEqual(bands_template.count('${eqLocked() ? " disabled" : ""}'), 3)
         # Canvas drag: gain only, persisted to the captured group.
         self.assertEqual(out["canvasDrag"], {"freq": 100, "gain": 13.2, "q": 1.4})
         self.assertEqual(
@@ -2856,6 +2899,102 @@ const out = {};
         self.assertLess(
             apply_slice.index("cancelEqPending(vanished)"),
             apply_slice.index("setSelectedGroup(null)"),
+        )
+
+    def test_initial_render_fallback_selects_group_and_syncs_eq(self):
+        # Behavioural (6.2c.6, S32): run the actual renderGroupBus and
+        # centralized setter/sync blocks from app.js under Node with no
+        # selection yet. The initial-render fallback must select the
+        # first group through the setter and synchronize the EQ working
+        # copy from the snapshot immediately (scope stays GLOBAL).
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        block_a = JS[JS.index("function eqLocked"):JS.index("function bandGain")]
+        bus_block = JS[JS.index("function renderGroupBus"):JS.index("function renderShaper")]
+        harness = """
+const elements = new Map();
+function el(id) {
+  if (!elements.has(id)) {
+    elements.set(id, {
+      disabled: false, hidden: false, textContent: "", title: "", tabIndex: 0, value: "", dataset: {},
+      style: { width: "", setProperty() {} },
+      classList: { _set: new Set(), toggle(cls, on) { on ? this._set.add(cls) : this._set.delete(cls); } },
+    });
+  }
+  return elements.get(id);
+}
+function $(id) { return el(id); }
+function setText(node, text) { if (node) node.textContent = text; }
+function setAttr(node, key, value) { if (node) node[key] = value; }
+const document = { querySelector: () => null, querySelectorAll: () => [], activeElement: null };
+const window = { clearTimeout() {}, setTimeout: () => 7 };
+function clamp(value, lo, hi) { return Math.min(hi, Math.max(lo, value)); }
+function esc(v) { return String(v ?? ""); }
+function toast() {}
+function fireEqSave() {}
+function mountHTML() { return false; }
+function paintColors() {}
+function groupAudible() { return true; }
+function colorOf() { return "#fcbe11"; }
+function lightByIp(ip) {
+  return { ip, name: ip, range_order: 0, zone: "auto", enabled: true, state: true, online: true, dimming: 50 };
+}
+function trackByIp() { return { level: 50, dimming: 50 }; }
+const planBands = [
+  { freq: 100, type: "bell", slope: 24, q: 1.4, gain: 3, enabled: true, solo: false, color: "#111111" },
+  { freq: 1000, type: "bell", slope: 24, q: 1.4, gain: -2, enabled: true, solo: false, color: "#222222" },
+];
+const groupList = [
+  { name: "A", ips: ["192.0.2.11"], gain: 0.8, dim: 80 },
+  { name: "B", ips: ["192.0.2.12"], gain: 1, dim: 100 },
+];
+function groups() { return groupList; }
+function groupByName(name) { return groupList.find((g) => g.name === name) || null; }
+let busData = null;
+function groupBus(name) { return (busData && busData[name]) || {}; }
+const state = {
+  selectedGroup: null,
+  selectedIp: "192.0.2.11",
+  eqScope: "global",
+  snapshot: { bands: planBands, config: { react_eq_scale: 100, react_eq_adaptive: true } },
+  eq: { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, pendingSave: null, groupEdits: {}, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null },
+};
+function config() { return state.snapshot.config; }
+""" + block_a + bus_block + """
+const K0 = eqBandKey(planBands[0]);
+const K1 = eqBandKey(planBands[1]);
+busData = { A: { eq: { scale: 50, gains: { [K0]: 6, [K1]: -3 } } }, B: { eq: null } };
+const out = {};
+renderGroupBus();
+out.afterInitialRender = {
+  selected: state.selectedGroup,
+  scope: state.eqScope,
+  bands: state.eq.bands.map((b) => [b.freq, b.gain]),
+  scale: state.eq.scale,
+  busName: el("groupBusName").textContent,
+};
+console.log(JSON.stringify(out));
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "eqinitial.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True, timeout=30
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        # Fallback selected A through the setter and the EQ working
+        # copy was synchronized from the snapshot in the same pass.
+        self.assertEqual(
+            out["afterInitialRender"],
+            {
+                "selected": "A",
+                "scope": "global",
+                "bands": [[100, 3], [1000, -2]],
+                "scale": 100,
+                "busName": "A",
+            },
         )
 
     def test_bypass_keeps_the_band_plan(self):

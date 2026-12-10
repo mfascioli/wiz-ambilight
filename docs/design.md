@@ -178,17 +178,20 @@ reports the full mix.
 Low cut is the `highpass` shape and high cut is the `lowpass` shape; the ids and
 the CLI stay backward compatible, only the labels changed.
 
-The approved Stage 6.2c design makes the module **scope-aware**,
-following the Dynamics pattern. The planned header will carry a
-`GLOBAL | GROUP` selector. GLOBAL will edit the shared band plan above.
-With a group selected, GROUP will edit only that group's sparse gain
-overrides and EQ scale (`groups[name].eq` in the mix bus). Geometry,
+The module is **scope-aware** (Stage 6.2c), following the Dynamics
+pattern. The header carries a `GLOBAL | GROUP` selector. GLOBAL edits
+the shared band plan above. With a group selected, GROUP edits only
+that group's sparse gain overrides and EQ scale (`groups[name].eq`
+in the mix bus): the first edit materializes the object seeded with
+the effective global scale and stores only the edited bands, and a
+group save prunes orphan keys against the normalized plan. Geometry,
 power, detection, adaptive Q, Solo, assignments, band count and A/B
-will remain global and unavailable for editing in GROUP scope. The
-planned canvas will draw the effective curve for the selected scope
-over the shared geometry, without a ghost global curve. The gain
-control will edit the stored base gain; the canvas will show the
-effective result after scale.
+remain global and are unavailable for editing in GROUP scope. The
+canvas draws the effective curve for the selected scope over the
+shared geometry, without a ghost global curve. The gain control
+edits the stored base gain; the canvas shows the effective result
+after scale. Pending GROUP saves follow the same rename/delete/
+disappearance lifecycle as Dynamics.
 Full contract: [`stage-6.2c-eq-scope.md`](stage-6.2c-eq-scope.md).
 
 **02 · Dynamics** (gate + rise/fall, light drive). The left side is a scrolling

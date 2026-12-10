@@ -248,3 +248,15 @@ Per-group Lua filter banks or geometry; per-group assignments/solo;
 redesigning filter DSP for cut/notch/flat; record automation; the
 global preset library; `docs/gui.png` updates (separate visual-docs
 task); any change to Mix Bus semantics.
+
+## 11. Closure
+
+Stages 6.2c.1–6.2c.5 landed as specified above: scope selector and
+centralized selection, scoped effective derivation, captured EQ
+persistence over `action()`, sparse GROUP gain/scale editing with
+orphan pruning on group saves, and the rename/delete/external
+disappearance lifecycle mirroring Dynamics. Stage 6.2c.6 closes with
+full regression, the S23–S34 matrix covered by tests, visual QA of
+the GROUP state (live controls at full opacity, inert controls
+disabled), and documentation updated to the landed behavior. This
+document remains the approved design record for the stage.

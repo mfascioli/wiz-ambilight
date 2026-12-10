@@ -2338,6 +2338,11 @@
     document.querySelectorAll("[data-count], [data-ab]").forEach((button) => {
       button.disabled = groupMode;
     });
+    // Band-row power/type/slope are global-only: native disabled also
+    // drops them from the tab order, like the inert knobs' tabindex.
+    document.querySelectorAll("[data-band-power], [data-band-type], [data-band-slope]").forEach((button) => {
+      button.disabled = groupMode;
+    });
     document.querySelectorAll(".eq-knob").forEach((knob) => {
       const locked = groupMode && knob.dataset.eqknob !== "gain";
       setAttr(knob, "aria-disabled", String(locked));
@@ -2425,10 +2430,10 @@
       const cut = EQ_CUT_TYPES.has(band.type);
       const icon = EQ_ICONS[band.type] || EQ_ICONS.bell;
       return `<div class="eq-band${index === state.eq.selected ? " selected" : ""}${band.enabled === false ? " off" : ""}${cut ? " cut" : ""}" data-band-index="${index}" tabindex="0">
-        <button class="band-power ${band.enabled === false ? "" : "on"}" data-band-power="${index}" title="Enable or mute band ${index + 1}" aria-pressed="${band.enabled !== false}">●</button>
-        <button class="type-btn" data-band-type="${index}" title="${esc(TYPE_LABEL[band.type] || band.type)} — click to cycle the shape"><svg viewBox="0 0 24 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">${icon}</svg></button>
+        <button class="band-power ${band.enabled === false ? "" : "on"}" data-band-power="${index}" title="Enable or mute band ${index + 1}" aria-pressed="${band.enabled !== false}"${eqLocked() ? " disabled" : ""}>●</button>
+        <button class="type-btn" data-band-type="${index}" title="${esc(TYPE_LABEL[band.type] || band.type)} — click to cycle the shape"${eqLocked() ? " disabled" : ""}><svg viewBox="0 0 24 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">${icon}</svg></button>
         <span class="read"><span class="freq" data-band-freq="${index}">${esc(fmtFreq(band.freq))} Hz</span><span class="gain" data-band-gain="${index}">${eqBandGainText(band)}</span></span>
-        <button class="slope-btn" data-band-slope="${index}" title="Slope — click to cycle">${Number(band.slope) || 24}</button>
+        <button class="slope-btn" data-band-slope="${index}" title="Slope — click to cycle"${eqLocked() ? " disabled" : ""}>${Number(band.slope) || 24}</button>
       </div>`;
     }).join("");
     eqBands().forEach((_, index) => syncBandDom(index));
