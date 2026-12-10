@@ -666,7 +666,7 @@ class EqTests(unittest.TestCase):
         self.assertIn("ctx.fillText(String(index + 1)", JS)
         self.assertIn('pointerdown", (event) =>', JS)
         self.assertIn("event.altKey", JS)
-        self.assertIn('event.button === 2 ? "q" : "xy"', JS)
+        self.assertIn('event.button === 2) ? "q" : "xy"', JS)
         self.assertIn("event.shiftKey ? 0.2 : 1", JS)
         self.assertIn("Drag node · wheel / Alt-drag = Q · Shift = fine", HTML)
         self.assertIn('title="Enable or mute band ${index + 1}"', JS)
@@ -732,12 +732,13 @@ class EqTests(unittest.TestCase):
         self.assertIn("anull", LUA)
 
     def test_eq_scope_selector_and_readonly_state(self):
-        # Stage 6.2c.1: EQ scope state only — GROUP is read-only in this
-        # stage (sync arrives in 6.2c.2, persistence in 6.2c.3).
+        # Stage 6.2c.1 selector; since 6.2c.4 GROUP edits gains and
+        # scale only (global-only controls stay inert — see the S29
+        # entry-point test).
         for element_id in ("eqScopeGlobal", "eqScopeGroup", "eqScopeState"):
             with self.subTest(element=element_id):
                 self.assertIn(f'id="{element_id}"', HTML)
-        self.assertIn("READ-ONLY", JS)
+        self.assertIn("GROUP · GAINS + SCALE", JS)
         self.assertIn("group-scope", JS)
         self.assertIn(".eq-device.group-scope .eq-main", CSS)
         # Scope changes never schedule a save by themselves; entering
@@ -830,7 +831,7 @@ console.log(JSON.stringify(out));
         self.assertTrue(out["lockedInGroup"])
         self.assertEqual(out["afterCancel"], [None, None, None, True])
         self.assertTrue(out["sameGroupKeepsGesture"])
-        self.assertEqual(out["afterSwitch"], ["B", None, "group", "GROUP · READ-ONLY"])
+        self.assertEqual(out["afterSwitch"], ["B", None, "group", "GROUP · GAINS + SCALE"])
         self.assertEqual(out["afterVanish"], [None, "global", None, "GLOBAL"])
         self.assertEqual(out["afterUnknown"], [None, "global"])
 
@@ -1649,6 +1650,716 @@ const out = {};
         )
         self.assertEqual(out["rejectFinalA"], {"scale": 75, "gains": {k0: 9, k1: -3}})
         self.assertEqual(out["rejectGlobalGain"], 3)
+
+    def test_group_gain_edit_materializes_sparse_override(self):
+        # Behavioural (6.2c.4): run the actual scope/setter and
+        # capture/schedule/persist blocks under Node. The first GROUP
+        # gain edit materializes a complete {scale, gains} object
+        # seeded with the effective global scale and containing only
+        # the edited band (S24); a GROUP save changes only the
+        # selected group's override (S23); a single explicit gain
+        # keeps inheriting later global changes on every other band
+        # and scale edits never materialize band entries (S34);
+        # gain 0 and scale 0 are stored as present values.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        block_a = JS[JS.index("function eqLocked"):JS.index("function bandGain")]
+        block_b = JS[JS.index("function captureGlobalEqPayload"):JS.index("function storeEqMemory")]
+        harness = """
+const elements = new Map();
+function el(id) {
+  if (!elements.has(id)) {
+    elements.set(id, {
+      disabled: false, hidden: false, textContent: "", title: "", tabIndex: 0, value: "",
+      classList: { _set: new Set(), toggle(cls, on) { on ? this._set.add(cls) : this._set.delete(cls); } },
+    });
+  }
+  return elements.get(id);
+}
+function $(id) { return el(id); }
+function setText(node, text) { if (node) node.textContent = text; }
+function setAttr(node, key, value) { if (node) node[key] = value; }
+const document = { querySelector: () => null, querySelectorAll: () => [] };
+let timers = new Map();
+let nextTimer = 1;
+const window = {
+  setTimeout: (fn) => { const id = nextTimer++; timers.set(id, fn); return id; },
+  clearTimeout: (id) => timers.delete(id),
+};
+function fireTimers() { const fns = [...timers.values()]; timers.clear(); fns.forEach((fn) => fn()); }
+function clamp(value, lo, hi) { return Math.min(hi, Math.max(lo, value)); }
+function eqBands() { return state.eq.bands; }
+function renderEqBands() {}
+function renderEqControls() {}
+function drawEq() {}
+function renderAll() {}
+function toast() {}
+let writes = [];
+let actionQueue = Promise.resolve();
+function action(path, body) {
+  writes.push([path, JSON.parse(JSON.stringify(body))]);
+  const run = actionQueue.then(() => ({}));
+  actionQueue = run.catch(() => {});
+  return run;
+}
+const planBands = [
+  { freq: 100, type: "bell", slope: 24, q: 1.4, gain: 3, enabled: true, solo: false, color: "#111111" },
+  { freq: 1000, type: "bell", slope: 24, q: 1.4, gain: -2, enabled: true, solo: false, color: "#222222" },
+];
+let groupsData = null;
+function groupByName(name) { return groupsData && groupsData[name] ? { name } : null; }
+function groupBus(name) { return (groupsData && groupsData[name]) || {}; }
+function compGroupName() { return state.selectedGroup && groupByName(state.selectedGroup) ? state.selectedGroup : null; }
+const state = {
+  selectedGroup: "A",
+  eqScope: "group",
+  snapshot: { bands: planBands, config: { react_eq_scale: 100, react_eq_adaptive: true } },
+  eq: { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, pendingSave: null, groupEdits: {}, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null },
+};
+function config() { return state.snapshot.config; }
+""" + block_a + block_b + """
+const K0 = eqBandKey(planBands[0]);
+const K1 = eqBandKey(planBands[1]);
+const tick = () => new Promise((r) => setTimeout(r, 0));
+function reset(scope, selected, eqA, eqB) {
+  writes = []; timers.clear(); nextTimer = 1;
+  const clone = (v) => (v === null || v === undefined ? v : JSON.parse(JSON.stringify(v)));
+  groupsData = { A: { eq: clone(eqA) }, B: { eq: clone(eqB) } };
+  state.selectedGroup = selected;
+  state.eqScope = scope;
+  state.snapshot = { bands: planBands, config: { react_eq_scale: 100, react_eq_adaptive: true } };
+  state.eq = { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, pendingSave: null, groupEdits: {}, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null };
+  actionQueue = Promise.resolve();
+  syncEqFromSnapshot(true);
+}
+function editGain(index, value) {
+  state.eq.bands[index].gain = value;
+  noteGroupEqGainEdit(index);
+  scheduleEqSave(60);
+}
+async function flush() { fireTimers(); await tick(); }
+const out = {};
+(async () => {
+  // S24: no stored override; editing band 1 materializes exactly
+  // {scale: effective global scale, gains: {edited band only}}.
+  reset("group", "A", null, null);
+  editGain(1, -5);
+  await flush();
+  out.s24 = writes;
+  // S23: stored override on A; the save changes only A's eq object.
+  reset("group", "A", { scale: 50, gains: { [K0]: 6 } }, { scale: 80, gains: { [K0]: 1 } });
+  editGain(0, 7);
+  await flush();
+  out.s23 = writes;
+  // S34 (scale side): scale-only edit on a group with no object
+  // creates {scale: new, gains: {}} — scale 0 is a real value.
+  reset("group", "A", null, null);
+  state.eq.scale = 0;
+  scheduleEqSave(60);
+  await flush();
+  out.scaleZero = writes;
+  // S34 (inheritance side): one explicit gain; a later global gain
+  // change still flows into every other band's working copy, and a
+  // scale-only save afterwards still carries only the one key.
+  reset("group", "A", { scale: 100, gains: {} }, null);
+  editGain(0, 4);
+  await flush();
+  out.s34first = writes.slice();
+  groupsData.A.eq = { scale: 100, gains: { [K0]: 4 } };
+  state.snapshot = { bands: [{ ...planBands[0] }, { ...planBands[1], gain: 9 }], config: { react_eq_scale: 100, react_eq_adaptive: true } };
+  syncEqFromSnapshot(true);
+  out.s34working = state.eq.bands.map((b) => b.gain);
+  state.eq.scale = 120;
+  scheduleEqSave(60);
+  await flush();
+  out.s34second = writes;
+  // Gain 0 on a first edit stores the key with value 0 (presence,
+  // never truthiness).
+  reset("group", "A", null, null);
+  editGain(0, 0);
+  await flush();
+  out.zeroFirst = writes;
+  console.log(JSON.stringify(out));
+})();
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "eqmaterialize.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True, timeout=30
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        k0 = "f100.00|bell|24|1.40"
+        k1 = "f1000.00|bell|24|1.40"
+        # S24: complete outer object, seeded scale, one sparse key.
+        self.assertEqual(
+            out["s24"],
+            [["/api/mix", {"groups": {"A": {"eq": {"scale": 100, "gains": {k1: -5}}}}}]],
+        )
+        # S23: exactly one write, to A only, with the new base gain.
+        self.assertEqual(
+            out["s23"],
+            [["/api/mix", {"groups": {"A": {"eq": {"scale": 50, "gains": {k0: 7}}}}}]],
+        )
+        # Scale-only first materialization: {} gains, scale 0 kept.
+        self.assertEqual(
+            out["scaleZero"],
+            [["/api/mix", {"groups": {"A": {"eq": {"scale": 0, "gains": {}}}}}]],
+        )
+        # S34: first save one key; after the global change the other
+        # band shows the new global gain (inherited, not frozen).
+        self.assertEqual(
+            out["s34first"],
+            [["/api/mix", {"groups": {"A": {"eq": {"scale": 100, "gains": {k0: 4}}}}}]],
+        )
+        self.assertEqual(out["s34working"], [4, 9])
+        self.assertEqual(
+            out["s34second"][-1][1]["groups"]["A"]["eq"],
+            {"scale": 120, "gains": {k0: 4}},
+        )
+        # Gain 0 materializes as a present key with value 0.
+        self.assertEqual(
+            out["zeroFirst"],
+            [["/api/mix", {"groups": {"A": {"eq": {"scale": 100, "gains": {k0: 0}}}}}]],
+        )
+
+    def test_group_save_prunes_orphans_and_global_save_preserves(self):
+        # Behavioural (6.2c.4, S25/S33 orphan half): run the actual
+        # capture/schedule/persist blocks under Node. Orphan pruning
+        # happens only at the affected group's save (keys derived
+        # from the resulting normalized plan); a global-only save
+        # never touches stored group overrides, orphans included.
+        # A band removed by a global geometry save leaves its key
+        # orphaned until the next group save prunes it.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        block_a = JS[JS.index("function eqLocked"):JS.index("function bandGain")]
+        block_b = JS[JS.index("function captureGlobalEqPayload"):JS.index("function storeEqMemory")]
+        harness = """
+const elements = new Map();
+function el(id) {
+  if (!elements.has(id)) {
+    elements.set(id, {
+      disabled: false, hidden: false, textContent: "", title: "", tabIndex: 0, value: "",
+      classList: { _set: new Set(), toggle(cls, on) { on ? this._set.add(cls) : this._set.delete(cls); } },
+    });
+  }
+  return elements.get(id);
+}
+function $(id) { return el(id); }
+function setText(node, text) { if (node) node.textContent = text; }
+function setAttr(node, key, value) { if (node) node[key] = value; }
+const document = { querySelector: () => null, querySelectorAll: () => [] };
+let timers = new Map();
+let nextTimer = 1;
+const window = {
+  setTimeout: (fn) => { const id = nextTimer++; timers.set(id, fn); return id; },
+  clearTimeout: (id) => timers.delete(id),
+};
+function fireTimers() { const fns = [...timers.values()]; timers.clear(); fns.forEach((fn) => fn()); }
+function clamp(value, lo, hi) { return Math.min(hi, Math.max(lo, value)); }
+function eqBands() { return state.eq.bands; }
+function renderEqBands() {}
+function renderEqControls() {}
+function drawEq() {}
+function renderAll() {}
+function toast() {}
+let writes = [];
+let actionQueue = Promise.resolve();
+function action(path, body) {
+  writes.push([path, JSON.parse(JSON.stringify(body))]);
+  const run = actionQueue.then(() => ({}));
+  actionQueue = run.catch(() => {});
+  return run;
+}
+const planBands = [
+  { freq: 100, type: "bell", slope: 24, q: 1.4, gain: 3, enabled: true, solo: false, color: "#111111" },
+  { freq: 1000, type: "bell", slope: 24, q: 1.4, gain: -2, enabled: true, solo: false, color: "#222222" },
+];
+let groupsData = null;
+function groupByName(name) { return groupsData && groupsData[name] ? { name } : null; }
+function groupBus(name) { return (groupsData && groupsData[name]) || {}; }
+function compGroupName() { return state.selectedGroup && groupByName(state.selectedGroup) ? state.selectedGroup : null; }
+const state = {
+  selectedGroup: "A",
+  eqScope: "group",
+  snapshot: { bands: planBands, config: { react_eq_scale: 100, react_eq_adaptive: true } },
+  eq: { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, pendingSave: null, groupEdits: {}, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null },
+};
+function config() { return state.snapshot.config; }
+""" + block_a + block_b + """
+const K0 = eqBandKey(planBands[0]);
+const K1 = eqBandKey(planBands[1]);
+const KORPH = "f999.00|bell|24|1.40";
+const tick = () => new Promise((r) => setTimeout(r, 0));
+function reset(scope, eqA) {
+  writes = []; timers.clear(); nextTimer = 1;
+  groupsData = { A: { eq: JSON.parse(JSON.stringify(eqA)) }, B: { eq: null } };
+  state.selectedGroup = "A";
+  state.eqScope = scope;
+  state.snapshot = { bands: planBands, config: { react_eq_scale: 100, react_eq_adaptive: true } };
+  state.eq = { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, pendingSave: null, groupEdits: {}, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null };
+  actionQueue = Promise.resolve();
+  syncEqFromSnapshot(true);
+}
+function editGain(index, value) {
+  state.eq.bands[index].gain = value;
+  noteGroupEqGainEdit(index);
+  scheduleEqSave(60);
+}
+async function flush() { fireTimers(); await tick(); }
+const out = {};
+(async () => {
+  // S25 prune side: a stored orphan key (no band in the plan) is
+  // dropped by the affected group's own save.
+  reset("group", { scale: 50, gains: { [K0]: 6, [K1]: -3, [KORPH]: 4 } });
+  state.eq.scale = 60;
+  scheduleEqSave(60);
+  await flush();
+  out.prune = writes;
+  // S25 preserve side: a global-only save writes /api/config only
+  // and leaves the stored group override — orphan included — alone.
+  reset("global", { scale: 50, gains: { [K0]: 6, [K1]: -3, [KORPH]: 4 } });
+  state.eq.bands[0].gain = 8;
+  scheduleEqSave(60);
+  await flush();
+  out.globalWrites = writes;
+  out.globalAfterEq = groupsData.A.eq;
+  // S33 orphan half: a global save removes band 1 from the plan;
+  // its stored key stays orphaned in A's override until the next
+  // group save, which prunes it.
+  reset("global", { scale: 50, gains: { [K0]: 6, [K1]: -3 } });
+  state.eq.bands = [state.eq.bands[0]];
+  scheduleEqSave(60);
+  await flush();
+  out.s33globalWrites = writes.slice();
+  state.snapshot = { bands: [planBands[0]], config: { react_eq_scale: 100, react_eq_adaptive: true } };
+  out.s33afterGlobalEq = groupsData.A.eq;
+  state.eqScope = "group";
+  syncEqFromSnapshot(true);
+  editGain(0, 9);
+  await flush();
+  out.s33 = writes;
+  console.log(JSON.stringify(out));
+})();
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "eqprune.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True, timeout=30
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        k0 = "f100.00|bell|24|1.40"
+        k1 = "f1000.00|bell|24|1.40"
+        korph = "f999.00|bell|24|1.40"
+        # S25: the group save payload drops the orphan, keeps the rest.
+        self.assertEqual(
+            out["prune"],
+            [["/api/mix", {"groups": {"A": {"eq": {"scale": 60, "gains": {k0: 6, k1: -3}}}}}]],
+        )
+        # S25: the global save touches no group override at all.
+        self.assertEqual([w[0] for w in out["globalWrites"]], ["/api/config"])
+        self.assertEqual(
+            out["globalAfterEq"],
+            {"scale": 50, "gains": {k0: 6, k1: -3, korph: 4}},
+        )
+        # S33: after the global removal the orphan still sits in the
+        # stored override; the next group save prunes it.
+        self.assertEqual([w[0] for w in out["s33globalWrites"]], ["/api/config"])
+        self.assertEqual(len(out["s33globalWrites"][0][1]["react_eq"]), 1)
+        self.assertEqual(
+            out["s33afterGlobalEq"],
+            {"scale": 50, "gains": {k0: 6, k1: -3}},
+        )
+        self.assertEqual(out["s33"][-1][0], "/api/mix")
+        self.assertEqual(
+            out["s33"][-1][1]["groups"]["A"]["eq"],
+            {"scale": 50, "gains": {k0: 9}},
+        )
+
+    def test_group_entry_points_gain_and_scale_only(self):
+        # Behavioural (6.2c.4, S29): run the actual production drag,
+        # knob, row, arrow-key, scale and numeric-entry handlers
+        # (extracted verbatim from app.js) under Node in GROUP scope.
+        # Gain and scale edit and persist to the captured GROUP
+        # target; every global-only entry point — canvas wheel/Q,
+        # freq/Q knobs, numeric freq, freq arrows, band enable/type/
+        # slope, add/remove bands, A/B memories — stays inert. The
+        # scope UI disables the global-only controls and leaves the
+        # scale slider and the gain knob enabled.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        block_a = JS[JS.index("function eqLocked"):JS.index("function bandGain")]
+        block_b = JS[JS.index("function captureGlobalEqPayload"):JS.index("function storeEqMemory")]
+        inert_top = JS[JS.index("function setBandEnabled"):JS.index("function captureGlobalEqPayload")]
+        numeric_start = JS.index("function eqNumericEntry")
+        inert_mem = JS[JS.index("function storeEqMemory"):JS.index("const F_MIN")]
+        drag = JS[JS.index("function startEqDrag"):JS.index("function compGroupName")]
+        keydown = JS[JS.index('on("eqBands", "keydown"'):JS.index('on("eqBands", "pointerdown"')]
+        row = JS[JS.index('on("eqBands", "pointerdown"'):JS.index('// EQ graph direct manipulation')]
+        eqscale = JS[JS.index('on("eqScale", "input"'):JS.index('on("eqAdaptive"')]
+        knobs_start = JS.index(
+            'document.querySelectorAll(".eq-knob").forEach((knob) => {',
+            JS.index('on("eqCanvas", "dblclick"'),
+        )
+        knobs = JS[knobs_start:JS.index('// Compressor controls')]
+        numeric = JS[numeric_start:JS.index('document.addEventListener("keydown"', numeric_start)]
+        harness = """
+const elements = new Map();
+function el(id) {
+  if (!elements.has(id)) {
+    elements.set(id, {
+      disabled: false, hidden: false, textContent: "", title: "", tabIndex: 0, value: "", attrs: {},
+      classList: { _set: new Set(), toggle(cls, on) { on ? this._set.add(cls) : this._set.delete(cls); } },
+    });
+  }
+  return elements.get(id);
+}
+function $(id) { return el(id); }
+function setText(node, text) { if (node) node.textContent = text; }
+function setAttr(node, key, value) { if (node) { node.attrs = node.attrs || {}; node.attrs[key] = value; } }
+let lastInput = null;
+function makeInput() {
+  const input = {
+    className: "", value: "", isConnected: true, listeners: {},
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+    focus() {}, select() {}, remove() { this.isConnected = false; },
+  };
+  lastInput = input;
+  return input;
+}
+function makeKnob(key) {
+  return {
+    dataset: { eqknob: key, min: "0", max: "10" }, listeners: {}, attrs: {}, tabIndex: 0, appended: null,
+    style: { getPropertyValue: () => "", setProperty() {} },
+    classList: { _set: new Set(), toggle(cls, on) { on ? this._set.add(cls) : this._set.delete(cls); } },
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+    append(child) { this.appended = child; },
+  };
+}
+const knobEls = [makeKnob("freq"), makeKnob("gain"), makeKnob("q")];
+const document = {
+  querySelector: () => null,
+  querySelectorAll: (sel) => (sel === ".eq-knob" ? knobEls : []),
+  createElement: () => makeInput(),
+};
+let timers = new Map();
+let nextTimer = 1;
+const winListeners = {};
+const window = {
+  setTimeout: (fn) => { const id = nextTimer++; timers.set(id, fn); return id; },
+  clearTimeout: (id) => timers.delete(id),
+  addEventListener: (type, fn) => { (winListeners[type] ||= []).push(fn); },
+};
+function fireTimers() { const fns = [...timers.values()]; timers.clear(); fns.forEach((fn) => fn()); }
+function winFire(type, event) { (winListeners[type] || []).forEach((fn) => fn(event)); }
+const handlers = {};
+function on(id, type, fn) { handlers[id + ":" + type] = fn; }
+function clamp(value, lo, hi) { return Math.min(hi, Math.max(lo, value)); }
+function round1(v) { return Math.round(v * 10) / 10; }
+const F_MIN = 20;
+const F_MAX = 20000;
+const EQ_GAIN_TYPES = new Set(["bell", "bandpass", "highpass", "lowpass", "notch", "flat"]);
+function bandAllowsGain(band) { return EQ_GAIN_TYPES.has(band.type || "bell"); }
+function eqBands() { return state.eq.bands; }
+function currentBand() { return state.eq.bands[state.eq.selected] || null; }
+function selectBand(index) { state.eq.selected = index; }
+function syncBandDom() {}
+function renderEqBands() {}
+function renderEqControls() {}
+function drawEq() {}
+function renderAll() {}
+function toast() {}
+function eqPoint(event) { return { x: event.clientX || 0, y: event.clientY || 0, width: 1000, height: 360 }; }
+function eqHitNode() { return state.eq.selected; }
+function freqFromX(x) { return 20 * Math.pow(1000, x / 1000); }
+function gainFromY(y) { return 18 - (y / 360) * 36; }
+let writes = [];
+let actionQueue = Promise.resolve();
+function action(path, body) {
+  writes.push([path, JSON.parse(JSON.stringify(body))]);
+  const run = actionQueue.then(() => ({}));
+  actionQueue = run.catch(() => {});
+  return run;
+}
+const planBands = [
+  { freq: 100, type: "bell", slope: 24, q: 1.4, gain: 3, enabled: true, solo: false, color: "#111111" },
+  { freq: 1000, type: "bell", slope: 24, q: 1.4, gain: -2, enabled: true, solo: false, color: "#222222" },
+];
+let groupsData = null;
+function groupByName(name) { return groupsData && groupsData[name] ? { name } : null; }
+function groupBus(name) { return (groupsData && groupsData[name]) || {}; }
+function compGroupName() { return state.selectedGroup && groupByName(state.selectedGroup) ? state.selectedGroup : null; }
+const state = {
+  selectedGroup: "A",
+  eqScope: "group",
+  snapshot: { bands: planBands, config: { react_eq_scale: 100, react_eq_adaptive: true } },
+  eq: { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, pendingSave: null, groupEdits: {}, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null, memories: {}, memory: "" },
+};
+function config() { return state.snapshot.config; }
+""" + block_a + inert_top + block_b + inert_mem + drag + keydown + row + eqscale + knobs + numeric + """
+const K0 = eqBandKey(planBands[0]);
+const K1 = eqBandKey(planBands[1]);
+const tick = () => new Promise((r) => setTimeout(r, 0));
+function reset(eqA) {
+  writes = []; timers.clear(); nextTimer = 1;
+  groupsData = {
+    A: { eq: eqA === undefined ? { scale: 50, gains: { [K0]: 6, [K1]: -3 } } : JSON.parse(JSON.stringify(eqA)) },
+    B: { eq: null },
+  };
+  state.selectedGroup = "A";
+  state.eqScope = "group";
+  state.snapshot = { bands: planBands, config: { react_eq_scale: 100, react_eq_adaptive: true } };
+  state.eq = { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, pendingSave: null, groupEdits: {}, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null, memories: {}, memory: "" };
+  actionQueue = Promise.resolve();
+  syncEqFromSnapshot(true);
+}
+async function flush() { fireTimers(); await tick(); }
+const out = {};
+(async () => {
+  // Scope UI matrix in GROUP.
+  reset();
+  out.ui = {
+    power: el("eqPower").disabled, detect: el("eqDetect").disabled,
+    adaptive: el("eqAdaptive").disabled, solo: el("eqSolo").disabled,
+    scale: el("eqScale").disabled,
+    gainAria: knobEls[1].attrs["aria-disabled"], gainTab: knobEls[1].tabIndex,
+    freqAria: knobEls[0].attrs["aria-disabled"], freqTab: knobEls[0].tabIndex,
+    qAria: knobEls[2].attrs["aria-disabled"], qTab: knobEls[2].tabIndex,
+  };
+  // Canvas drag in GROUP: gain moves, freq/Q stay.
+  reset();
+  startEqDrag({ clientX: 100, clientY: 180, button: 0, altKey: false, preventDefault() {} });
+  moveEqDrag({ clientX: 900, clientY: 108, shiftKey: false });
+  out.canvasDrag = { freq: state.eq.bands[0].freq, gain: state.eq.bands[0].gain, q: state.eq.bands[0].q };
+  endEqDrag();
+  await flush();
+  out.canvasWrites = writes;
+  // Alt-drag in GROUP: Q mode forced to gain-only; Q untouched.
+  reset();
+  startEqDrag({ clientX: 100, clientY: 180, button: 0, altKey: true, preventDefault() {} });
+  moveEqDrag({ clientX: 100, clientY: 90, shiftKey: false });
+  out.altDrag = { q: state.eq.bands[0].q, freq: state.eq.bands[0].freq };
+  endEqDrag();
+  await flush();
+  // Click without movement: no edit, no materialization, no write.
+  reset();
+  startEqDrag({ clientX: 100, clientY: 180, button: 0, altKey: false, preventDefault() {} });
+  endEqDrag();
+  await flush();
+  out.clickNoMove = { gain: state.eq.bands[0].gain, writes };
+  reset();
+  knobEls[1].listeners.pointerdown[0]({ target: { closest: () => null }, clientY: 200, preventDefault() {} });
+  winFire("pointerup", {});
+  await flush();
+  out.knobClickNoMove = { gain: state.eq.bands[0].gain, writes };
+  // Canvas wheel (Q) inert in GROUP.
+  reset();
+  eqWheel({ clientX: 0, clientY: 0, deltaY: -120, shiftKey: false, preventDefault() {} });
+  await flush();
+  out.wheel = { q: state.eq.bands[0].q, gain: state.eq.bands[0].gain, writes };
+  // Gain knob wheel live; freq knob wheel inert.
+  reset();
+  knobEls[1].listeners.wheel[0]({ deltaY: -100, preventDefault() {} });
+  await flush();
+  out.gainWheel = { gain: state.eq.bands[0].gain, writes };
+  reset();
+  knobEls[0].listeners.wheel[0]({ deltaY: -100, preventDefault() {} });
+  await flush();
+  out.freqWheel = { freq: state.eq.bands[0].freq, writes };
+  // Q knob pointerdown never starts a drag in GROUP.
+  reset();
+  knobEls[2].listeners.pointerdown[0]({ target: { closest: () => null }, clientY: 100, preventDefault() {} });
+  out.qKnobDrag = state.eq.knobDrag;
+  await flush();
+  out.qKnobWrites = writes;
+  // Gain knob drag (pointerdown/move/up through the real handlers).
+  reset();
+  knobEls[1].listeners.pointerdown[0]({ target: { closest: () => null }, clientY: 200, preventDefault() {} });
+  winFire("pointermove", { clientY: 186, shiftKey: false });
+  out.knobDragGain = state.eq.bands[0].gain;
+  winFire("pointerup", {});
+  await flush();
+  out.knobDragWrites = writes;
+  // Knob double-click: freq inert in GROUP; gain resets to 0 and
+  // that explicit zero persists.
+  reset();
+  knobEls[0].listeners.dblclick[0]({});
+  await flush();
+  out.freqDblclick = { freq: state.eq.bands[0].freq, writes };
+  reset();
+  knobEls[1].listeners.dblclick[0]({ target: { closest: () => null } });
+  await flush();
+  out.gainDblclick = { gain: state.eq.bands[0].gain, writes };
+  // Numeric entry: gain live, freq inert.
+  reset();
+  lastInput = null;
+  eqNumericEntry("gain", knobEls[1]);
+  const numInput = lastInput;
+  numInput.value = "-2.5";
+  numInput.listeners.keydown[0]({ key: "Enter", stopPropagation() {} });
+  await flush();
+  out.numeric = { gain: state.eq.bands[0].gain, writes };
+  reset();
+  lastInput = null;
+  eqNumericEntry("freq", knobEls[0]);
+  await flush();
+  out.numericFreq = { created: lastInput !== null, freq: state.eq.bands[0].freq, writes };
+  // Band-row drag in GROUP: gain only.
+  reset();
+  handlers["eqBands:pointerdown"]({
+    target: { closest: (sel) => (sel === ".eq-band" ? { dataset: { bandIndex: "1" } } : null) },
+    clientX: 0, clientY: 120, preventDefault() {},
+  });
+  winFire("pointermove", { clientX: 500, clientY: 96, shiftKey: false });
+  out.row = { freq: state.eq.bands[1].freq, gain: state.eq.bands[1].gain };
+  winFire("pointerup", {});
+  await flush();
+  out.rowWrites = writes;
+  // Arrow keys: Up edits gain, Right (freq) inert in GROUP.
+  reset();
+  const colEvent = (key) => ({ key, shiftKey: false, target: { closest: () => ({ dataset: { bandIndex: "0" } }) }, preventDefault() {} });
+  handlers["eqBands:keydown"](colEvent("ArrowUp"));
+  out.arrowUpGain = state.eq.bands[0].gain;
+  await flush();
+  out.arrowUpWrites = writes;
+  reset();
+  handlers["eqBands:keydown"](colEvent("ArrowRight"));
+  await flush();
+  out.arrowRight = { freq: state.eq.bands[0].freq, writes };
+  // Scale slider: input updates live, change schedules GROUP scale 0.
+  reset();
+  el("eqScale").value = "120";
+  handlers["eqScale:input"]();
+  out.scaleInput = state.eq.scale;
+  el("eqScale").value = "0";
+  handlers["eqScale:change"]();
+  await flush();
+  out.scaleWrites = writes;
+  // Global-only functions inert in GROUP: enable/type/slope,
+  // add/remove bands, A/B store+recall mutate nothing, write nothing.
+  reset();
+  const beforeBands = JSON.parse(JSON.stringify(state.eq.bands));
+  setBandEnabled(0, false);
+  cycleBandType(0);
+  cycleBandSlope(0);
+  addBand(5000);
+  setBandCount(3);
+  storeEqMemory("A");
+  recallEqMemory("A");
+  await flush();
+  out.inert = {
+    bandsUnchanged: JSON.stringify(state.eq.bands) === JSON.stringify(beforeBands),
+    memories: state.eq.memories,
+    writes,
+  };
+  // GLOBAL sanity: the same canvas drag still moves freq+gain and
+  // schedules the global path.
+  reset();
+  state.eqScope = "global";
+  syncEqFromSnapshot(true);
+  startEqDrag({ clientX: 100, clientY: 180, button: 0, altKey: false, preventDefault() {} });
+  moveEqDrag({ clientX: 900, clientY: 108, shiftKey: false });
+  out.globalDrag = { freq: state.eq.bands[0].freq, gain: state.eq.bands[0].gain };
+  endEqDrag();
+  await flush();
+  out.globalDragWrites = writes.map((w) => w[0]);
+  console.log(JSON.stringify(out));
+})();
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "eqentrypoints.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True, timeout=30
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        k0 = "f100.00|bell|24|1.40"
+        k1 = "f1000.00|bell|24|1.40"
+        # Scope UI: global-only disabled, scale+gain knob enabled.
+        self.assertEqual(
+            out["ui"],
+            {
+                "power": True, "detect": True, "adaptive": True, "solo": True,
+                "scale": False, "gainAria": "false", "gainTab": 0,
+                "freqAria": "true", "freqTab": -1, "qAria": "true", "qTab": -1,
+            },
+        )
+        # Canvas drag: gain only, persisted to the captured group.
+        self.assertEqual(out["canvasDrag"], {"freq": 100, "gain": 13.2, "q": 1.4})
+        self.assertEqual(
+            out["canvasWrites"],
+            [["/api/mix", {"groups": {"A": {"eq": {"scale": 50, "gains": {k0: 13.2, k1: -3}}}}}]],
+        )
+        self.assertEqual(out["altDrag"], {"q": 1.4, "freq": 100})
+        self.assertEqual(out["clickNoMove"], {"gain": 6, "writes": []})
+        self.assertEqual(out["knobClickNoMove"], {"gain": 6, "writes": []})
+        # Canvas wheel inert; gain knob wheel live; freq knob inert.
+        self.assertEqual(out["wheel"], {"q": 1.4, "gain": 6, "writes": []})
+        self.assertEqual(out["gainWheel"]["gain"], 6.5)
+        self.assertEqual(
+            out["gainWheel"]["writes"][0][1]["groups"]["A"]["eq"]["gains"],
+            {k0: 6.5, k1: -3},
+        )
+        self.assertEqual(out["freqWheel"], {"freq": 100, "writes": []})
+        self.assertIsNone(out["qKnobDrag"])
+        self.assertEqual(out["qKnobWrites"], [])
+        # Gain knob drag and numeric entry persist the base gain.
+        self.assertEqual(out["knobDragGain"], 9.6)
+        self.assertEqual(
+            out["knobDragWrites"][0][1]["groups"]["A"]["eq"]["gains"],
+            {k0: 9.6, k1: -3},
+        )
+        self.assertEqual(out["numeric"]["gain"], -2.5)
+        self.assertEqual(
+            out["numeric"]["writes"][0][1]["groups"]["A"]["eq"]["gains"],
+            {k0: -2.5, k1: -3},
+        )
+        self.assertEqual(out["numericFreq"], {"created": False, "freq": 100, "writes": []})
+        self.assertEqual(out["freqDblclick"], {"freq": 100, "writes": []})
+        self.assertEqual(out["gainDblclick"]["gain"], 0)
+        self.assertEqual(
+            out["gainDblclick"]["writes"][0][1]["groups"]["A"]["eq"]["gains"],
+            {k0: 0, k1: -3},
+        )
+        # Band->lamp assignments have no entry point in the EQ module
+        # (read-only display); nothing can mutate band.lamp in GROUP.
+        self.assertNotIn(".lamp =", JS)
+        self.assertNotIn(".lamp=", JS)
+        # Row drag and arrows: gain paths live, freq inert.
+        self.assertEqual(out["row"], {"freq": 1000, "gain": -1})
+        self.assertEqual(
+            out["rowWrites"][0][1]["groups"]["A"]["eq"]["gains"],
+            {k0: 6, k1: -1},
+        )
+        self.assertEqual(out["arrowUpGain"], 6.5)
+        self.assertEqual(
+            out["arrowUpWrites"][0][1]["groups"]["A"]["eq"]["gains"],
+            {k0: 6.5, k1: -3},
+        )
+        self.assertEqual(out["arrowRight"], {"freq": 100, "writes": []})
+        # Scale slider live in GROUP down to scale 0, no band entries
+        # beyond the stored overrides.
+        self.assertEqual(out["scaleInput"], 120)
+        self.assertEqual(
+            out["scaleWrites"][0][1]["groups"]["A"]["eq"],
+            {"scale": 0, "gains": {k0: 6, k1: -3}},
+        )
+        # Global-only functions mutate nothing and write nothing.
+        self.assertTrue(out["inert"]["bandsUnchanged"])
+        self.assertEqual(out["inert"]["memories"], {})
+        self.assertEqual(out["inert"]["writes"], [])
+        # GLOBAL drag unchanged: freq moves and the global path writes.
+        self.assertGreater(out["globalDrag"]["freq"], 100)
+        self.assertEqual(out["globalDrag"]["gain"], 10.2)
+        self.assertEqual(out["globalDragWrites"], ["/api/config"])
 
     def test_bypass_keeps_the_band_plan(self):
         self.assertIn("react_eq_enabled", JS)

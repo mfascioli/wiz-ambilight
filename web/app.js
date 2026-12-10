@@ -117,6 +117,7 @@
       adaptive: true,
       pending: false,
       pendingSave: null,
+      groupEdits: {},
       scheduled: 0,
       dragging: null,
       rowDrag: null,
@@ -2083,10 +2084,10 @@
   // Stage 6.2c.1/.2: EQ scope + the centralized selection setter (R7).
   // The working copy derives its effective values immediately (6.2c.2):
   // shared geometry from the normalized snapshot plan, gains/scale from
-  // the selected group's sparse override when present. Editing stays
-  // locked in GROUP scope until 6.2c.4 enables it; 6.2c.3 lands only
-  // the captured persistence machinery below, so every EQ editing path
-  // still refuses to mutate while GROUP is selected.
+  // the selected group's sparse override when present. Since 6.2c.4,
+  // GROUP scope edits per-band gains and the group scale only;
+  // eqLocked() guards every global-only control (power, geometry,
+  // topology, detection, adaptive Q, solo, A/B) at its entry point.
   function eqLocked() {
     return state.eqScope === "group";
   }
@@ -2180,15 +2181,17 @@
       groupButton.classList.toggle("on", groupMode);
       setAttr(groupButton, "aria-pressed", String(groupMode));
       groupButton.title = name
-        ? `Group ${name} — EQ scope is read-only in this stage`
+        ? `Group ${name} — gains and scale only`
         : "Select a group first";
     }
     const label = $("eqScopeState");
     if (label) {
-      setText(label, groupMode ? `GROUP · READ-ONLY` : "GLOBAL");
+      setText(label, groupMode ? `GROUP · GAINS + SCALE` : "GLOBAL");
     }
     $("eqDevice")?.classList.toggle("group-scope", groupMode);
-    for (const id of ["eqPower", "eqDetect", "eqScale", "eqAdaptive", "eqSolo"]) {
+    // Global-only controls stay disabled in GROUP; the scale slider
+    // and the gain knob remain enabled (6.2c.4).
+    for (const id of ["eqPower", "eqDetect", "eqAdaptive", "eqSolo"]) {
       const control = $(id);
       if (control) control.disabled = groupMode;
     }
@@ -2196,8 +2199,9 @@
       button.disabled = groupMode;
     });
     document.querySelectorAll(".eq-knob").forEach((knob) => {
-      setAttr(knob, "aria-disabled", String(groupMode));
-      knob.tabIndex = groupMode ? -1 : 0;
+      const locked = groupMode && knob.dataset.eqknob !== "gain";
+      setAttr(knob, "aria-disabled", String(locked));
+      knob.tabIndex = locked ? -1 : 0;
     });
   }
 
@@ -2351,7 +2355,7 @@
       const key = knob.dataset.eqknob;
       const min = Number(knob.dataset.min);
       const max = Number(knob.dataset.max);
-      const disabled = false;
+      const disabled = eqLocked() && key !== "gain";
       knob.classList.toggle("disabled", disabled);
       const raw = Number(band[key]);
       const value = Number.isFinite(raw) ? raw : min;
@@ -2465,22 +2469,45 @@
     };
   }
 
+  // Explicit GROUP gain edits, per group: canonical key (from the
+  // normalized snapshot plan band at this index) -> last base gain
+  // edited there. Capture unions these with the stored overrides;
+  // untouched bands never materialize (§4).
+  function noteGroupEqGainEdit(index) {
+    if (state.eqScope !== "group") return;
+    const name = compGroupName();
+    const planBand = state.snapshot?.bands?.[index];
+    const working = state.eq.bands[index];
+    if (!name || !planBand || !working) return;
+    if (!state.eq.groupEdits) state.eq.groupEdits = {};
+    const edits = state.eq.groupEdits[name] || (state.eq.groupEdits[name] = {});
+    edits[eqBandKey(planBand)] = Number(working.gain) || 0;
+  }
+
   function captureGroupEqPayload(name) {
-    // Sparse by design: only bands with an explicit stored override
-    // carry a key. Keys come only from the normalized snapshot plan;
-    // values are read positionally from the effective working copy,
-    // which the derivation keeps in plan order — never keyed from
-    // mutable working-copy geometry.
+    // Sparse candidates (§4): every stored override key plus every
+    // key explicitly edited in GROUP. Values come from the working
+    // copy where the band is in the plan (kept in plan order by the
+    // derivation), recorded edit values win for edited keys, and
+    // stored values stand for keys outside the plan. Nothing is
+    // filtered here: persistEq applies the single authoritative
+    // §4.5 pruning against the resulting normalized plan at build.
     const existing = groupBus(name).eq || null;
     const existingGains = existing?.gains || {};
+    const edited = state.eq.groupEdits?.[name] || {};
     const gains = {};
+    for (const [key, value] of Object.entries(existingGains)) {
+      gains[key] = Number(value);
+    }
     (state.snapshot?.bands || []).forEach((band, index) => {
       const key = eqBandKey(band);
-      if (Object.prototype.hasOwnProperty.call(existingGains, key)) {
-        const working = state.eq.bands[index];
-        gains[key] = working ? Number(working.gain) || 0 : Number(existingGains[key]);
-      }
+      if (!Object.prototype.hasOwnProperty.call(gains, key)) return;
+      const working = state.eq.bands[index];
+      if (working) gains[key] = Number(working.gain) || 0;
     });
+    for (const [key, value] of Object.entries(edited)) {
+      gains[key] = Number(value) || 0;
+    }
     return { scale: clamp(Number(state.eq.scale) || 0, 0, 200), gains };
   }
 
@@ -2505,9 +2532,9 @@
   }
 
   function scheduleEqSave(delay = 380) {
-    // Persistence machinery for both scopes. The editing entry points
-    // above guard themselves with eqLocked() (GROUP stays read-only
-    // until 6.2c.4), so nothing here can schedule from the UI in GROUP.
+    // Persistence machinery for both scopes. Global-only entry points
+    // guard themselves with eqLocked(); the gain/scale entry points
+    // are enabled in GROUP since 6.2c.4 and legitimately schedule.
     const captured = captureEqSave();
     if (!captured) return;
     // Same target: coalesce into the pending debounce. Different
@@ -2531,7 +2558,9 @@
       // after every write queued ahead of this one has resolved — a
       // pending or in-flight GLOBAL geometry save included — so the
       // keys below always come from that resulting plan, never from
-      // mutable working-copy geometry. The write itself then rides
+      // mutable working-copy geometry. This filter is the single
+      // authoritative §4.5 pruning point: keys outside the resulting
+      // plan drop here and only here. The write itself then rides
       // the same actionQueue behind anything enqueued meanwhile.
       let queue;
       do {
@@ -2858,7 +2887,6 @@
   }
 
   function startEqDrag(event) {
-    if (eqLocked()) return;
     const point = eqPoint(event);
     const index = eqHitNode(point.x, point.y);
     if (index < 0) return;
@@ -2866,7 +2894,8 @@
     const band = eqBands()[index];
     state.eq.dragging = {
       index,
-      mode: event.altKey || event.button === 2 ? "q" : "xy",
+      // GROUP scope drags gain only: Q (Alt/right) stays inert there.
+      mode: !eqLocked() && (event.altKey || event.button === 2) ? "q" : "xy",
       startX: point.x,
       startY: point.y,
       startFreq: band.freq,
@@ -2886,11 +2915,15 @@
     const point = eqPoint(event);
     const fine = event.shiftKey ? 0.2 : 1;
     if (drag.mode === "q") {
-      band.q = clamp(drag.startQ * Math.pow(2, (-(point.y - drag.startY) / 90) * fine), 0.1, 18);
+      if (!eqLocked()) {
+        band.q = clamp(drag.startQ * Math.pow(2, (-(point.y - drag.startY) / 90) * fine), 0.1, 18);
+      }
     } else {
-      const targetFreq = freqFromX(point.x, drag.width);
-      const ratio = targetFreq / clamp(drag.startFreq, F_MIN, F_MAX);
-      band.freq = clamp(drag.startFreq * Math.pow(ratio, fine), F_MIN, F_MAX);
+      if (!eqLocked()) {
+        const targetFreq = freqFromX(point.x, drag.width);
+        const ratio = targetFreq / clamp(drag.startFreq, F_MIN, F_MAX);
+        band.freq = clamp(drag.startFreq * Math.pow(ratio, fine), F_MIN, F_MAX);
+      }
       if (bandAllowsGain(band)) {
         const targetGain = gainFromY(point.y, drag.height);
         band.gain = clamp(round1(drag.startGain + (targetGain - gainFromY(drag.startY, drag.height)) * fine), -18, 18);
@@ -2902,8 +2935,20 @@
   }
 
   function endEqDrag() {
-    if (!state.eq.dragging) return;
+    const drag = state.eq.dragging;
+    if (!drag) return;
     state.eq.dragging = null;
+    const band = eqBands()[drag.index];
+    if (!band) return;
+    const gainChanged = (Number(band.gain) || 0) !== (Number(drag.startGain) || 0);
+    const changed =
+      gainChanged ||
+      Number(band.freq) !== Number(drag.startFreq) ||
+      Number(band.q) !== Number(drag.startQ);
+    if (!changed) return;
+    if (gainChanged && drag.mode !== "q" && bandAllowsGain(band)) {
+      noteGroupEqGainEdit(drag.index);
+    }
     scheduleEqSave();
   }
 
@@ -4252,13 +4297,11 @@
       patchConfig({ react_active_bands: $("eqDetect").checked });
     });
     on("eqScale", "input", () => {
-      if (eqLocked()) return;
       state.eq.scale = Number($("eqScale").value);
       setText($("eqScaleOut"), `${Math.round(state.eq.scale)}%`);
       drawEq();
     });
     on("eqScale", "change", () => {
-      if (eqLocked()) return;
       state.eq.scale = Number($("eqScale").value);
       scheduleEqSave(60);
     });
@@ -4316,9 +4359,10 @@
         setBandEnabled(index, band.enabled === false);
         return;
       }
-      if (eqLocked()) return;
       const fine = event.shiftKey ? 0.2 : 1;
       if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        // Frequency is global geometry: inert in GROUP scope.
+        if (eqLocked()) return;
         event.preventDefault();
         band.freq = clamp(band.freq * Math.pow(2, (event.key === "ArrowRight" ? 0.12 : -0.12) * fine), F_MIN, F_MAX);
       } else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && bandAllowsGain(band)) {
@@ -4330,13 +4374,13 @@
       syncBandDom(index);
       renderEqControls();
       drawEq();
+      noteGroupEqGainEdit(index);
       scheduleEqSave();
     });
 
     on("eqBands", "pointerdown", (event) => {
       const column = event.target.closest(".eq-band");
       if (!column || event.target.closest("button")) return;
-      if (eqLocked()) return;
       const index = Number(column.dataset.bandIndex);
       selectBand(index);
       const band = eqBands()[index];
@@ -4349,7 +4393,9 @@
       const band = eqBands()[rowDrag.index];
       if (!band) return;
       const fine = event.shiftKey ? 0.2 : 1;
-      band.freq = clamp(rowDrag.freq * Math.pow(2, ((event.clientX - rowDrag.startX) / 100) * fine), F_MIN, F_MAX);
+      if (!eqLocked()) {
+        band.freq = clamp(rowDrag.freq * Math.pow(2, ((event.clientX - rowDrag.startX) / 100) * fine), F_MIN, F_MAX);
+      }
       if (bandAllowsGain(band)) {
         band.gain = clamp(round1(rowDrag.gain + ((rowDrag.startY - event.clientY) / 12) * fine), -18, 18);
       }
@@ -4358,8 +4404,15 @@
       drawEq();
     });
     window.addEventListener("pointerup", () => {
-      if (!state.eq.rowDrag) return;
+      const rowDrag = state.eq.rowDrag;
+      if (!rowDrag) return;
       state.eq.rowDrag = null;
+      const band = eqBands()[rowDrag.index];
+      if (!band) return;
+      const gainChanged = (Number(band.gain) || 0) !== (Number(rowDrag.gain) || 0);
+      const freqChanged = Number(band.freq) !== Number(rowDrag.freq);
+      if (!gainChanged && !freqChanged) return;
+      if (gainChanged) noteGroupEqGainEdit(rowDrag.index);
       scheduleEqSave();
     });
 
@@ -4386,15 +4439,16 @@
     document.querySelectorAll(".eq-knob").forEach((knob) => {
       knob.addEventListener("pointerdown", (event) => {
         if (event.target.closest("output")) return;
-        if (eqLocked()) return;
         const band = currentBand();
         if (!band) return;
         const key = knob.dataset.eqknob;
+        // GROUP scope: only the gain knob is live.
+        if (eqLocked() && key !== "gain") return;
         state.eq.knobDrag = { key, startY: event.clientY, value: Number(band[key]) || 0 };
         event.preventDefault();
       });
       knob.addEventListener("dblclick", (event) => {
-        if (eqLocked()) return;
+        if (eqLocked() && knob.dataset.eqknob !== "gain") return;
         if (event.target.closest("output")) {
           eqNumericEntry(knob.dataset.eqknob, knob);
           return;
@@ -4406,13 +4460,14 @@
         syncBandDom(state.eq.selected);
         renderEqControls();
         drawEq();
+        if (key === "gain") noteGroupEqGainEdit(state.eq.selected);
         scheduleEqSave();
       });
       knob.addEventListener("wheel", (event) => {
-        if (eqLocked()) return;
         const band = currentBand();
         if (!band) return;
         const key = knob.dataset.eqknob;
+        if (eqLocked() && key !== "gain") return;
         event.preventDefault();
         const dir = event.deltaY < 0 ? 1 : -1;
         if (key === "freq") band.freq = clamp(band.freq * Math.pow(2, dir * 0.08), F_MIN, F_MAX);
@@ -4421,12 +4476,14 @@
         syncBandDom(state.eq.selected);
         renderEqControls();
         drawEq();
+        if (key === "gain") noteGroupEqGainEdit(state.eq.selected);
         scheduleEqSave(260);
       }, { passive: false });
     });
     window.addEventListener("pointermove", (event) => {
       const drag = state.eq.knobDrag;
       if (!drag) return;
+      if (eqLocked() && drag.key !== "gain") return;
       const band = currentBand();
       if (!band) return;
       const fine = event.shiftKey ? 0.2 : 1;
@@ -4439,8 +4496,13 @@
       drawEq();
     });
     window.addEventListener("pointerup", () => {
-      if (!state.eq.knobDrag) return;
+      const drag = state.eq.knobDrag;
+      if (!drag) return;
       state.eq.knobDrag = null;
+      const band = currentBand();
+      if (!band) return;
+      if ((Number(band[drag.key]) || 0) === (Number(drag.value) || 0)) return;
+      if (drag.key === "gain") noteGroupEqGainEdit(state.eq.selected);
       scheduleEqSave();
     });
 
@@ -4516,7 +4578,8 @@
   }
 
   function eqNumericEntry(key, anchor) {
-    if (eqLocked()) return;
+    // GROUP scope: numeric entry stays live for gain only.
+    if (eqLocked() && key !== "gain") return;
     const band = currentBand();
     if (!band) return;
     const input = document.createElement("input");
@@ -4538,6 +4601,7 @@
           syncBandDom(state.eq.selected);
           renderEqControls();
           drawEq();
+          if (key === "gain") noteGroupEqGainEdit(state.eq.selected);
           scheduleEqSave();
         }
       }
