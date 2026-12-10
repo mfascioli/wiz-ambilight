@@ -152,6 +152,10 @@ saved `{hex, brightness}` pairs live in the Color Shaper palette.
 ### Session
 
 The session board is **scenes × groups × bulbs**, drawn like a DAW clip grid.
+Above it, one scene card per stored scene acts as a shortcut — launch on all
+groups or delete, with its playing/partial state in words — while the board
+below remains the canonical granular surface (per-group and per-bulb launches
+and releases; there is no per-scene stop).
 Each row is a scene, each group is a column head, and each cell is the clip for
 one bulb in that group. A cell launches the scene into that bulb only; the group
 head launches it across the group. The indicators come from `mix.json` after

@@ -532,6 +532,7 @@
     renderDevicesTab();
     renderControl();
     renderSessionBoard();
+    renderSceneCards();
     renderSource();
     renderTrackPopover();
     renderGroupBus();
@@ -1264,6 +1265,60 @@
 
   function trackPlayingFor(scene) {
     return tracks().some((track) => trackPlaying(track.ip, scene));
+  }
+
+  // Pure card-state derivation, aligned with the Now scene tiles
+  // (renderNowScenes): a scene reads Playing when any group runs it
+  // fully ("all") — a single-group hold is Playing, never Not playing.
+  // `playingFor` is the same holds seen through trackPlayingFor; live,
+  // "all" cannot arise without it (groupClipState reads the same
+  // trackClip holds), so requiring both signals only guards a snapshot
+  // whose tracks and groups disagree, which then reads conservatively.
+  function deriveSceneCardState(scene, states, playingFor) {
+    const anyAll = states.includes("all");
+    const anySome = states.includes("some");
+    const playing = Boolean(playingFor) && anyAll;
+    const word = playing ? "Playing" : anySome ? "Partial" : "Not playing";
+    return { word, playing, anyAll, anySome };
+  }
+
+  // R3: one card per stored scene above the canonical board — a shortcut
+  // to launch/delete, never a second board. There is deliberately no
+  // per-scene stop: Stop all stays in the head and the board keeps the
+  // per-group and per-bulb releases. Key first, like renderChannels, so a
+  // poll with unchanged holds never rebuilds the strip.
+  function renderSceneCards() {
+    const host = $("sceneCards");
+    if (!host) return;
+    const scenes = sceneEntries();
+    const list = boardGroups();
+    const derived = scenes.map((scene) => {
+      const states = list.map((group) => groupClipState(group, scene));
+      const onGroups = list.filter((group, index) => states[index] !== "none").map((group) => group.name);
+      const cardState = deriveSceneCardState(scene, states, trackPlayingFor(scene));
+      return { scene, word: cardState.word, onGroups, playing: cardState.playing };
+    });
+    const sig = JSON.stringify([
+      scenes.map((scene) => scene.name),
+      derived.map((entry) => [entry.word, entry.onGroups]),
+      clipName(),
+    ]);
+    if (sameRender(host, sig)) return;
+    const html = derived.length
+      ? derived.map(({ scene, word, onGroups, playing }) => {
+          const scopeText = onGroups.length ? `on: ${onGroups.join(", ")}` : "on: —";
+          const scopeWords = onGroups.length ? `, on ${onGroups.join(", ")}` : "";
+          return `<article class="scene-card${playing ? " playing" : word === "Partial" ? " partial" : ""}">
+            <div class="scene-card-head"><b title="${esc(scene.name)}">${esc(scene.name)}</b><span class="scene-card-word">${esc(word)}</span></div>
+            <span class="scene-card-scope" title="${esc(scopeText)}">${esc(scopeText)}</span>
+            <div class="scene-card-actions">
+              <button type="button" class="scene-card-play" data-scene-apply="${esc(scene.name)}" data-scene-target="all" aria-pressed="${playing}" aria-label="Play ${esc(scene.name)} on all groups, ${esc(word.toLowerCase())}${esc(scopeWords)}">Play</button>
+              <button type="button" class="scene-card-delete" data-scene-delete="${esc(scene.name)}" aria-label="Delete ${esc(scene.name)}, ${esc(word.toLowerCase())}${esc(scopeWords)}">Delete</button>
+            </div>
+          </article>`;
+        }).join("")
+      : '<div class="empty">No scenes stored — <b>Capture scene</b> to fill the board.</div>';
+    mountHTML(host, html, sig);
   }
 
   function syncBoardColors(board) {
@@ -4678,6 +4733,13 @@
       if (event.key === "Enter") saveScene();
     });
     on("stopScenes", "click", () => stopClips("all"));
+    on("sceneCards", "click", (event) => {
+      const remove = event.target.closest("[data-scene-delete]");
+      if (remove) return deleteScene(remove.dataset.sceneDelete);
+      const clip = event.target.closest("[data-scene-apply]");
+      if (clip) return applyScene(clip.dataset.sceneApply, clip.dataset.sceneTarget || "all");
+      return undefined;
+    });
     on("sceneBoard", "click", (event) => {
       const stop = event.target.closest("[data-stop-target]");
       if (stop) return stopClips(stop.dataset.stopTarget);

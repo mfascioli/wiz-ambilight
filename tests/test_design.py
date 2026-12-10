@@ -335,6 +335,47 @@ class ShellTests(unittest.TestCase):
                 self.assertIn(token, board)
         self.assertIn("scenes × groups × tracks", HTML)
 
+    def test_scene_cards_strip_sits_above_the_canonical_board(self):
+        # R3: one shortcut card per scene above the board; the board keeps
+        # every granular launch/stop, and no per-scene stop is invented.
+        self.assertIn('id="sceneCards"', HTML)
+        self.assertLess(HTML.index('id="sceneCards"'), HTML.index('id="sceneBoard"'))
+        self.assertIn("function renderSceneCards", JS)
+        self.assertIn("renderSceneCards();", JS)
+        cards = JS[JS.index("function renderSceneCards"):JS.index("function syncBoardColors")]
+        # Key first, like renderChannels: signature before any HTML.
+        self.assertLess(cards.index("const sig ="), cards.index("const html ="))
+        self.assertIn("sameRender(host, sig)", cards)
+        self.assertIn("groupClipState(group, scene)", cards)
+        self.assertIn("deriveSceneCardState(scene, states, trackPlayingFor(scene))", cards)
+        self.assertIn("clipName()", cards)
+        derive = JS[JS.index("function deriveSceneCardState"):JS.index("function renderSceneCards")]
+        for word in ('"Playing"', '"Partial"', '"Not playing"'):
+            with self.subTest(word=word):
+                self.assertIn(word, derive)
+        self.assertIn('data-scene-apply="${esc(scene.name)}"', cards)
+        self.assertIn('data-scene-target="all"', cards)
+        self.assertIn('data-scene-delete="${esc(scene.name)}"', cards)
+        self.assertIn('aria-pressed="${playing}"', cards)
+        self.assertNotIn("data-stop-target", cards)
+        self.assertNotIn("stopClips", cards)
+        # Delegation reuses the board setters; no per-card listeners.
+        self.assertIn('on("sceneCards", "click"', JS)
+        bind = JS[JS.index('on("sceneCards", "click"'):JS.index('on("sceneBoard", "click"')]
+        self.assertIn("deleteScene(remove.dataset.sceneDelete)", bind)
+        self.assertIn("applyScene(clip.dataset.sceneApply", bind)
+        # The strip scrolls internally; both actions keep a 44px target.
+        self.assertIn(".scene-cards {", CSS)
+        self.assertIn("overflow-x: auto", CSS)
+        self.assertIn(".scene-card-play {\n  flex: 1; min-height: 44px;", CSS)
+        self.assertIn(".scene-card-delete {\n  min-height: 44px;", CSS)
+        # Cards stretch over the strip instead of leaving the right side
+        # empty, and Delete carries the same pill surface as Play.
+        self.assertIn(".scene-card {\n  flex: 1 0 248px;", CSS)
+        delete_rule = CSS[CSS.index(".scene-card-delete {"):CSS.index(".scene-card-delete:hover")]
+        self.assertIn("background: rgba(255,255,255,.10)", delete_rule)
+        self.assertIn("border: 1px solid var(--line-2)", delete_rule)
+
     def test_device_rack_is_eq_comp_mapper_in_order(self):
         order = [
             HTML.index('id="eqDevice"'),
@@ -658,6 +699,57 @@ class SessionClipTests(unittest.TestCase):
         self.assertIn("label === scene.name", JS)
         self.assertIn('clipState === "some"', JS)
         self.assertIn(".clip.group-clip.partial", CSS)
+
+    def test_scene_card_state_derivation_matches_now_tiles(self):
+        # Behavioural: run the real deriveSceneCardState from app.js under
+        # Node. Playing follows the Now tiles (any group fully playing),
+        # so a single-group hold can never read Not playing with an
+        # "on: <group>" scope. The decoupled case (playingFor false with
+        # a group "all") cannot arise live — groupClipState reads the
+        # same trackClip holds trackPlayingFor sees — and reads
+        # conservatively as Not playing because the function requires
+        # both signals.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        start = JS.index("function deriveSceneCardState")
+        end = JS.index("function renderSceneCards")
+        block = JS[start:end]
+        harness = block + """
+const scene = { name: "X" };
+const cases = {
+  singleAll: deriveSceneCardState(scene, ["all", "none", "none"], true),
+  allAll: deriveSceneCardState(scene, ["all", "all", "all"], true),
+  someGroup: deriveSceneCardState(scene, ["some", "none"], true),
+  none: deriveSceneCardState(scene, ["none", "none"], false),
+  allNoTrack: deriveSceneCardState(scene, ["all", "none"], false),
+  allPlusSome: deriveSceneCardState(scene, ["all", "some"], true),
+  someNoTrack: deriveSceneCardState(scene, ["some"], false),
+  empty: deriveSceneCardState(scene, [], false),
+};
+console.log(JSON.stringify(cases));
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "scenecard.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True,
+                encoding="utf-8", timeout=30,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["singleAll"], {"word": "Playing", "playing": True, "anyAll": True, "anySome": False})
+        self.assertEqual(out["allAll"]["word"], "Playing")
+        self.assertTrue(out["allAll"]["playing"])
+        self.assertEqual(out["someGroup"], {"word": "Partial", "playing": False, "anyAll": False, "anySome": True})
+        self.assertEqual(out["none"], {"word": "Not playing", "playing": False, "anyAll": False, "anySome": False})
+        self.assertEqual(out["allNoTrack"]["word"], "Not playing")
+        self.assertFalse(out["allNoTrack"]["playing"])
+        self.assertTrue(out["allNoTrack"]["anyAll"])
+        # Playing outranks Partial, as on the Now tiles.
+        self.assertEqual(out["allPlusSome"]["word"], "Playing")
+        self.assertEqual(out["someNoTrack"]["word"], "Partial")
+        self.assertEqual(out["empty"]["word"], "Not playing")
 
     def test_actions_are_queued_and_optimistic(self):
         self.assertIn("let actionQueue = Promise.resolve()", JS)
