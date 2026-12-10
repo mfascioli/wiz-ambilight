@@ -1352,6 +1352,22 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
 .input-foot { display: flex; gap: 10px; height: 13px; padding-top: 3px; border-top: 1px solid #1c1c1e; font: 6.5px/1 var(--mono); color: var(--dim); }
 .master { flex: 0 0 96px; width: 96px; margin-left: auto; border-left: 1px solid var(--line); }
 
+/* R5: inside the Mixer view the strips grow to fill the channel list
+   (the 84/96px bases above remain the floor before horizontal scroll),
+   the zone reads on two lines at 10px, and the analyser keeps a wide,
+   legible card. Master stays pinned right via its margin-left:auto. */
+#view-mixer .channel { flex: 1 0 104px; width: auto; }
+#view-mixer .channel.group { flex: 1 0 112px; }
+#view-mixer .channel.group.collapsed { flex: 0 0 88px; }
+#view-mixer .ch-name { font-size: 11px; }
+#view-mixer .ch-zone { font-size: 10px; letter-spacing: .04em; overflow: visible; }
+#view-mixer .ch-zone-a, #view-mixer .ch-zone-b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#view-mixer .input-block { flex: 1 1 320px; min-width: 320px; }
+#view-mixer .input-stats { font-size: 11px; }
+#view-mixer .input-foot { font-size: 11px; height: auto; min-height: 20px; }
+#view-mixer .spec-bar span { font-size: 10px; }
+#view-mixer .master { flex: 0 0 112px; width: 112px; }
+
 /* -------------------------------------------------------------- responsive */
 @media (max-width: 1600px) {
   .now-main { grid-template-columns: minmax(0, 1fr); }

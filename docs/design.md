@@ -311,9 +311,11 @@ track popover, which the browser and the session board select.
 
 The footer is the mixer: one channel per group, then one per bulb child, then
 the master pinned to the right. A channel has a colour dot, name, power, its
-zone/IP line, a fader beside a level meter, the value and its buttons. Strips
-stay narrow so a few bulbs do not spread across the footer: `84px` per bulb,
-`96px` per group and for the master.
+zone/IP line, a fader beside a level meter, the value and its buttons. Inside
+the Mixer view the strips grow to fill the channel list (floors of `104px`
+per bulb and `112px` per group before horizontal scroll) with the zone on
+two lines, and the panel head carries a display-only summary — master gain
+in words (`Muted` when muted) plus the clips currently holding.
 Group gain multiplies track output in the running Sync; the panel writes it only
 to `groups[name].gain` in `mix.json`. With Sync stopped the value is stored and
 will apply when Sync resumes; the panel does not send per-lamp brightness

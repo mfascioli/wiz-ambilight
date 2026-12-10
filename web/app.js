@@ -1836,11 +1836,11 @@
     const host = $("nowMixer");
     if (!host) return;
     const list = groups();
-    const key = JSON.stringify(list.map((g) => [g.name, Math.round(g.gain * 100), g.mute, state.selectedGroup === g.name]));
+    const key = JSON.stringify(list.map((g) => [g.name, Math.round(g.gain * 100), g.mute, g.solo, state.selectedGroup === g.name]));
     const html = list.length
       ? list.map((g) => {
           const level = Math.round(g.gain * 100);
-          return `<button type="button" class="now-mixrow${g.mute ? " mutedrow" : ""}" data-now-goto="mixer" data-now-mixgroup="${esc(g.name)}" aria-label="${esc(g.name)} level ${level}%${g.mute ? ", muted" : ""}"><span>${esc(g.name)}</span><span class="bar"><i data-now-mixlevel="${level}"></i></span><output>${g.mute ? "Muted" : `${level}%`}</output></button>`;
+          return `<button type="button" class="now-mixrow${g.mute ? " mutedrow" : ""}" data-now-goto="mixer" data-now-mixgroup="${esc(g.name)}" aria-label="${esc(g.name)} level ${level}%${g.mute ? ", muted" : g.solo ? ", solo" : ""}"><span>${esc(g.name)}</span><span class="bar"><i data-now-mixlevel="${level}"></i></span><output>${g.mute ? "Muted" : `${level}%`}</output></button>`;
         }).join("")
       : '<div class="empty">No groups yet.</div>';
     if (mountHTML(host, html, key)) {
@@ -2200,13 +2200,14 @@
     channel.className = "channel child" + (light.ip === state.selectedIp ? " selected" : "") + (light.enabled ? "" : " off");
     channel.dataset.ip = light.ip;
     channel.tabIndex = 0;
+    const zoneTitle = `${group ? `${group.name} · ` : ""}${light.zone || "auto"} · ${light.ip}`;
     channel.innerHTML = `
       <div class="ch-head">
         <span class="ch-dot" data-c="${colorOf(light)}"></span>
-        <span class="ch-name">${esc(light.name || light.ip)}</span>
+        <span class="ch-name" title="${esc(light.name || light.ip)}">${esc(light.name || light.ip)}</span>
         <button class="power ${light.state ? "on" : ""}" data-power-ip="${esc(light.ip)}" aria-label="Power ${esc(light.name || light.ip)}" aria-pressed="${Boolean(light.state)}"><i></i></button>
       </div>
-      <div class="ch-zone">${group ? `${esc(group.name)} · ` : ""}${esc(light.zone || "auto")} · ${esc(light.ip)}</div>
+      <div class="ch-zone"><span class="ch-zone-a" title="${esc(zoneTitle)}">${esc(group ? group.name : light.zone || "auto")}</span><span class="ch-zone-b" title="${esc(zoneTitle)}">${esc(light.ip)} · ${esc(light.zone || "auto")}</span></div>
       <div class="fader-row">
         <div class="meter"><i data-meter-ip="${esc(light.ip)}"></i></div>
         ${vfMarkup({ min: 0, max: 200, step: 1, value: gain, reset: 100, label: `${light.name || light.ip} track gain`, mix: true, ip: light.ip })}
@@ -2226,14 +2227,15 @@
     strip.className = "channel group" + (ui.collapsed ? " collapsed" : "") + (groupAudible(group.name) ? "" : " off");
     strip.dataset.group = group.name;
     strip.style.setProperty("--c", group.color);
+    const countText = `${group.ips.length} ${group.ips.length === 1 ? "bulb" : "bulbs"}`;
     strip.innerHTML = `
       <div class="ch-head">
         <button class="collapse" data-group-fold="${esc(group.name)}" aria-expanded="${!ui.collapsed}" title="${ui.collapsed ? "Expand" : "Collapse"} ${esc(group.name)}" aria-label="${ui.collapsed ? "Expand" : "Collapse"} ${esc(group.name)}">${ui.collapsed ? "▸" : "▾"}</button>
         <span class="group-dot"></span>
-        <span class="ch-name">${esc(group.name)}</span>
+        <span class="ch-name" title="${esc(group.name)}">${esc(group.name)}</span>
         <button class="power ${ui.on ? "on" : ""}" data-group-power="${esc(group.name)}" aria-label="Power ${esc(group.name)}" aria-pressed="${ui.on}"><i></i></button>
       </div>
-      <div class="ch-zone">group · ${group.ips.length} ${group.ips.length === 1 ? "bulb" : "bulbs"}</div>
+      <div class="ch-zone"><span class="ch-zone-a" title="group · ${esc(countText)}">group</span><span class="ch-zone-b" title="group · ${esc(countText)}">${esc(countText)}</span></div>
       <div class="fader-row">
         <div class="meter"><i data-group-meter="${esc(group.name)}"></i></div>
         ${vfMarkup({ min: 0, max: 100, step: 1, value: group.dim, reset: 100, label: `${group.name} group brightness`, mix: true, group: group.name })}
@@ -2384,6 +2386,13 @@
       power.classList.toggle("on", !muted);
       setAttr(power, "aria-pressed", String(!muted));
     }
+    // Display-only head summary: setText writes only when the words change.
+    const heldCount = tracks().filter((track) => track.hold).length;
+    const clip = clipName();
+    setText(
+      $("mixerStatus"),
+      `Master ${gain}%${muted ? " · Muted" : ""}${clip ? ` · ${clip} · ${heldCount} held` : heldCount ? ` · ${heldCount} held` : ""}`,
+    );
   }
 
   // -------------------------------------------------------------- actions

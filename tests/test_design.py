@@ -504,6 +504,29 @@ class ShellTests(unittest.TestCase):
         self.assertIn('"channel child"', JS)
         master = CSS[CSS.index("\n.master {"):CSS.index("}", CSS.index("\n.master {"))]
         self.assertIn("margin-left: auto", master)
+        # R5: the head carries a display-only master/holds summary, and
+        # the strips grow inside the Mixer view with a two-line zone.
+        self.assertIn('id="mixerStatus"', HTML)
+        channels = JS[JS.index("function renderChannels()"):JS.index("async function updateMix")]
+        self.assertIn('setText(\n      $("mixerStatus")', channels)
+        self.assertIn("Master ${gain}%", channels)
+        self.assertIn("clipName()", channels)
+        for rule in (
+            "#view-mixer .channel { flex: 1 0 104px;",
+            "#view-mixer .channel.group { flex: 1 0 112px;",
+            "#view-mixer .ch-zone { font-size: 10px;",
+            "#view-mixer .input-block { flex: 1 1 320px; min-width: 320px; }",
+            "#view-mixer .input-stats { font-size: 11px; }",
+            "#view-mixer .master { flex: 0 0 112px;",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, CSS)
+        self.assertIn('class="ch-zone-a"', JS)
+        self.assertIn('class="ch-zone-b"', JS)
+        # Now mixer rows announce mute/solo coherently with the render.
+        now_mixer = JS[JS.index("function renderNowMixer"):JS.index("function bulbStateWord")]
+        self.assertIn('g.solo ? ", solo"', now_mixer)
+        self.assertIn("g.mute, g.solo,", now_mixer)
 
     def test_mixer_track_fader_writes_the_mix_gain(self):
         self.assertIn("function setTrackGain", JS)
