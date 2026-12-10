@@ -740,10 +740,12 @@ class EqTests(unittest.TestCase):
         self.assertIn("READ-ONLY", JS)
         self.assertIn("group-scope", JS)
         self.assertIn(".eq-device.group-scope .eq-main", CSS)
-        # Scope changes never schedule a save by themselves.
+        # Scope changes never schedule a save by themselves; entering
+        # GROUP only flushes an already-captured pending global save.
         handlers = JS[JS.index('on("eqScopeGlobal"'):JS.index('on("eqPower"')]
         self.assertNotIn("scheduleEqSave", handlers)
-        self.assertNotIn("persistEq", handlers)
+        self.assertNotIn("persistEq(", handlers)
+        self.assertIn("flushPendingGlobalEq()", handlers)
 
     def test_selected_group_assignment_is_centralized(self):
         # R7: exactly one assignment site (the setter) may write
@@ -788,6 +790,8 @@ const document = {
   querySelectorAll: () => [],
 };
 function groupByName(name) { return name === "A" || name === "B" ? { name } : null; }
+function persistEq() {}
+function syncEqFromSnapshot() {}
 const state = {
   selectedGroup: "A",
   eqScope: "group",
@@ -872,6 +876,384 @@ console.log(JSON.stringify({ groupSolo, groupSaves, globalSolo: band.solo, globa
         self.assertEqual(result.returncode, 0, result.stderr)
         out = json.loads(result.stdout.strip().splitlines()[-1])
         self.assertEqual(out, {"groupSolo": False, "groupSaves": 0, "globalSolo": True, "globalSaves": 1})
+
+    def test_eq_effective_plan_derives_group_gains_and_scale(self):
+        # Behavioural (6.2c.2): run the actual eqLocked..syncEqFromSnapshot
+        # block under Node with DOM/config stubs. The working copy must
+        # derive effective gains/scale per scope from the normalized
+        # snapshot plan, resync immediately on selection change, and
+        # flush a pending GLOBAL save with the global values before any
+        # derivation overwrites them.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        start = JS.index("function eqLocked")
+        end = JS.index("function bandGain")
+        block = JS[start:end]
+        harness = """
+const elements = new Map();
+function el(id) {
+  if (!elements.has(id)) {
+    elements.set(id, {
+      disabled: false, hidden: false, textContent: "", title: "", tabIndex: 0,
+      classList: { _set: new Set(), toggle(cls, on) { on ? this._set.add(cls) : this._set.delete(cls); } },
+    });
+  }
+  return elements.get(id);
+}
+function $(id) { return el(id); }
+function setText(node, text) { if (node) node.textContent = text; }
+function setAttr(node, key, value) { if (node) node[key] = value; }
+const document = { querySelector: () => null, querySelectorAll: () => [] };
+const window = { clearTimeout() {}, setTimeout: () => 7 };
+function clamp(value, lo, hi) { return Math.min(hi, Math.max(lo, value)); }
+let apiCalls = [];
+function api(path, body) { apiCalls.push(body.react_eq.map((b) => b.gain)); return Promise.resolve({}); }
+function toast() {}
+function renderEqBands() {}
+function renderEqControls() {}
+function drawEq() {}
+function renderAll() {}
+function eqBands() { return state.eq.bands; }
+const planBands = [
+  { freq: 100, type: "bell", slope: 24, q: 1.4, gain: 3, enabled: true, solo: false, color: "#111111" },
+  { freq: 1000, type: "bell", slope: 24, q: 1.4, gain: -2, enabled: true, solo: false, color: "#222222" },
+];
+let groupsData = { A: { eq: null }, B: { eq: null } };
+function groupByName(name) { return groupsData[name] ? { name } : null; }
+function groupBus(name) { return groupsData[name] || {}; }
+const state = {
+  selectedGroup: "A",
+  eqScope: "global",
+  snapshot: { bands: planBands, config: { react_eq_scale: 100, react_eq_adaptive: true } },
+  eq: { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null },
+};
+function config() { return state.snapshot.config; }
+""" + block + JS[JS.index("function captureEqPayload"):JS.index("function storeEqMemory")] + """
+function gains() { return state.eq.bands.map((b) => b.gain); }
+const out = {};
+// Global scope: snapshot plan verbatim.
+syncEqFromSnapshot(true);
+out.globalPlan = [gains(), state.eq.scale];
+// Group without override: inherits the global curve exactly.
+state.eqScope = "group";
+syncEqFromSnapshot(true);
+out.inheritPlan = [gains(), state.eq.scale];
+// Sparse override on A: only band 1 replaced, scale is the group's.
+groupsData.A.eq = { scale: 50, gains: { [eqBandKey(planBands[0])]: 6 } };
+syncEqFromSnapshot(true);
+out.sparsePlan = [gains(), state.eq.scale];
+out.bandKey = eqBandKey(planBands[0]);
+// Selection switch flushes the pending GLOBAL save with global values
+// first, then derives B (no override) immediately.
+state.eqScope = "global";
+syncEqFromSnapshot(true);
+scheduleEqSave(60);
+apiCalls = [];
+setSelectedGroup("B");
+out.flushGains = apiCalls;
+out.afterSwitch = [state.selectedGroup, gains(), state.eq.scale];
+// Vanishing selection returns scope and working copy to global.
+state.eqScope = "group";
+syncEqFromSnapshot(true);
+setSelectedGroup(null);
+out.afterVanish = [state.selectedGroup, state.eqScope, gains(), state.eq.scale];
+console.log(JSON.stringify(out));
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "eqplan.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True,
+                encoding="utf-8", timeout=30,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["globalPlan"], [[3, -2], 100])
+        self.assertEqual(out["inheritPlan"], [[3, -2], 100])
+        self.assertEqual(out["sparsePlan"], [[6, -2], 50])
+        self.assertEqual(out["bandKey"], "f100.00|bell|24|1.40")
+        self.assertEqual(out["flushGains"], [[3, -2]])
+        self.assertEqual(out["afterSwitch"], ["B", [3, -2], 100])
+        self.assertEqual(out["afterVanish"], [None, "global", [3, -2], 100])
+
+    def test_eq_zero_values_are_explicit_overrides(self):
+        # Behavioural (6.2c.2 edge cases): 0 is a valid stored gain and
+        # scale, and must never be confused with an absent override.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        start = JS.index("function eqLocked")
+        end = JS.index("function bandGain")
+        block = JS[start:end]
+        harness = """
+const elements = new Map();
+function el(id) {
+  if (!elements.has(id)) {
+    elements.set(id, {
+      disabled: false, hidden: false, textContent: "", title: "", tabIndex: 0,
+      classList: { _set: new Set(), toggle(cls, on) { on ? this._set.add(cls) : this._set.delete(cls); } },
+    });
+  }
+  return elements.get(id);
+}
+function $(id) { return el(id); }
+function setText(node, text) { if (node) node.textContent = text; }
+function setAttr(node, key, value) { if (node) node[key] = value; }
+const document = { querySelector: () => null, querySelectorAll: () => [] };
+const window = { clearTimeout() {} };
+function clamp(value, lo, hi) { return Math.min(hi, Math.max(lo, value)); }
+function persistEq() {}
+const planBands = [
+  { freq: 100, type: "bell", slope: 24, q: 1.4, gain: 3, enabled: true, solo: false, color: "#111111" },
+  { freq: 1000, type: "bell", slope: 24, q: 1.4, gain: -2, enabled: true, solo: false, color: "#222222" },
+];
+let groupsData = { A: { eq: null } };
+function groupByName(name) { return groupsData[name] ? { name } : null; }
+function groupBus(name) { return groupsData[name] || {}; }
+const state = {
+  selectedGroup: "A",
+  eqScope: "group",
+  snapshot: { bands: planBands, config: { react_eq_scale: 100, react_eq_adaptive: true } },
+  eq: { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null },
+};
+function config() { return state.snapshot.config; }
+""" + block + """
+function gains() { return state.eq.bands.map((b) => b.gain); }
+const out = {};
+const key0 = eqBandKey(planBands[0]);
+// Explicit zero gain replaces the global +3; scale absent from eq object
+// would be invalid, so the complete object carries an unchanged scale.
+groupsData.A.eq = { scale: 100, gains: { [key0]: 0 } };
+syncEqFromSnapshot(true);
+out.zeroGain = [gains(), state.eq.scale];
+// Explicit zero scale applies while gains stay inherited.
+groupsData.A.eq = { scale: 0, gains: {} };
+syncEqFromSnapshot(true);
+out.zeroScale = [gains(), state.eq.scale];
+// No override at all: both inherit the global values.
+groupsData.A.eq = null;
+syncEqFromSnapshot(true);
+out.inherit = [gains(), state.eq.scale];
+console.log(JSON.stringify(out));
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "eqzero.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True,
+                encoding="utf-8", timeout=30,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        self.assertEqual(out["zeroGain"], [[0, -2], 100])
+        self.assertEqual(out["zeroScale"], [[3, -2], 0])
+        self.assertEqual(out["inherit"], [[3, -2], 100])
+
+    def test_delayed_global_save_response_rederives_group_view(self):
+        # Behavioural (6.2c.2): a GLOBAL save flushed on entering GROUP
+        # captures the global working copy; when its response arrives
+        # after the switch, the snapshot update re-derives the GROUP
+        # working copy from the new normalized plan instead of leaving
+        # stale or global-only values on screen.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        block_a = JS[JS.index("function eqLocked"):JS.index("function bandGain")]
+        block_b = JS[JS.index("function captureEqPayload"):JS.index("function storeEqMemory")]
+        harness = """
+const elements = new Map();
+function el(id) {
+  if (!elements.has(id)) {
+    elements.set(id, {
+      disabled: false, hidden: false, textContent: "", title: "", tabIndex: 0,
+      classList: { _set: new Set(), toggle(cls, on) { on ? this._set.add(cls) : this._set.delete(cls); } },
+    });
+  }
+  return elements.get(id);
+}
+function $(id) { return el(id); }
+function setText(node, text) { if (node) node.textContent = text; }
+function setAttr(node, key, value) { if (node) node[key] = value; }
+const document = { querySelector: () => null, querySelectorAll: () => [] };
+const window = { clearTimeout() {}, setTimeout: () => 7 };
+function clamp(value, lo, hi) { return Math.min(hi, Math.max(lo, value)); }
+function eqBands() { return state.eq.bands; }
+function renderEqBands() {}
+function renderEqControls() {}
+function drawEq() {}
+function renderAll() {}
+function toast() {}
+let apiCalls = [];
+let resolveApi = null;
+function api(path, body) {
+  apiCalls.push([path, body]);
+  return new Promise((resolve) => { resolveApi = resolve; });
+}
+const planBands = [
+  { freq: 100, type: "bell", slope: 24, q: 1.4, gain: 3, enabled: true, solo: false, color: "#111111" },
+  { freq: 1000, type: "bell", slope: 24, q: 1.4, gain: -2, enabled: true, solo: false, color: "#222222" },
+];
+const groupsData = { A: { eq: null }, B: { eq: null } };
+function groupByName(name) { return groupsData[name] ? { name } : null; }
+function groupBus(name) { return groupsData[name] || {}; }
+const state = {
+  selectedGroup: "B",
+  eqScope: "global",
+  snapshot: { bands: planBands, config: { react_eq_scale: 100, react_eq_adaptive: true } },
+  eq: { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null },
+};
+function config() { return state.snapshot.config; }
+""" + block_a + block_b + """
+groupsData.A.eq = { scale: 50, gains: { [eqBandKey(planBands[0])]: 6 } };
+function gains() { return state.eq.bands.map((b) => b.gain); }
+(async () => {
+  syncEqFromSnapshot(true);
+  // Global edit: band 1 gain 3 -> 8, save scheduled (payload captured now).
+  state.eq.bands[0].gain = 8;
+  scheduleEqSave(60);
+  // Switch to A: setter flushes the global save (payload captured now),
+  // then derives A's effective view from the still-old snapshot.
+  state.eqScope = "group";
+  setSelectedGroup("A");
+  const flushed = apiCalls.map(([path, body]) => [path, body.react_eq.map((b) => b.gain)]);
+  const afterSwitch = [gains(), state.eq.scale, state.eqScope];
+  // The /api/config response lands afterwards with the new global plan.
+  resolveApi({
+    config: { react_eq_scale: 100, react_eq_adaptive: true },
+    bands: [{ ...planBands[0], gain: 8 }, { ...planBands[1] }],
+  });
+  await new Promise((r) => setTimeout(r, 0));
+  await Promise.resolve();
+  await Promise.resolve();
+  console.log(JSON.stringify({
+    flushed,
+    afterSwitch,
+    afterResponse: [gains(), state.eq.scale, state.eqScope, state.eq.pending],
+  }));
+})();
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "eqdelayed.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True,
+                encoding="utf-8", timeout=30,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        # The flushed payload carries the GLOBAL edit (gain 8), captured
+        # before derivation replaced the working copy for display.
+        self.assertEqual(out["flushed"], [["/api/config", [8, -2]]])
+        # Immediately after switching, A shows its effective view derived
+        # from the pre-response snapshot (override 6 wins over global 3).
+        self.assertEqual(out["afterSwitch"], [[6, -2], 50, "group"])
+        # After the delayed response, the view re-derives from the NEW
+        # normalized plan: band 1 stays at the group override 6 (not the
+        # saved global 8, not the stale global 3), scope stays GROUP.
+        self.assertEqual(out["afterResponse"], [[6, -2], 50, "group", False])
+
+    def test_second_selection_change_cannot_reflush_inflight_global_save(self):
+        # Regression (independent review): entering GROUP flushes the
+        # pending GLOBAL save with its captured payload. A second
+        # selection change while that request is still in flight must
+        # not fire persistEq again — the working copy by then holds
+        # group-derived values, which must never be POSTed as the
+        # global plan. Exactly one /api/config call, with the original
+        # global payload, may exist.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        block_a = JS[JS.index("function eqLocked"):JS.index("function bandGain")]
+        block_b = JS[JS.index("function captureEqPayload"):JS.index("function storeEqMemory")]
+        harness = """
+const elements = new Map();
+function el(id) {
+  if (!elements.has(id)) {
+    elements.set(id, {
+      disabled: false, hidden: false, textContent: "", title: "", tabIndex: 0,
+      classList: { _set: new Set(), toggle(cls, on) { on ? this._set.add(cls) : this._set.delete(cls); } },
+    });
+  }
+  return elements.get(id);
+}
+function $(id) { return el(id); }
+function setText(node, text) { if (node) node.textContent = text; }
+function setAttr(node, key, value) { if (node) node[key] = value; }
+const document = { querySelector: () => null, querySelectorAll: () => [] };
+const window = { clearTimeout() {}, setTimeout: () => 7 };
+function clamp(value, lo, hi) { return Math.min(hi, Math.max(lo, value)); }
+function eqBands() { return state.eq.bands; }
+function renderEqBands() {}
+function renderEqControls() {}
+function drawEq() {}
+function renderAll() {}
+function toast() {}
+let apiCalls = [];
+let resolveApi = null;
+function api(path, body) {
+  apiCalls.push([path, body]);
+  return new Promise((resolve) => { resolveApi = resolve; });
+}
+const planBands = [
+  { freq: 100, type: "bell", slope: 24, q: 1.4, gain: 3, enabled: true, solo: false, color: "#111111" },
+  { freq: 1000, type: "bell", slope: 24, q: 1.4, gain: -2, enabled: true, solo: false, color: "#222222" },
+];
+const groupsData = { A: { eq: null }, B: { eq: null } };
+function groupByName(name) { return groupsData[name] ? { name } : null; }
+function groupBus(name) { return groupsData[name] || {}; }
+const state = {
+  selectedGroup: "B",
+  eqScope: "global",
+  snapshot: { bands: planBands, config: { react_eq_scale: 100, react_eq_adaptive: true } },
+  eq: { bands: [], scale: 100, adaptive: true, selected: 0, signature: "", pending: false, pendingSave: null, scheduled: 0, dragging: null, knobDrag: null, rowDrag: null },
+};
+function config() { return state.snapshot.config; }
+""" + block_a + block_b + """
+groupsData.A.eq = { scale: 50, gains: { [eqBandKey(planBands[0])]: 6 } };
+function gains() { return state.eq.bands.map((b) => b.gain); }
+(async () => {
+  syncEqFromSnapshot(true);
+  state.eq.bands[0].gain = 8;
+  scheduleEqSave(60);
+  // Enter GROUP on A: setter flushes the captured global save (in
+  // flight, unresolved) and derives A's effective view.
+  state.eqScope = "group";
+  setSelectedGroup("A");
+  const afterFirst = [apiCalls.map(([, body]) => body.react_eq.map((b) => b.gain)), gains(), state.eq.scale];
+  // Second selection change during the flight: must not re-fire.
+  setSelectedGroup("B");
+  const afterSecond = [apiCalls.length, gains(), state.eq.scale];
+  resolveApi({
+    config: { react_eq_scale: 100, react_eq_adaptive: true },
+    bands: [{ ...planBands[0], gain: 8 }, { ...planBands[1] }],
+  });
+  await new Promise((r) => setTimeout(r, 0));
+  await Promise.resolve();
+  await Promise.resolve();
+  console.log(JSON.stringify({
+    afterFirst,
+    afterSecond,
+    afterResponse: [apiCalls.length, gains(), state.eq.scale, state.eqScope, state.eq.pending],
+  }));
+})();
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "eqdoubleflush.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True,
+                encoding="utf-8", timeout=30,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        # Exactly one global save, carrying the original global payload.
+        self.assertEqual(out["afterFirst"][0], [[8, -2]])
+        self.assertEqual(out["afterFirst"][1:], [[6, -2], 50])
+        # The second selection derived B's view without re-firing.
+        self.assertEqual(out["afterSecond"], [1, [3, -2], 100])
+        # After the response, B (no override) shows the new global plan.
+        self.assertEqual(out["afterResponse"], [1, [8, -2], 100, "group", False])
 
     def test_bypass_keeps_the_band_plan(self):
         self.assertIn("react_eq_enabled", JS)

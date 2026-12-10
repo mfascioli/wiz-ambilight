@@ -116,6 +116,7 @@
       scale: 100,
       adaptive: true,
       pending: false,
+      pendingSave: null,
       scheduled: 0,
       dragging: null,
       rowDrag: null,
@@ -2079,9 +2080,11 @@
     return eqBands()[state.eq.selected] || eqBands()[0] || null;
   }
 
-  // Stage 6.2c.1: EQ scope + the centralized selection setter (R7).
-  // GROUP scope is read-only in this stage: scoped effective-value
-  // synchronization lands in 6.2c.2 and persistence in 6.2c.3, so every
+  // Stage 6.2c.1/.2: EQ scope + the centralized selection setter (R7).
+  // The working copy derives its effective values immediately (6.2c.2):
+  // shared geometry from the normalized snapshot plan, gains/scale from
+  // the selected group's sparse override when present. Editing stays
+  // locked in GROUP scope until persistence lands in 6.2c.3/.4, so every
   // EQ editing path refuses to mutate while GROUP is selected.
   function eqLocked() {
     return state.eqScope === "group";
@@ -2101,8 +2104,49 @@
     if (changed) {
       cancelEqGesture();
       if (!valid && state.eqScope === "group") state.eqScope = "global";
+      // A pending GLOBAL save still holds the global working copy in
+      // state.eq.bands; flush it (persistEq captures its payload
+      // synchronously) before derivation overwrites that copy with the
+      // newly selected group's effective values.
+      flushPendingGlobalEq();
+      syncEqFromSnapshot(true);
     }
     syncEqScopeUi();
+  }
+
+  function flushPendingGlobalEq() {
+    // Only a captured, not-yet-fired save can flush. Once it has fired
+    // (pendingSave consumed), a selection/scope change during the
+    // in-flight request must never re-enter persistEq: the working
+    // copy by then holds group-derived values, not the global plan.
+    if (!state.eq.pendingSave) return;
+    window.clearTimeout(state.eq.scheduled);
+    fireEqSave();
+  }
+
+  // Canonical band identity, mirroring the backend `band_key`: only
+  // normalized snapshot-plan values may be keyed, never in-progress
+  // editing geometry.
+  function eqBandKey(band) {
+    const freq = Number(band.freq) || 0;
+    const q = Number(band.q) || 1.4;
+    return `f${freq.toFixed(2)}|${band.type || "bell"}|${Math.trunc(Number(band.slope) || 24)}|${q.toFixed(2)}`;
+  }
+
+  function eqEffectivePlan() {
+    const cfg = config();
+    const plan = (state.snapshot?.bands || []).map((band) => ({ ...band }));
+    const globalScale = clamp(Number(cfg.react_eq_scale ?? 100), 0, 200);
+    if (state.eqScope !== "group") return { bands: plan, scale: globalScale };
+    const name = state.selectedGroup && groupByName(state.selectedGroup) ? state.selectedGroup : null;
+    const eq = name ? groupBus(name).eq || null : null;
+    if (!eq) return { bands: plan, scale: globalScale };
+    const gains = eq.gains || {};
+    for (const band of plan) {
+      const key = eqBandKey(band);
+      if (Object.prototype.hasOwnProperty.call(gains, key)) band.gain = Number(gains[key]);
+    }
+    return { bands: plan, scale: clamp(Number(eq.scale ?? globalScale), 0, 200) };
   }
 
   function syncEqScopeUi() {
@@ -2143,13 +2187,18 @@
   function syncEqFromSnapshot(force = false) {
     const cfg = config();
     if (!force && state.eq.pending) return;
-    const server = (state.snapshot?.bands || []).map((band) => ({ ...band }));
-    const signature = JSON.stringify(server.map((band) => [band.freq, band.type, band.gain, band.q, band.slope, band.enabled, band.solo, band.color]));
+    const effective = eqEffectivePlan();
+    const signature = JSON.stringify([
+      state.eqScope,
+      state.selectedGroup,
+      effective.scale,
+      effective.bands.map((band) => [band.freq, band.type, band.gain, band.q, band.slope, band.enabled, band.solo, band.color]),
+    ]);
     if (force || !state.eq.bands.length || signature !== state.eq.signature) {
-      state.eq.bands = server.map((band) => ({ ...band }));
+      state.eq.bands = effective.bands;
       state.eq.signature = signature;
     }
-    state.eq.scale = clamp(Number(cfg.react_eq_scale ?? 100), 0, 200);
+    state.eq.scale = effective.scale;
     state.eq.adaptive = cfg.react_eq_adaptive !== false;
     state.eq.selected = clamp(state.eq.selected, 0, Math.max(0, state.eq.bands.length - 1));
     syncEqScopeUi();
@@ -2376,33 +2425,53 @@
     scheduleEqSave();
   }
 
-  function scheduleEqSave(delay = 380) {
-    if (eqLocked()) return;
-    window.clearTimeout(state.eq.scheduled);
-    state.eq.pending = true;
-    state.eq.scheduled = window.setTimeout(persistEq, delay);
+  // The global save payload is captured immutably at schedule time, so
+  // a later scope/selection change (which re-derives the working copy)
+  // can never rewrite what a pending or in-flight save will POST.
+  function captureEqPayload() {
+    return {
+      selectedFreq: eqBands()[state.eq.selected]?.freq,
+      bands: eqBands().map((band) => ({
+        freq: Number(band.freq),
+        type: band.type,
+        gain: Number(band.gain) || 0,
+        q: Number(band.q) || 1.4,
+        slope: Number(band.slope) || 24,
+        lamp: Number.isInteger(band.lamp) ? band.lamp : -1,
+        solo: Boolean(band.solo),
+        enabled: band.enabled !== false,
+      })),
+      scale: state.eq.scale,
+      adaptive: state.eq.adaptive,
+    };
   }
 
-  async function persistEq() {
+  function fireEqSave() {
+    const captured = state.eq.pendingSave;
+    if (!captured) return;
+    state.eq.pendingSave = null;
+    persistEq(captured);
+  }
+
+  function scheduleEqSave(delay = 380) {
+    if (eqLocked()) return;
+    state.eq.pendingSave = captureEqPayload();
+    window.clearTimeout(state.eq.scheduled);
+    state.eq.pending = true;
+    state.eq.scheduled = window.setTimeout(fireEqSave, delay);
+  }
+
+  async function persistEq(captured) {
     // The core keeps bands sorted by frequency, so a drag can change the
     // index of the selected band. Remember which frequency was selected and
     // re-find it once the saved snapshot comes back.
-    const selectedFreq = eqBands()[state.eq.selected]?.freq;
-    const bands = eqBands().map((band) => ({
-      freq: Number(band.freq),
-      type: band.type,
-      gain: Number(band.gain) || 0,
-      q: Number(band.q) || 1.4,
-      slope: Number(band.slope) || 24,
-      lamp: Number.isInteger(band.lamp) ? band.lamp : -1,
-      solo: Boolean(band.solo),
-      enabled: band.enabled !== false,
-    }));
+    const cap = captured || captureEqPayload();
+    const selectedFreq = cap.selectedFreq;
     const payload = {
-      react_eq: bands,
-      react_eq_bands: bands.length,
-      react_eq_scale: state.eq.scale,
-      react_eq_adaptive: state.eq.adaptive,
+      react_eq: cap.bands,
+      react_eq_bands: cap.bands.length,
+      react_eq_scale: cap.scale,
+      react_eq_adaptive: cap.adaptive,
     };
     try {
       const data = await api("/api/config", payload);
@@ -4065,13 +4134,14 @@
       if (state.eqScope === "global") return;
       cancelEqGesture();
       state.eqScope = "global";
-      syncEqScopeUi();
+      syncEqFromSnapshot(true);
     });
     on("eqScopeGroup", "click", () => {
       if (!compGroupName() || state.eqScope === "group") return;
       cancelEqGesture();
+      flushPendingGlobalEq();
       state.eqScope = "group";
-      syncEqScopeUi();
+      syncEqFromSnapshot(true);
     });
     on("eqPower", "click", () => {
       if (eqLocked()) return;
