@@ -13,7 +13,7 @@
 <div class="app" id="app">
   <header class="transport">
     <div class="brand">
-      <span class="logo" id="statusDot" role="button" tabindex="0" aria-label="Panel status">W</span>
+      <button type="button" class="logo" id="statusDot" aria-label="Panel status">W</button>
       <div><h1 class="brand-name">WIZ AMBILIGHT</h1><small id="subtitle">local control panel · v—</small></div>
     </div>
     <div class="sync-state" id="syncState">
@@ -124,9 +124,9 @@
         <input id="search" type="search" placeholder="Search lights, groups, devices" autocomplete="off" aria-label="Search lights, groups and devices">
       </div>
       <div class="browser-tabs" role="tablist" aria-label="Browser sections">
-        <button class="active" id="tab-lights" data-tab="lights" role="tab" aria-selected="true" aria-controls="panel-lights" tabindex="0">Lights</button>
-        <button id="tab-groups" data-tab="groups" role="tab" aria-selected="false" aria-controls="panel-groups" tabindex="-1">Groups</button>
-        <button id="tab-browser-devices" data-tab="devices" role="tab" aria-selected="false" aria-controls="panel-devices" tabindex="-1">Devices</button>
+        <button type="button" class="active" id="tab-lights" data-tab="lights" role="tab" aria-selected="true" aria-controls="panel-lights" tabindex="0">Lights</button>
+        <button type="button" id="tab-groups" data-tab="groups" role="tab" aria-selected="false" aria-controls="panel-groups" tabindex="-1">Groups</button>
+        <button type="button" id="tab-browser-devices" data-tab="devices" role="tab" aria-selected="false" aria-controls="panel-devices" tabindex="-1">Devices</button>
       </div>
       <div class="browser-body">
         <div class="tab-panel active" id="panel-lights" data-panel="lights" role="tabpanel" aria-labelledby="tab-lights" tabindex="0">
@@ -213,7 +213,7 @@
     <div class="devices-center" id="devicesCenter">
     <article class="device eq-device" id="eqDevice">
       <header class="dev-head">
-        <button class="power on" id="eqPower" aria-pressed="true" title="Bypass the parametric EQ" aria-label="Bypass the parametric EQ"><i></i></button>
+        <button class="power on" id="eqPower" aria-pressed="true" title="EQ enabled" aria-label="EQ enabled"><i></i></button>
         <span class="dev-index">01</span>
         <span class="dev-title">EQ</span>
         <span class="dev-scope shared">SHARED</span>
@@ -262,7 +262,7 @@
           </div>
         </div>
         <div class="eq-right">
-          <div class="eq-graph"><canvas id="eqCanvas" role="img" aria-label="EQ response, drag a band node to edit"></canvas></div>
+          <div class="eq-graph"><canvas id="eqCanvas" role="img" aria-label="EQ response graph. Drag a band node to edit, or use the FREQ, GAIN and Q knobs, arrow keys and band buttons for the same edits"></canvas></div>
           <div class="eq-bands" id="eqBands"></div>
         </div>
         <div class="eq-global">
@@ -273,8 +273,8 @@
           <div class="eg-block">
             <span class="eg-label">Memory</span>
             <div class="eg-ab">
-              <button type="button" data-ab="A" title="Recall memory A · Shift-click to store">A</button>
-              <button type="button" data-ab="B" title="Recall memory B · Shift-click to store">B</button>
+              <button type="button" data-ab="A" title="Recall memory A · Shift-click or Shift+Enter to store" aria-label="Recall memory A (Shift+Enter to store)">A</button>
+              <button type="button" data-ab="B" title="Recall memory B · Shift-click or Shift+Enter to store" aria-label="Recall memory B (Shift+Enter to store)">B</button>
             </div>
           </div>
           <div class="eg-block">
@@ -290,7 +290,7 @@
     <div class="devices-bottom">
     <article class="device source-device" id="sourceDevice">
       <header class="dev-head">
-        <span class="power static on" title="Global source"><i></i></span>
+        <span class="power static on" title="Global source" role="img" aria-label="Global source, always on"><i></i></span>
         <span class="dev-index">00</span>
         <span class="dev-title">SOURCE</span>
         <span class="dev-sub" id="sourceModeTag">ATTACH</span>
@@ -365,7 +365,7 @@
 
     <article class="device comp-device" id="compDevice">
       <header class="dev-head">
-        <button class="power on" id="compPower" aria-pressed="true" title="Bypass the gate and punch curve" aria-label="Bypass the gate and punch curve"><i></i></button>
+        <button class="power on" id="compPower" aria-pressed="true" title="Dynamics enabled" aria-label="Dynamics enabled"><i></i></button>
         <span class="dev-index">02</span>
         <span class="dev-title">DYNAMICS</span>
         <span class="dev-scope shared">SHARED</span>
@@ -423,7 +423,7 @@
 
     <article class="device mapper" id="mapperDevice">
       <header class="dev-head">
-        <span class="power static on" title="Read-only readout"><i></i></span>
+        <span class="power static on" title="Read-only readout" role="img" aria-label="Read-only readout"><i></i></span>
         <span class="dev-index">03</span>
         <span class="dev-title">MAPPER</span>
         <span class="dev-sub" id="mapSub">bands → bulbs</span>
@@ -440,7 +440,7 @@
 
     <article class="device group-device" id="groupDevice">
       <header class="dev-head">
-        <span class="power static on" id="groupBusPower" title="Group bus audible"><i></i></span>
+        <span class="power static on" id="groupBusPower" title="Group bus audible" role="img" aria-label="Group bus audible"><i></i></span>
         <span class="dev-index">04</span>
         <span class="dev-title">GROUP</span>
         <span class="dev-sub" id="groupBusName">—</span>
@@ -458,8 +458,8 @@
         <input class="slider" type="range" id="groupBusTint" min="-180" max="180" step="1" value="0" aria-label="Group bus tint">
         <div class="gb-members" id="groupBusMembers"></div>
         <div class="gb-btns">
-          <button id="groupBusMute" aria-pressed="false" title="Mute the group">M</button>
-          <button id="groupBusSolo" aria-pressed="false" title="Solo the group">S</button>
+          <button id="groupBusMute" aria-pressed="false" title="Mute the group" aria-label="Mute group">M</button>
+          <button id="groupBusSolo" aria-pressed="false" title="Solo the group" aria-label="Solo group">S</button>
           <span class="gb-meter"><i id="groupBusMeter"></i></span>
         </div>
       </div>
@@ -467,7 +467,7 @@
 
     <article class="device shaper-device" id="shaperDevice">
       <header class="dev-head">
-        <span class="power static on" id="shaperPower" title="Track shaper active"><i></i></span>
+        <span class="power static on" id="shaperPower" title="Track shaper active" role="img" aria-label="Track shaper active"><i></i></span>
         <span class="dev-index">05</span>
         <span class="dev-title">COLOR SHAPER</span>
         <span class="dev-sub" id="shaperTrack">—</span>
@@ -647,6 +647,7 @@
   <div class="sheet">
     <h2 id="groupEditorTitle">New group</h2>
     <p class="hint">Groups are yours to name and fill. A bulb can belong to one group; the group bus multiplies the bulb level.</p>
+    <p class="dialog-error" id="groupEditorError" role="alert" hidden></p>
     <label class="field"><span>Name</span><input type="text" id="groupName" maxlength="40" autocomplete="off"></label>
     <div class="field"><span>Color</span><div class="swatches" id="groupColors"></div></div>
     <div class="field"><span>Bulbs</span><div class="members" id="groupMembers"></div></div>
@@ -662,6 +663,7 @@
   <div class="sheet">
     <h2 id="sceneEditorTitle">Capture scene</h2>
     <p class="hint">Stores what every known bulb is showing right now so you can launch it later as a clip.</p>
+    <p class="dialog-error" id="sceneEditorError" role="alert" hidden></p>
     <label class="field"><span>Name</span><input type="text" class="scene-name-input" id="sceneName" maxlength="40" autocomplete="off"></label>
     <div class="actions">
       <button class="ghost" id="sceneCancel">Cancel</button>
@@ -674,6 +676,7 @@
   <div class="sheet wide-sheet">
     <h2 id="setupEditorTitle">Source setup</h2>
     <p class="hint">Layout, sampling, reaction profile and sensor target. These apply to the sync, not just the panel; manual sampling is used when the Source is set to <b>Manual</b>.</p>
+    <p class="dialog-error" id="setupEditorError" role="alert" hidden></p>
     <div class="setup-grid">
       <label class="field"><span>Layout</span><select id="setupLayout" aria-label="Zone layout"></select></label>
       <label class="field"><span>Reaction profile</span><select id="setupProfile" aria-label="Reaction profile"></select></label>
@@ -697,7 +700,8 @@
   <div class="sheet wide-sheet">
     <h2 id="logEditorTitle">Session log</h2>
     <p class="hint">The last 80 lines from the sync process, newest last.</p>
-    <pre class="log-view" id="logView" aria-live="polite"></pre>
+    <p class="dialog-error" id="logEditorError" role="alert" hidden></p>
+    <pre class="log-view" id="logView"></pre>
     <div class="actions">
       <button class="ghost" id="logClose">Close</button>
     </div>

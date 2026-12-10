@@ -690,13 +690,15 @@
     for (const group of uiGroups()) {
       const ui = group.ui;
       rows.push(
-        `<button class="group-row${state.selectedGroup === group.name ? " selected" : ""}" data-group="${esc(group.name)}" data-toggle-group="1" data-c="${group.color}" aria-expanded="${!ui.collapsed}" title="${esc(group.name)} group — click to select, use the fold to ${ui.collapsed ? "expand" : "collapse"}">
-          <span class="fold">${ui.collapsed ? "▸" : "▾"}</span>
-          <span class="dot"></span>
-          <span class="gname">${esc(group.name)}</span>
-          <span class="gcount">${group.ips.length}</span>
-          <span class="gval">${group.dim}</span>
-        </button>`,
+        `<div class="group-row${state.selectedGroup === group.name ? " selected" : ""}" data-group="${esc(group.name)}" data-c="${group.color}">
+          <button type="button" class="fold" data-group-fold="${esc(group.name)}" aria-expanded="${!ui.collapsed}" aria-label="${ui.collapsed ? "Expand" : "Collapse"} ${esc(group.name)}">${ui.collapsed ? "▸" : "▾"}</button>
+          <button type="button" class="group-pick" data-group-select="${esc(group.name)}"${state.selectedGroup === group.name ? ' aria-current="true"' : ""} title="${esc(group.name)} group — click to select">
+            <span class="dot"></span>
+            <span class="gname">${esc(group.name)}</span>
+            <span class="gcount">${group.ips.length}</span>
+            <span class="gval">${group.dim}</span>
+          </button>
+        </div>`,
       );
       if (ui.collapsed) continue;
       for (const ip of group.ips) {
@@ -780,7 +782,9 @@
     const filters = $("lightFilters");
     if (filters) {
       filters.querySelectorAll("[data-light-filter]").forEach((button) => {
-        button.classList.toggle("on", button.dataset.lightFilter === filter);
+        const active = button.dataset.lightFilter === filter;
+        button.classList.toggle("on", active);
+        setAttr(button, "aria-pressed", String(active));
       });
     }
   }
@@ -969,7 +973,10 @@
       : `click sets the ${slots.a} (A)`;
     const html = PALETTE.map((color) => {
       const active = color === colorA || (slots.b ? color === colorB : false);
-      return `<i data-palette="${color}" class="${active ? "active" : ""}" data-c="${color}" title="${color} — ${hint}"></i>`;
+      const label = slots.b
+        ? `Set soft colour ${color} (Alt+Enter for loud)`
+        : `Set single colour ${color} (Alt+Enter for colour B)`;
+      return `<button type="button" data-palette="${color}" class="${active ? "active" : ""}" data-c="${color}" title="${color} — ${hint}" aria-label="${label}"></button>`;
     }).join("");
     const key = `${mode}|${PALETTE.join(",")}|${colorA}|${colorB}`;
     if (mountHTML($("palette"), html, key)) paintColors($("palette"));
@@ -1218,6 +1225,7 @@
       stop.style.setProperty("--c", group.color);
       stop.textContent = "■";
       stop.title = `Stop clips in ${group.name}`;
+      stop.setAttribute("aria-label", `Stop clips in ${group.name}`);
       stop.disabled = group.ips.length === 0;
       cells.push(stop);
       for (const ip of group.ips) {
@@ -1229,6 +1237,7 @@
         bulbStop.style.setProperty("--c", colorOf(light));
         bulbStop.textContent = "■";
         bulbStop.title = `Stop the clip on ${light.name || ip}`;
+        bulbStop.setAttribute("aria-label", `Stop the clip on ${light.name || ip}`);
         cells.push(bulbStop);
       }
     }
@@ -1248,6 +1257,7 @@
       remove.dataset.sceneDelete = scene.name;
       remove.textContent = "×";
       remove.title = `Delete ${scene.name}`;
+      remove.setAttribute("aria-label", `Delete scene ${scene.name}`);
       wrap.append(launch, remove);
       label.append(wrap);
       cells.push(label);
@@ -1268,6 +1278,7 @@
         clip.title = clipState === "some" && !playing
           ? `Only part of ${group.name} runs ${scene.name}`
           : `${scene.name} → ${group.name}`;
+        clip.setAttribute("aria-label", `${scene.name} on ${group.name}, ${playing ? "playing" : clipState === "some" ? "partially playing" : "not playing"}`);
         if (group.pseudo) clip.disabled = group.ips.length === 0;
         cells.push(clip);
         for (const ip of group.ips) {
@@ -1282,6 +1293,7 @@
           bulbClip.style.setProperty("--c", colorOf(light));
           bulbClip.textContent = playingTrack ? `▶ ${scene.name}` : scene.name;
           bulbClip.title = `${scene.name} → ${light.name || ip}`;
+          bulbClip.setAttribute("aria-label", `${scene.name} on ${light.name || ip}, ${playingTrack ? "playing" : "not playing"}`);
           cells.push(bulbClip);
         }
       }
@@ -1501,9 +1513,11 @@
     setText($("styleTag"), String(cfg.style || "").toUpperCase());
     if (document.activeElement !== $("brightness")) $("brightness").value = String(Math.round(Number(cfg.brightness ?? 100)));
     setText($("brightnessVal"), String(Math.round(Number(cfg.brightness ?? 100))));
+    setAttr($("brightness"), "aria-valuetext", `${Math.round(Number(cfg.brightness ?? 100))}%`);
     const vibrance = Number(cfg.vibrance ?? 1);
     if (document.activeElement !== $("vibrance")) $("vibrance").value = String(Math.round(clamp(vibrance, 0.1, 4) * 10));
     setText($("vibranceVal"), `${vibrance.toFixed(1)}×`);
+    setAttr($("vibrance"), "aria-valuetext", `${vibrance.toFixed(1)}×`);
     setSwitch($("dryRun"), Boolean(cfg.dry_run));
     const lua = snapshot.lua || {};
     setText($("luaTag"), lua.installed ? (lua.stale ? "stale" : "installed") : "missing");
@@ -2132,9 +2146,11 @@
     const gain = group ? Math.round(clamp(group.gain * 100, 0, 200)) : 100;
     if ($("groupBusGain") && document.activeElement !== $("groupBusGain")) $("groupBusGain").value = String(gain);
     setText($("groupBusGainOut"), String(gain));
+    setAttr($("groupBusGain"), "aria-valuetext", `${gain}%`);
     const hue = Math.round(Number(bus.hue) || 0);
     if ($("groupBusTint") && document.activeElement !== $("groupBusTint")) $("groupBusTint").value = String(hue);
     setText($("groupBusTintOut"), `${hue > 0 ? "+" : ""}${hue}°`);
+    setAttr($("groupBusTint"), "aria-valuetext", `${hue > 0 ? "+" : ""}${hue}°`);
     const mute = Boolean(bus.mute);
     const solo = Boolean(bus.solo);
     if ($("groupBusMute")) {
@@ -2146,7 +2162,11 @@
       setAttr($("groupBusSolo"), "aria-pressed", String(solo));
     }
     const power = $("groupBusPower");
-    if (power) power.classList.toggle("on", group ? groupAudible(group.name) : false);
+    if (power) {
+      const audible = group ? groupAudible(group.name) : false;
+      power.classList.toggle("on", audible);
+      setAttr(power, "aria-label", group ? (audible ? "Group bus audible" : "Group bus muted") : "Group bus off");
+    }
     $("groupBusEdit").disabled = !group;
     const members = $("groupBusMembers");
     if (members) {
@@ -2179,17 +2199,22 @@
     const held = Boolean(track?.hold);
     const mode = held ? "hold" : state.shaperMode;
     document.querySelectorAll("#shaperMode [data-shaper-mode]").forEach((button) => {
-      button.classList.toggle("on", button.dataset.shaperMode === mode);
+      const active = button.dataset.shaperMode === mode;
+      button.classList.toggle("on", active);
+      setAttr(button, "aria-pressed", String(active));
     });
     const hue = Math.round(Number(track?.hue) || 0);
     const sat = Number.isFinite(Number(track?.sat)) ? Number(track.sat) * 100 : 100;
     const level = Number.isFinite(Number(track?.gain)) ? Number(track.gain) * 100 : 100;
     if ($("shaperHue") && document.activeElement !== $("shaperHue")) $("shaperHue").value = String(hue);
     setText($("shaperHueOut"), `${hue > 0 ? "+" : ""}${hue}°`);
+    setAttr($("shaperHue"), "aria-valuetext", `${hue > 0 ? "+" : ""}${hue}°`);
     if ($("shaperSat") && document.activeElement !== $("shaperSat")) $("shaperSat").value = String(Math.round(clamp(sat, 0, 300)));
     setText($("shaperSatOut"), `${(clamp(sat, 0, 300) / 100).toFixed(2)}×`);
+    setAttr($("shaperSat"), "aria-valuetext", `${Math.round(clamp(sat, 0, 300))}%`);
     if ($("shaperLevel") && document.activeElement !== $("shaperLevel")) $("shaperLevel").value = String(clamp(Math.round(level), 0, 200));
     setText($("shaperLevelOut"), `${clamp(Math.round(level), 0, 200)}%`);
+    setAttr($("shaperLevel"), "aria-valuetext", `${clamp(Math.round(level), 0, 200)}%`);
     const hold = track?.hold || null;
     const swatch = $("shaperHoldSwatch");
     const label = $("shaperHoldLabel");
@@ -2251,6 +2276,7 @@
     const pos = max === min ? 0 : clamp(((value - min) / (max - min)) * 100, 0, 100);
     vf.style.setProperty("--pos", `${pos.toFixed(3)}%`);
     setAttr(vf, "aria-valuenow", String(value));
+    setAttr(vf, "aria-valuetext", `${value}%`);
     const fill = vf.querySelector(".vf-fill");
     if (!fill) return;
     if (vf.classList.contains("bipolar")) {
@@ -2306,12 +2332,11 @@
     const channel = document.createElement("div");
     channel.className = "channel child" + (light.ip === state.selectedIp ? " selected" : "") + (light.enabled ? "" : " off");
     channel.dataset.ip = light.ip;
-    channel.tabIndex = 0;
     const zoneTitle = `${group ? `${group.name} · ` : ""}${light.zone || "auto"} · ${light.ip}`;
     channel.innerHTML = `
       <div class="ch-head">
         <span class="ch-dot" data-c="${colorOf(light)}"></span>
-        <span class="ch-name" title="${esc(light.name || light.ip)}">${esc(light.name || light.ip)}</span>
+        <button type="button" class="ch-name" data-select-ip="${esc(light.ip)}" title="${esc(light.name || light.ip)}"${light.ip === state.selectedIp ? ' aria-current="true"' : ""}>${esc(light.name || light.ip)}</button>
         <button class="power ${light.state ? "on" : ""}" data-power-ip="${esc(light.ip)}" aria-label="Power ${esc(light.name || light.ip)}" aria-pressed="${Boolean(light.state)}"><i></i></button>
       </div>
       <div class="ch-zone"><span class="ch-zone-a" title="${esc(zoneTitle)}">${esc(group ? group.name : light.zone || "auto")}</span><span class="ch-zone-b" title="${esc(zoneTitle)}">${esc(light.ip)} · ${esc(light.zone || "auto")}</span></div>
@@ -2339,7 +2364,7 @@
       <div class="ch-head">
         <button class="collapse" data-group-fold="${esc(group.name)}" aria-expanded="${!ui.collapsed}" title="${ui.collapsed ? "Expand" : "Collapse"} ${esc(group.name)}" aria-label="${ui.collapsed ? "Expand" : "Collapse"} ${esc(group.name)}">${ui.collapsed ? "▸" : "▾"}</button>
         <span class="group-dot"></span>
-        <span class="ch-name" title="${esc(group.name)}">${esc(group.name)}</span>
+        <button type="button" class="ch-name" data-group-select="${esc(group.name)}" title="${esc(group.name)}"${state.selectedGroup === group.name ? ' aria-current="true"' : ""}>${esc(group.name)}</button>
         <button class="power ${ui.on ? "on" : ""}" data-group-power="${esc(group.name)}" aria-label="Power ${esc(group.name)}" aria-pressed="${ui.on}"><i></i></button>
       </div>
       <div class="ch-zone"><span class="ch-zone-a" title="group · ${esc(countText)}">group</span><span class="ch-zone-b" title="group · ${esc(countText)}">${esc(countText)}</span></div>
@@ -2349,9 +2374,9 @@
       </div>
       <div class="ch-val" data-group-val="${esc(group.name)}">${group.dim}</div>
       <div class="ch-btns">
-        <button class="${group.solo ? "on" : ""}" data-group-solo="${esc(group.name)}" aria-pressed="${Boolean(group.solo)}">S</button>
-        <button class="${group.mute ? "on" : ""}" data-group-mute="${esc(group.name)}" aria-pressed="${Boolean(group.mute)}">M</button>
-        <button class="swatch" data-group-edit="${esc(group.name)}" data-c="${group.color}" title="Edit ${esc(group.name)}"></button>
+        <button class="${group.solo ? "on" : ""}" data-group-solo="${esc(group.name)}" aria-pressed="${Boolean(group.solo)}" aria-label="Solo ${esc(group.name)}">S</button>
+        <button class="${group.mute ? "on" : ""}" data-group-mute="${esc(group.name)}" aria-pressed="${Boolean(group.mute)}" aria-label="Mute ${esc(group.name)}">M</button>
+        <button class="swatch" data-group-edit="${esc(group.name)}" data-c="${group.color}" title="Edit ${esc(group.name)}" aria-label="Edit ${esc(group.name)}"></button>
       </div>`;
     return strip;
   }
@@ -2378,6 +2403,8 @@
         setAttr(power, "aria-pressed", String(Boolean(light.state)));
       }
       syncFader(channel.querySelector(".vf"), gain);
+      const nameBtn = channel.querySelector("[data-select-ip]");
+      if (nameBtn) setAttr(nameBtn, "aria-current", String(light.ip === state.selectedIp));
       const val = channel.querySelector("[data-gain-val]");
       if (val && val.textContent !== String(gain)) val.textContent = String(gain);
       const solo = channel.querySelector("[data-bulb-solo]");
@@ -2418,6 +2445,8 @@
         setAttr(power, "aria-pressed", String(Boolean(ui.on)));
       }
       syncFader(strip.querySelector(".vf"), group.dim);
+      const groupNameBtn = strip.querySelector("[data-group-select]");
+      if (groupNameBtn) setAttr(groupNameBtn, "aria-current", String(state.selectedGroup === group.name));
       const val = strip.querySelector("[data-group-val]");
       if (val && val.textContent !== String(group.dim)) val.textContent = String(group.dim);
       const solo = strip.querySelector("[data-group-solo]");
@@ -2623,6 +2652,15 @@
     vfDrag = null;
     commitVf(vf);
   });
+  document.addEventListener("dblclick", (event) => {
+    const vf = event.target.closest?.(".vf");
+    if (!vf || vf.classList.contains("disabled")) return;
+    const reset = Number(vf.dataset.reset);
+    if (!Number.isFinite(reset)) return;
+    vfSet(vf, reset);
+    window.clearTimeout(vf.keyTimer);
+    vf.keyTimer = window.setTimeout(() => commitVf(vf), 260);
+  });
 
   function commitVf(vf) {
     const value = Number(vf.dataset.value);
@@ -2644,6 +2682,7 @@
 
   const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
   let dialogReturnFocus = null;
+  let popoverReturnFocus = null;
 
   function activeDialog() {
     return ["groupEditor", "sceneEditor", "setupEditor", "logEditor"]
@@ -2651,26 +2690,64 @@
       .find((node) => node && !node.classList.contains("hidden")) || null;
   }
 
+  // While a modal is open, application siblings outside .app (the track
+  // popover and the activity drawer) are inert too, restored on close.
+  function setDialogInert() {
+    const stillOpen = Boolean(activeDialog());
+    const app = document.querySelector(".app");
+    if (app) app.inert = stillOpen;
+    const popover = $("trackPopover");
+    if (popover) popover.inert = stillOpen;
+    const drawer = $("activityDrawer");
+    if (drawer) drawer.inert = stillOpen;
+  }
+
   function showDialog(id) {
     const dialog = $(id);
     if (!dialog) return;
     dialogReturnFocus = document.activeElement;
-    const app = document.querySelector(".app");
-    if (app) app.inert = true;
+    dialog.querySelectorAll("[aria-invalid]").forEach((field) => {
+      field.removeAttribute("aria-invalid");
+      field.removeAttribute("aria-describedby");
+    });
+    const span = $(`${id}Error`);
+    if (span) {
+      span.hidden = true;
+      span.textContent = "";
+    }
     dialog.classList.remove("hidden");
+    setDialogInert();
   }
 
   function hideDialog(id) {
     const dialog = $(id);
     if (!dialog || dialog.classList.contains("hidden")) return;
     dialog.classList.add("hidden");
-    const app = document.querySelector(".app");
-    const stillOpen = activeDialog();
-    if (app) app.inert = Boolean(stillOpen);
-    if (stillOpen) return;
+    setDialogInert();
+    if (activeDialog()) return;
     const back = dialogReturnFocus;
     dialogReturnFocus = null;
-    if (back && back !== document.body && document.contains(back)) back.focus();
+    if (back && back !== document.body && document.contains(back)) {
+      back.focus();
+      return;
+    }
+    document.querySelector('.shell-tabs button[aria-selected="true"]')?.focus();
+  }
+
+  function setDialogError(dialogId, field, message) {
+    const span = $(`${dialogId}Error`);
+    if (!span) return;
+    setText(span, message);
+    span.hidden = !message;
+    if (!field) return;
+    if (message) {
+      field.setAttribute("aria-invalid", "true");
+      field.setAttribute("aria-describedby", span.id);
+      field.focus();
+    } else {
+      field.removeAttribute("aria-invalid");
+      field.removeAttribute("aria-describedby");
+    }
   }
 
   function trapDialogFocus(event, dialog) {
@@ -2726,11 +2803,13 @@
     if (!dialog) return;
     const name = $("groupName").value.trim();
     if (!name) {
+      setDialogError("groupEditor", $("groupName"), "Give the group a name.");
       toast("Give the group a name.", true);
       return;
     }
     const ips = [...document.querySelectorAll("#groupMembers input:checked")].map((input) => input.value);
     if (!ips.length) {
+      setDialogError("groupEditor", document.querySelector("#groupMembers input"), "Pick at least one bulb.");
       toast("Pick at least one bulb.", true);
       return;
     }
@@ -2810,6 +2889,7 @@
   async function saveScene() {
     const name = $("sceneName").value.trim();
     if (!name) {
+      setDialogError("sceneEditor", $("sceneName"), "Give the scene a name.");
       toast("Give the scene a name.", true);
       return;
     }
@@ -3214,26 +3294,28 @@
   }
 
   function renderEqBands() {
+    // Structural signature only (no selection): a selection change never
+    // rebuilds the strip, so focus on a band button survives selection
+    // and polls; selectBand moves the .selected class in place.
     const plan = JSON.stringify({
       bands: eqBands().map((band) => [band.type, band.enabled, band.color]),
-      selected: state.eq.selected,
     });
-    if (state.eq.bandPlan === plan) {
+    const host = $("eqBands");
+    if (sameRender(host, plan)) {
       eqBands().forEach((_, index) => syncBandDom(index));
       return;
     }
-    state.eq.bandPlan = plan;
-    const host = $("eqBands");
-    host.innerHTML = eqBands().map((band, index) => {
+    const html = eqBands().map((band, index) => {
       const cut = EQ_CUT_TYPES.has(band.type);
       const icon = EQ_ICONS[band.type] || EQ_ICONS.bell;
-      return `<div class="eq-band${index === state.eq.selected ? " selected" : ""}${band.enabled === false ? " off" : ""}${cut ? " cut" : ""}" data-band-index="${index}" tabindex="0">
-        <button class="band-power ${band.enabled === false ? "" : "on"}" data-band-power="${index}" title="Enable or mute band ${index + 1}" aria-pressed="${band.enabled !== false}"${eqLocked() ? " disabled" : ""}>●</button>
-        <button class="type-btn" data-band-type="${index}" title="${esc(TYPE_LABEL[band.type] || band.type)} — click to cycle the shape"${eqLocked() ? " disabled" : ""}><svg viewBox="0 0 24 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">${icon}</svg></button>
+      return `<div class="eq-band${index === state.eq.selected ? " selected" : ""}${band.enabled === false ? " off" : ""}${cut ? " cut" : ""}" data-band-index="${index}">
+        <button class="band-power ${band.enabled === false ? "" : "on"}" data-band-power="${index}" title="Enable or mute band ${index + 1}" aria-label="Band ${index + 1} power" aria-pressed="${band.enabled !== false}"${eqLocked() ? " disabled" : ""}>●</button>
+        <button class="type-btn" data-band-type="${index}" title="${esc(TYPE_LABEL[band.type] || band.type)} — click to cycle the shape" aria-label="Band ${index + 1} shape ${esc(TYPE_LABEL[band.type] || band.type)}"${eqLocked() ? " disabled" : ""}><svg viewBox="0 0 24 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">${icon}</svg></button>
         <span class="read"><span class="freq" data-band-freq="${index}" title="${esc(fmtFreq(band.freq))} Hz">${esc(fmtFreq(band.freq))}</span><span class="gain" data-band-gain="${index}">${eqBandGainText(band)}</span></span>
-        <button class="slope-btn" data-band-slope="${index}" title="Slope — click to cycle"${eqLocked() ? " disabled" : ""}>${Number(band.slope) || 24}</button>
+        <button class="slope-btn" data-band-slope="${index}" title="Slope — click to cycle" aria-label="Band ${index + 1} slope ${Number(band.slope) || 24} dB"${eqLocked() ? " disabled" : ""}>${Number(band.slope) || 24}</button>
       </div>`;
     }).join("");
+    mountHTML(host, html, plan);
     eqBands().forEach((_, index) => syncBandDom(index));
   }
 
@@ -3261,7 +3343,10 @@
       power.classList.toggle("on", band.enabled !== false);
       setAttr(power, "aria-pressed", String(band.enabled !== false));
     }
-    if (slope) setText(slope, String(Number(band.slope) || 24));
+    if (slope) {
+      setText(slope, String(Number(band.slope) || 24));
+      setAttr(slope, "aria-label", `Band ${index + 1} slope ${Number(band.slope) || 24} dB`);
+    }
   }
 
   function renderEqControls() {
@@ -3275,7 +3360,9 @@
     setText($("eqAssign"), `${bands.length} bands · ${active} active`);
     setAttr($("eqAssign"), "title", `${bands.length} bands · ${active} active`);
     document.querySelectorAll("[data-count]").forEach((button) => {
-      button.classList.toggle("on", Number(button.dataset.count) === bands.length);
+      const active = Number(button.dataset.count) === bands.length;
+      button.classList.toggle("on", active);
+      setAttr(button, "aria-pressed", String(active));
     });
     $("eqDetect").checked = Boolean(cfg.react_active_bands);
     if (document.activeElement !== $("eqScale")) $("eqScale").value = String(Math.round(state.eq.scale / 5) * 5);
@@ -3343,9 +3430,12 @@
 
   function selectBand(index) {
     if (!eqBands()[index]) return;
+    const previous = state.eq.selected;
     state.eq.selected = index;
-    state.eq.bandPlan = "";
-    renderEqBands();
+    if (previous !== index) {
+      document.querySelectorAll(".eq-band.selected").forEach((node) => node.classList.remove("selected"));
+      document.querySelector(`.eq-band[data-band-index="${index}"]`)?.classList.add("selected");
+    }
     renderEqControls();
     drawEq();
   }
@@ -3356,7 +3446,6 @@
     if (!band) return;
     band.enabled = Boolean(enabled);
     if (band.enabled) state.eq.selected = index;
-    state.eq.bandPlan = "";
     renderEqBands();
     renderEqControls();
     drawEq();
@@ -3373,7 +3462,6 @@
     band.type = order[(current + 1) % order.length] || "bell";
     if (!bandAllowsGain(band)) band.gain = 0;
     state.eq.selected = index;
-    state.eq.bandPlan = "";
     renderEqBands();
     renderEqControls();
     drawEq();
@@ -3610,7 +3698,6 @@
     state.eq.adaptive = memory.adaptive !== false;
     state.eq.selected = clamp(state.eq.selected, 0, state.eq.bands.length - 1);
     state.eq.memory = slot;
-    state.eq.bandPlan = "";
     renderEqBands();
     renderEqControls();
     drawEq();
@@ -3637,7 +3724,6 @@
       color: PALETTE[eqBands().length % PALETTE.length],
     });
     state.eq.selected = eqBands().length - 1;
-    state.eq.bandPlan = "";
     renderEqBands();
     renderEqControls();
     drawEq();
@@ -3668,7 +3754,6 @@
       }
     }
     state.eq.selected = clamp(state.eq.selected, 0, state.eq.bands.length - 1);
-    state.eq.bandPlan = "";
     renderEqBands();
     renderEqControls();
     drawEq();
@@ -4464,6 +4549,7 @@
         cell.title = hit
           ? `Band ${bandIndex + 1} · ${fmtFreq(band.freq)} Hz → ${label}`
           : `Band ${bandIndex + 1} · ${fmtFreq(band.freq)} Hz — not assigned to ${label}`;
+        cell.setAttribute("aria-label", `Band ${bandIndex + 1} ${fmtFreq(band.freq)} Hz to ${label}: ${hit ? "assigned" : "not assigned"}`);
         cells.push(cell);
       });
     });
@@ -4740,6 +4826,8 @@
   function openTrackPopover(ip) {
     const light = lightByIp(ip);
     if (!light) return;
+    const active = document.activeElement;
+    popoverReturnFocus = active?.closest?.("[data-track-menu]")?.dataset.trackMenu === light.ip ? active : null;
     state.popoverIp = light.ip;
     state.selectedIp = light.ip;
     state.control.target = light.ip;
@@ -4752,11 +4840,20 @@
     $("trackPopoverClose").focus();
   }
 
-  function closeTrackPopover() {
+  function closeTrackPopover(restoreFocus = true) {
     if (!state.popoverIp) return;
+    const ip = state.popoverIp;
     state.popoverIp = null;
     $("trackPopover").classList.add("hidden");
     renderBrowserLights();
+    const stored = popoverReturnFocus;
+    popoverReturnFocus = null;
+    if (!restoreFocus) return;
+    const back = stored && stored.dataset?.trackMenu === ip && document.contains(stored)
+      ? stored
+      : document.querySelector(`[data-track-menu="${CSS.escape(ip)}"]`);
+    if (back) back.focus({ preventScroll: true });
+    else document.querySelector('.shell-tabs button[aria-selected="true"]')?.focus();
   }
 
   function openBrowserTab(tab, focus) {
@@ -4890,11 +4987,16 @@
         toggleBulbPower(power.dataset.powerIp);
         return;
       }
-      const head = event.target.closest(".group-row");
-      if (head) {
-        setSelectedGroup(head.dataset.group);
-        toggleGroupCollapsed(head.dataset.group);
+      const fold = event.target.closest("[data-group-fold]");
+      if (fold) {
+        toggleGroupCollapsed(fold.dataset.groupFold);
+        return;
+      }
+      const groupPick = event.target.closest("[data-group-select]");
+      if (groupPick) {
+        setSelectedGroup(groupPick.dataset.groupSelect);
         renderGroupBus();
+        if (shellTab === "rooms") renderStageSummary();
         return;
       }
       const pick = event.target.closest("[data-select-ip]");
@@ -5013,6 +5115,13 @@
       const key = event.altKey ? "react_color_b" : "react_color_a";
       patchConfig({ [key]: chip.dataset.palette }, `${event.altKey ? "B" : "A"} color ${chip.dataset.palette}`);
     });
+    on("palette", "keydown", (event) => {
+      if (!event.altKey || event.key !== "Enter") return;
+      const chip = event.target.closest("[data-palette]");
+      if (!chip) return;
+      event.preventDefault();
+      patchConfig({ react_color_b: chip.dataset.palette }, `B color ${chip.dataset.palette}`);
+    });
     // Each gradient stop owns one index: editing stop 3 writes a copy of the
     // list with only that position replaced, so the other seven never move.
     on("palette", "change", (event) => {
@@ -5076,15 +5185,15 @@
     on("whiteLeds", "click", () => patchConfig({ white_leds: !config().white_leds }));
     on("sampling", "change", () => patchConfig({ sampling: $("sampling").value }));
     on("styleSelect", "change", () => patchConfig({ style: $("styleSelect").value }));
-    on("brightness", "input", () => { $("brightnessVal").textContent = $("brightness").value; });
+    on("brightness", "input", () => { $("brightnessVal").textContent = $("brightness").value; setAttr($("brightness"), "aria-valuetext", `${$("brightness").value}%`); });
     on("brightness", "change", () => patchConfig({ brightness: Number($("brightness").value) }));
-    on("vibrance", "input", () => { $("vibranceVal").textContent = `${(Number($("vibrance").value) / 10).toFixed(1)}×`; });
+    on("vibrance", "input", () => { $("vibranceVal").textContent = `${(Number($("vibrance").value) / 10).toFixed(1)}×`; setAttr($("vibrance"), "aria-valuetext", `${(Number($("vibrance").value) / 10).toFixed(1)}×`); });
     on("vibrance", "change", () => patchConfig({ vibrance: Number($("vibrance").value) / 10 }));
     on("dryRun", "click", () => patchConfig({ dry_run: !config().dry_run }));
   }
 
   function bindTrackPopover() {
-    on("trackPopoverClose", "click", closeTrackPopover);
+    on("trackPopoverClose", "click", () => closeTrackPopover());
     on("bulbDim", "input", () => { $("bulbDimOut").value = $("bulbDim").value; });
     on("bulbDim", "change", () => {
       if (!state.popoverIp) return;
@@ -5122,6 +5231,7 @@
     const group = () => groupByName(state.selectedGroup);
     on("groupBusGain", "input", () => {
       setText($("groupBusGainOut"), $("groupBusGain").value);
+      setAttr($("groupBusGain"), "aria-valuetext", `${$("groupBusGain").value}%`);
     });
     on("groupBusGain", "change", () => {
       const target = group();
@@ -5132,6 +5242,7 @@
     on("groupBusTint", "input", () => {
       const value = Math.round(Number($("groupBusTint").value) || 0);
       setText($("groupBusTintOut"), `${value > 0 ? "+" : ""}${value}°`);
+      setAttr($("groupBusTint"), "aria-valuetext", `${value > 0 ? "+" : ""}${value}°`);
     });
     on("groupBusTint", "change", () => {
       const target = group();
@@ -5196,11 +5307,14 @@
         }
       });
     });
-    const preview = (id, out, format) => {
-      on(id, "input", () => setText($(out), format(Number($(id).value) || 0)));
+    const preview = (id, out, format, textFormat = format) => {
+      on(id, "input", () => {
+        setText($(out), format(Number($(id).value) || 0));
+        setAttr($(id), "aria-valuetext", textFormat(Number($(id).value) || 0));
+      });
     };
     preview("shaperHue", "shaperHueOut", (value) => `${value > 0 ? "+" : ""}${Math.round(value)}°`);
-    preview("shaperSat", "shaperSatOut", (value) => `${(clamp(value, 0, 300) / 100).toFixed(2)}×`);
+    preview("shaperSat", "shaperSatOut", (value) => `${(clamp(value, 0, 300) / 100).toFixed(2)}×`, (value) => `${Math.round(clamp(value, 0, 300))}%`);
     preview("shaperLevel", "shaperLevelOut", (value) => `${Math.round(clamp(value, 0, 200))}%`);
     on("shaperHue", "change", () => {
       const lamp = light();
@@ -5303,8 +5417,18 @@
         $("manualColor").click();
         return;
       }
+      const pick = event.target.closest("[data-select-ip]");
+      if (pick) return selectIp(pick.dataset.selectIp);
+      const groupPick = event.target.closest("[data-group-select]");
+      if (groupPick) {
+        setSelectedGroup(groupPick.dataset.groupSelect);
+        renderGroupList();
+        renderGroupBus();
+        return undefined;
+      }
       const channel = event.target.closest(".channel.child");
       if (channel) selectIp(channel.dataset.ip);
+      return undefined;
     });
     on("masterPower", "click", toggleMasterPower);
     on("masterAll", "click", () => updateMix({ master: { gain: 1 } }, "Master reset"));
@@ -5367,8 +5491,17 @@
         if (event.shiftKey) storeEqMemory(slot);
         else recallEqMemory(slot);
       });
+      button.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" || !event.shiftKey) return;
+        event.preventDefault();
+        storeEqMemory(button.dataset.ab);
+      });
     });
 
+    on("eqBands", "focusin", (event) => {
+      const column = event.target.closest(".eq-band");
+      if (column) selectBand(Number(column.dataset.bandIndex));
+    });
     on("eqBands", "click", (event) => {
       const power = event.target.closest("[data-band-power]");
       if (power) {
@@ -5494,7 +5627,10 @@
     });
     on("eqCanvas", "wheel", eqWheel, { passive: false });
 
-    // EQ contextual knobs
+    // EQ contextual knobs. One step source for wheel and keyboard:
+    // freq/Q are multiplicative (per-step exponent), gain is additive.
+    const EQ_KNOB_STEPS = { freq: 0.08, gain: 0.5, q: 0.1 };
+    const eqKnobStep = (key, fine = 1) => (EQ_KNOB_STEPS[key] || 0) * fine;
     document.querySelectorAll(".eq-knob").forEach((knob) => {
       knob.addEventListener("pointerdown", (event) => {
         if (event.target.closest("output")) return;
@@ -5529,15 +5665,55 @@
         if (eqLocked() && key !== "gain") return;
         event.preventDefault();
         const dir = event.deltaY < 0 ? 1 : -1;
-        if (key === "freq") band.freq = clamp(band.freq * Math.pow(2, dir * 0.08), F_MIN, F_MAX);
-        if (key === "gain") band.gain = clamp(round1(band.gain + dir * 0.5), -18, 18);
-        if (key === "q") band.q = clamp(round1(band.q * Math.pow(2, dir * 0.1)), 0.1, 18);
+        const step = eqKnobStep(key);
+        if (key === "freq") band.freq = clamp(band.freq * Math.pow(2, dir * step), F_MIN, F_MAX);
+        if (key === "gain") band.gain = clamp(round1(band.gain + dir * step), -18, 18);
+        if (key === "q") band.q = clamp(round1(band.q * Math.pow(2, dir * step)), 0.1, 18);
         syncBandDom(state.eq.selected);
         renderEqControls();
         drawEq();
         if (key === "gain") noteGroupEqGainEdit(state.eq.selected);
         scheduleEqSave(260);
       }, { passive: false });
+      // Keyboard mirror of the wheel/drag steps (Dynamics knob map):
+      // arrows one step, Shift fine (x0.2), PageUp/PageDown ten steps,
+      // Home/End to the knob range ends.
+      knob.addEventListener("keydown", (event) => {
+        const key = knob.dataset.eqknob;
+        if (eqLocked() && key !== "gain") return;
+        const band = currentBand();
+        if (!band) return;
+        const min = Number(knob.dataset.min);
+        const max = Number(knob.dataset.max);
+        let steps = 0;
+        if (event.key === "ArrowUp" || event.key === "ArrowRight") steps = 1;
+        else if (event.key === "ArrowDown" || event.key === "ArrowLeft") steps = -1;
+        else if (event.key === "PageUp") steps = 10;
+        else if (event.key === "PageDown") steps = -10;
+        else if (event.key === "Home" || event.key === "End") {
+          event.preventDefault();
+          if (key === "freq") band.freq = event.key === "Home" ? min : max;
+          else if (key === "gain") band.gain = event.key === "Home" ? min : max;
+          else band.q = event.key === "Home" ? min : max;
+          syncBandDom(state.eq.selected);
+          renderEqControls();
+          drawEq();
+          if (key === "gain") noteGroupEqGainEdit(state.eq.selected);
+          scheduleEqSave();
+          return;
+        } else return;
+        event.preventDefault();
+        const fine = event.shiftKey ? 0.2 : 1;
+        const step = eqKnobStep(key, fine) * steps;
+        if (key === "freq") band.freq = clamp(band.freq * Math.pow(2, step), min, max);
+        else if (key === "gain") band.gain = clamp(round1(band.gain + step), min, max);
+        else band.q = clamp(band.q * Math.pow(2, step), min, max);
+        syncBandDom(state.eq.selected);
+        renderEqControls();
+        drawEq();
+        if (key === "gain") noteGroupEqGainEdit(state.eq.selected);
+        scheduleEqSave();
+      });
     });
     const applyKnobDrag = () => {
       const drag = state.eq.knobDrag;
@@ -5662,6 +5838,7 @@
     if (!band) return;
     const input = document.createElement("input");
     input.className = "eq-num-input";
+    input.setAttribute?.("aria-label", `${{ freq: "Frequency", gain: "Gain", q: "Q" }[key] || key} for band ${state.eq.selected + 1}`);
     input.value = key === "freq" ? String(Math.round(band.freq)) : String(Number(band[key]).toFixed(2));
     anchor.append(input);
     input.focus();
@@ -5734,13 +5911,13 @@
     }
     if (event.key === "Escape") {
       closeTrackPopover();
-      $("activityDrawer").classList.add("hidden");
+      closeActivityDrawer();
       closeGroupEditor();
       hideDialog("sceneEditor");
       return;
     }
     if (event.target.closest?.("input, select, textarea, [contenteditable]")) return;
-    if (event.target.closest?.("button, a, [role='button'], [role='switch'], [role='tab']")) return;
+    if (event.target.closest?.("button, a, [role='button'], [role='switch'], [role='tab'], [role='slider'], .eq-knob, .vf")) return;
     const running = Boolean(state.snapshot?.session?.running);
     if (event.code === "Space") {
       event.preventDefault();
@@ -5939,6 +6116,21 @@
     syncChainArrows();
   }
 
+  function openActivityDrawer() {
+    $("activityDrawer").classList.remove("hidden");
+    setAttr($("activityBtn"), "aria-expanded", "true");
+    drawPerf();
+    $("activityClose").focus();
+  }
+
+  function closeActivityDrawer() {
+    const drawer = $("activityDrawer");
+    if (!drawer || drawer.classList.contains("hidden")) return;
+    drawer.classList.add("hidden");
+    setAttr($("activityBtn"), "aria-expanded", "false");
+    $("activityBtn").focus({ preventScroll: true });
+  }
+
   function bindGlobal() {
     bindBrowser();
     bindScenes();
@@ -5955,17 +6147,14 @@
     on("logBtn", "click", logEditor);
     on("logClose", "click", () => hideDialog("logEditor"));
     on("activityBtn", "click", () => {
-      const drawer = $("activityDrawer");
-      const open = drawer.classList.contains("hidden");
-      drawer.classList.toggle("hidden", !open);
-      setAttr($("activityBtn"), "aria-expanded", String(open));
-      if (open) drawPerf();
+      if ($("activityDrawer").classList.contains("hidden")) openActivityDrawer();
+      else closeActivityDrawer();
     });
-    on("activityClose", "click", () => $("activityDrawer").classList.add("hidden"));
+    on("activityClose", "click", closeActivityDrawer);
     document.addEventListener("pointerdown", (event) => {
       if (!state.popoverIp) return;
       if (event.target.closest("#trackPopover, [data-track-menu]")) return;
-      closeTrackPopover();
+      closeTrackPopover(false);
     });
 
     // The status square keeps the old hidden crazy trigger: three taps inside
@@ -5979,6 +6168,7 @@
       dot.classList.add("tap");
     };
     const crazyEasterEgg = () => {
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       const now = Date.now();
       dotClicks = dotClicks.filter((stamp) => now - stamp < CRAZY_WINDOW);
       dotClicks.push(now);
@@ -5995,12 +6185,6 @@
       action("/api/crazy", { target: "all" }, message, $("statusDot"));
     };
     on("statusDot", "click", crazyEasterEgg);
-    on("statusDot", "keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        crazyEasterEgg();
-      }
-    });
   }
 
   function boot() {

@@ -1146,7 +1146,7 @@ class EqTests(unittest.TestCase):
         for call in (
             "setSelectedGroup(null)",
             "setSelectedGroup(group.name)",
-            "setSelectedGroup(head.dataset.group)",
+            "setSelectedGroup(groupPick.dataset.groupSelect)",
             "setSelectedGroup(card.dataset.groupSelect)",
         ):
             with self.subTest(call=call):
@@ -2419,10 +2419,7 @@ const out = {};
         keydown = JS[JS.index('on("eqBands", "keydown"'):JS.index('on("eqBands", "pointerdown"')]
         row = JS[JS.index('on("eqBands", "pointerdown"'):JS.index('// EQ graph direct manipulation')]
         eqscale = JS[JS.index('on("eqScale", "input"'):JS.index('on("eqAdaptive"')]
-        knobs_start = JS.index(
-            'document.querySelectorAll(".eq-knob").forEach((knob) => {',
-            JS.index('on("eqCanvas", "dblclick"'),
-        )
+        knobs_start = JS.index("const EQ_KNOB_STEPS")
         knobs = JS[knobs_start:JS.index('// Compressor controls')]
         numeric = JS[numeric_start:JS.index('document.addEventListener("keydown"', numeric_start)]
         harness = """
@@ -3384,7 +3381,7 @@ console.log(JSON.stringify(out));
     def test_bypass_keeps_the_band_plan(self):
         self.assertIn("react_eq_enabled", JS)
         self.assertIn("react_eq_enabled", WEBUI)
-        self.assertIn('title="Bypass the parametric EQ"', HTML)
+        self.assertIn('title="EQ enabled"', HTML)
         self.assertIn("anull", CORE + LUA)
         for selector in (".device.off", ".bypass-tag", ".dev-bypassed"):
             with self.subTest(selector=selector):
@@ -3613,7 +3610,7 @@ console.log(JSON.stringify(out));
         self.assertEqual(list(payload["groups"]), ["A"])
         # Lifecycle handlers suspend before their request and resolve the
         # suspended save from the outcome (restore on failure included).
-        save_editor = JS[JS.index("async function saveGroupEditor"):JS.index("async function saveGroupEditor") + 1400]
+        save_editor = JS[JS.index("async function saveGroupEditor"):JS.index("async function saveGroupEditor") + 1750]
         self.assertLess(
             save_editor.index("suspendPendingCompGroup(dialog.previous)"),
             save_editor.index('action("/api/group"'),
@@ -3750,6 +3747,44 @@ class CspSafeMarkupTests(unittest.TestCase):
 
 
 class KeyboardFocusTests(unittest.TestCase):
+    def test_r7a_semantic_anchors(self):
+        # R7a: EQ knobs take keyboard steps; the band strip keeps focus
+        # across selection/polls; mixer names are real buttons; palette
+        # entries are buttons with Alt+Enter for colour B.
+        knobs = JS[JS.index('document.querySelectorAll(".eq-knob")'):JS.index("// Compressor controls")]
+        self.assertIn('knob.addEventListener("keydown"', knobs)
+        self.assertIn('event.key === "PageUp"', knobs)
+        bands = JS[JS.index("function renderEqBands"):JS.index("function eqBandGainText")]
+        self.assertIn("mountHTML(host, html, plan)", bands)
+        self.assertNotIn('tabindex="0"', bands)
+        self.assertIn("Band ${index + 1} power", bands)
+        self.assertIn("Band ${index + 1} shape", bands)
+        self.assertIn('on("eqBands", "focusin"', JS)
+        self.assertIn('[data-group-select]', JS)
+        self.assertNotIn("channel.tabIndex = 0", JS.split("function channelStrip")[1].split("function groupStrip")[0])
+        self.assertIn('<button type="button" data-palette=', JS)
+        self.assertIn('on("palette", "keydown"', JS)
+        # Dialog errors, popover/drawer focus restoration, inert siblings.
+        for dialog_id in ("groupEditor", "sceneEditor", "setupEditor", "logEditor"):
+            with self.subTest(dialog=dialog_id):
+                self.assertIn(f'id="{dialog_id}Error"', HTML)
+        self.assertIn("function setDialogError", JS)
+        self.assertIn("popoverReturnFocus", JS)
+        self.assertIn("function openActivityDrawer", JS)
+        self.assertIn("function closeActivityDrawer", JS)
+        self.assertNotIn('id="logView" aria-live', HTML)
+        self.assertIn('id="statusDot" aria-label="Panel status"', HTML.replace('type="button" class="logo" id="statusDot"', 'id="statusDot"'))
+        self.assertIn("[role='slider'], .eq-knob, .vf", JS)
+        # R7b: one step source for EQ wheel+keyboard, slope value in its
+        # accessible name, palette label per mode, role=img indicators.
+        self.assertIn("const EQ_KNOB_STEPS = { freq: 0.08, gain: 0.5, q: 0.1 }", JS)
+        self.assertIn("const eqKnobStep = (key, fine = 1)", JS)
+        self.assertEqual(JS.count("eqKnobStep(key"), 2)
+        self.assertIn("Band ${index + 1} slope ${Number(band.slope) || 24} dB", JS)
+        self.assertIn("Set soft colour ${color} (Alt+Enter for loud)", JS)
+        self.assertIn('id="groupBusPower" title="Group bus audible" role="img"', HTML)
+        self.assertIn("closeTrackPopover(false)", JS)
+
     def test_browser_tabs_follow_the_tablist_pattern(self):
         self.assertIn('role="tablist"', HTML)
         self.assertIn('aria-label="Browser sections"', HTML)
@@ -3802,7 +3837,8 @@ class KeyboardFocusTests(unittest.TestCase):
         for function in ("showDialog", "hideDialog", "trapDialogFocus"):
             with self.subTest(function=function):
                 self.assertIn(f"function {function}", JS)
-        self.assertIn("app.inert = true", JS)
+        self.assertIn("app.inert = stillOpen", JS)
+        self.assertIn("popover.inert = stillOpen", JS)
         self.assertIn("dialogReturnFocus", JS)
         self.assertIn('if (event.key === "Tab")', JS)
 
