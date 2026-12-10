@@ -198,6 +198,48 @@
     return run;
   }
 
+  // Snapshot-diff (R6c): top-level payload paths excluded from the
+  // structural hash because they change without invalidating any render —
+  // `resources` (cpu/ram/udp/fps figures, refreshed by the directed perf
+  // path in the skip branch below) and `lux` (its `age` ticks every poll;
+  // the readout is refreshed by updateLuxReadout on the same path).
+  // `crazy.remaining` (countdown) is dropped to active/target, and
+  // lights[].power is quantized to display precision (0.1 W), matching the
+  // hardware-list signature. Everything else — config, lights (dimming/
+  // hex included: they drive popover/mapper colours), tracks, mix, bands,
+  // scenes, session/log, static catalogues — stays in the hash, so any
+  // visible change still re-renders with the same timing as before.
+  const VOLATILE_SNAPSHOT_PATHS = ["resources", "lux"];
+
+  function stableStringify(value) {
+    if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+    if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(",")}}`;
+  }
+
+  function snapshotHash(data) {
+    const copy = {};
+    for (const key of Object.keys(data || {})) {
+      if (VOLATILE_SNAPSHOT_PATHS.includes(key)) continue;
+      if (key === "lights" && Array.isArray(data[key])) {
+        copy[key] = data[key].map((light) => {
+          if (!light || typeof light !== "object") return light;
+          const watts = Number(light.power);
+          return light.power != null && Number.isFinite(watts)
+            ? { ...light, power: Math.round(watts * 10) / 10 }
+            : light;
+        });
+      } else if (key === "crazy" && data[key] && typeof data[key] === "object") {
+        copy[key] = { active: Boolean(data[key].active), target: data[key].target ?? null };
+      } else {
+        copy[key] = data[key];
+      }
+    }
+    return stableStringify(copy);
+  }
+
+  let lastSnapshotHash = null;
+
   function applySnapshot(data) {
     if (!data || !data.config) return;
     state.snapshot = data;
@@ -223,6 +265,15 @@
     }
     syncEqFromSnapshot();
     syncCompFromSnapshot();
+    const hash = snapshotHash(data);
+    if (hash === lastSnapshotHash) {
+      // Identical structure: skip the render pass and run only the
+      // directed volatile updates (perf figures + lux readout).
+      if (typeof updateTransportPerf === "function") updateTransportPerf();
+      if (typeof updateLuxReadout === "function") updateLuxReadout();
+      return;
+    }
+    lastSnapshotHash = hash;
     renderAll();
   }
 
@@ -523,33 +574,47 @@
     node.style.setProperty("--c", color);
   }
 
+  // View gating (R6c): view-owned sub-renders run only for their view;
+  // openShellTab force-renders the destination view on entry so nothing
+  // is ever stale on return. Global rows stay always: transport/status,
+  // the track popover (overlay over any view), the spec/transport bands
+  // mount (the transport strip lives in the top bar), the log drawer,
+  // perf figures and colour painting.
   function renderAll() {
     if (!state.snapshot) return;
     renderTransport();
     if (shellTab === "now") renderNow();
-    renderBrowserLights();
-    renderGroupList();
-    renderDevicesTab();
+    if (shellTab === "rooms") {
+      renderBrowserLights();
+      renderGroupList();
+      renderDevicesTab();
+    }
     renderControl();
-    renderSessionBoard();
-    renderSceneCards();
-    renderSource();
+    if (shellTab === "scenes") {
+      renderSessionBoard();
+      renderSceneCards();
+    }
+    if (shellTab === "devices") {
+      renderSource();
+      renderGroupBus();
+      renderShaper();
+      renderEqBands();
+      renderEqControls();
+      renderMapper();
+    }
     renderTrackPopover();
-    renderGroupBus();
-    renderShaper();
     if (shellTab === "rooms") renderStageSummary();
-    renderChannels();
-    renderEqBands();
-    renderEqControls();
-    renderMapper();
+    if (shellTab === "mixer") renderChannels();
     renderSpec();
     renderLog();
     updateTransportPerf();
     paintColors();
-    if (shellTab === "devices") syncChainArrows();
-    if (!document.hidden) {
-      drawEq();
-      drawScope();
+    if (shellTab === "devices") {
+      syncChainArrows();
+      if (!document.hidden) {
+        drawEq();
+        drawScope();
+      }
     }
   }
 
@@ -1390,6 +1455,27 @@
     if (document.activeElement !== select) select.value = value;
   }
 
+  // Directed lux readout: runs inside renderSource and on the
+  // snapshot-diff skip path, where `lux.age` ticks without a full render.
+  function updateLuxReadout() {
+    const snapshot = state.snapshot;
+    if (!snapshot) return;
+    const cfg = config();
+    const lux = snapshot.lux || null;
+    const luxValue = Number(lux?.value);
+    const luxTarget = Math.round(Number(cfg.lux_target) || 50);
+    if (!cfg.auto_lux) {
+      setText($("luxReadout"), "off");
+      setAttr($("luxReadout"), "title", `Auto Lux is off; target ${luxTarget} lx`);
+    } else if (!lux || !Number.isFinite(luxValue)) {
+      setText($("luxReadout"), "no sensor");
+      setAttr($("luxReadout"), "title", `No fresh sensor reading; target ${luxTarget} lx`);
+    } else {
+      setText($("luxReadout"), `${luxValue.toFixed(luxValue < 10 ? 1 : 0)} lx${lux.fresh ? "" : " · stale"}`);
+      setAttr($("luxReadout"), "title", `Sensor ${luxValue.toFixed(1)} lx, target ${luxTarget} lx${lux.fresh ? "" : `, stale ${Math.round(Number(lux.age) || 0)} s`}`);
+    }
+  }
+
   function renderSource() {
     const snapshot = state.snapshot;
     if (!snapshot) return;
@@ -1405,19 +1491,7 @@
     if (document.activeElement !== $("strength")) $("strength").value = String(Math.round((Number(cfg.react_amount) || 0) * 100));
     setText($("strengthOut"), String(Math.round((Number(cfg.react_amount) || 0) * 100)));
     setSwitch($("autoLux"), Boolean(cfg.auto_lux));
-    const lux = snapshot.lux || null;
-    const luxValue = Number(lux?.value);
-    const luxTarget = Math.round(Number(cfg.lux_target) || 50);
-    if (!cfg.auto_lux) {
-      setText($("luxReadout"), "off");
-      setAttr($("luxReadout"), "title", `Auto Lux is off; target ${luxTarget} lx`);
-    } else if (!lux || !Number.isFinite(luxValue)) {
-      setText($("luxReadout"), "no sensor");
-      setAttr($("luxReadout"), "title", `No fresh sensor reading; target ${luxTarget} lx`);
-    } else {
-      setText($("luxReadout"), `${luxValue.toFixed(luxValue < 10 ? 1 : 0)} lx${lux.fresh ? "" : " · stale"}`);
-      setAttr($("luxReadout"), "title", `Sensor ${luxValue.toFixed(1)} lx, target ${luxTarget} lx${lux.fresh ? "" : `, stale ${Math.round(Number(lux.age) || 0)} s`}`);
-    }
+    updateLuxReadout();
     fillSelect($("colorMode"), (snapshot.color_modes || []).map((mode) => [mode.id, mode.label]), cfg.react_color_mode);
     setText($("colorModeTag"), String(cfg.react_color_mode || "bands").toUpperCase());
     setSwitch($("whiteLeds"), Boolean(cfg.white_leds));
@@ -1465,6 +1539,12 @@
       if (panel.hidden === active) panel.hidden = !active;
     });
     if (tab === "devices") {
+      renderSource();
+      renderGroupBus();
+      renderShaper();
+      renderEqBands();
+      renderEqControls();
+      renderMapper();
       drawEq();
       drawScope();
       syncChainArrows();
@@ -1474,7 +1554,17 @@
       if (active) active.focus();
     }
     if (tab === "now") renderNow();
-    if (tab === "rooms") renderStageSummary();
+    if (tab === "rooms") {
+      renderBrowserLights();
+      renderGroupList();
+      renderDevicesTab();
+      renderStageSummary();
+    }
+    if (tab === "scenes") {
+      renderSessionBoard();
+      renderSceneCards();
+    }
+    if (tab === "mixer") renderChannels();
   }
 
   function bindShellTabs() {
@@ -4471,13 +4561,18 @@
       }
     }
     const levels = state.meter.bands || [];
-    specNodeCache.spec.forEach((bar, index) => {
-      if (!bar) return;
-      const level = Number(levels[index]);
-      const height = Number.isFinite(level) ? clamp((level + 60) / 60, 0.02, 1) * 100 : 2;
-      const next = `${height.toFixed(1)}%`;
-      if (bar.style.height !== next) bar.style.height = next;
-    });
+    // The transport bars live in the top bar and update in every view;
+    // the analyser card and its stats only write while Mixer is shown.
+    const inMixer = shellTab === "mixer";
+    if (inMixer) {
+      specNodeCache.spec.forEach((bar, index) => {
+        if (!bar) return;
+        const level = Number(levels[index]);
+        const height = Number.isFinite(level) ? clamp((level + 60) / 60, 0.02, 1) * 100 : 2;
+        const next = `${height.toFixed(1)}%`;
+        if (bar.style.height !== next) bar.style.height = next;
+      });
+    }
     specNodeCache.tband.forEach((bar, index) => {
       if (!bar) return;
       const level = Number(levels[index]);
@@ -4485,6 +4580,7 @@
       const next = `${height.toFixed(0)}%`;
       if (bar.style.height !== next) bar.style.height = next;
     });
+    if (!inMixer) return;
     const meter = state.meter;
     setText($("inRms"), Number.isFinite(meter.rms) ? minus(meter.rms.toFixed(1)) : "—");
     setText($("inPeak"), Number.isFinite(meter.peak) ? minus(meter.peak.toFixed(1)) : "—");
@@ -5715,11 +5811,13 @@
         ceiling: Number.isFinite(data.ceiling) ? data.ceiling : -6,
         bands: Array.isArray(data.bands) ? data.bands : [],
       };
-      updateMeters();
-      updateDynamicsReadout();
-      updateMapper();
+      if (shellTab === "rooms" || shellTab === "mixer") updateMeters();
+      if (shellTab === "devices") {
+        updateDynamicsReadout();
+        updateMapper();
+        drawScope();
+      }
       updateSpec();
-      drawScope();
     } catch (_) {
       /* the next tick retries */
     }

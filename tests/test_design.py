@@ -413,6 +413,103 @@ class ShellTests(unittest.TestCase):
         self.assertIn("background: rgba(255,255,255,.10)", delete_rule)
         self.assertIn("border: 1px solid var(--line-2)", delete_rule)
 
+    def test_snapshot_hash_ignores_only_the_documented_volatiles(self):
+        # Behavioural: run the real snapshotHash/stableStringify block
+        # from app.js under Node. Identical snapshots (modulo the
+        # documented volatile paths) hash equal; any structural change
+        # (config, group, light, hold) changes the hash; key order is
+        # irrelevant because the stringify sorts keys.
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not available for the JS behaviour test")
+        start = JS.index("const VOLATILE_SNAPSHOT_PATHS")
+        end = JS.index("function applySnapshot")
+        block = JS[start:end]
+        harness = block + """
+const base = {
+  version: "1", demo: true,
+  config: { react: "color", groups: { Walls: ["192.0.2.11"] }, brightness: 100 },
+  lights: [{ ip: "192.0.2.11", name: "Left wall", on: true, dimming: 62, hex: "#ffbe78", power: 4.24 }],
+  tracks: [{ ip: "192.0.2.11", gain: 1, hold: null, clip: null }],
+  mix: { groups: { Walls: { gain: 1 } } },
+  lux: { value: 120.5, age: 3.2, fresh: true },
+  crazy: { active: true, remaining: 4.9, target: "all" },
+  resources: { cpu: 1.2, ram_mb: 120.4, udp_kbps: 3.1, at: 111 },
+  session: { running: false, log: ["boot"] },
+};
+const clone = (v) => JSON.parse(JSON.stringify(v));
+const out = {};
+const h0 = snapshotHash(base);
+const shuffled = { session: base.session, resources: base.resources, crazy: base.crazy,
+  lux: base.lux, mix: base.mix, tracks: base.tracks, lights: base.lights,
+  config: { brightness: 100, groups: { Walls: ["192.0.2.11"] }, react: "color" },
+  demo: true, version: "1" };
+out.keyOrderSame = snapshotHash(shuffled) === h0;
+const volatile = clone(base);
+volatile.resources = { cpu: 9.9, ram_mb: 999.9, udp_kbps: 0, at: 222 };
+volatile.lux = { value: 55.5, age: 99.9, fresh: false };
+volatile.crazy = { active: true, remaining: 0.4, target: "all" };
+out.volatileSame = snapshotHash(volatile) === h0;
+out.powerTickSame = snapshotHash((() => { const v = clone(base); v.lights[0].power = 4.21; return v; })()) === h0;
+out.powerStepDiffers = snapshotHash((() => { const v = clone(base); v.lights[0].power = 4.26; return v; })()) !== h0;
+const cfg = clone(base); cfg.config.brightness = 90;
+out.configDiffers = snapshotHash(cfg) !== h0;
+const grp = clone(base); grp.config.groups = { Hall: ["192.0.2.11"] };
+out.groupDiffers = snapshotHash(grp) !== h0;
+const hold = clone(base); hold.tracks[0].hold = "Focus"; hold.tracks[0].clip = "Focus";
+out.holdDiffers = snapshotHash(hold) !== h0;
+const dim = clone(base); dim.lights[0].dimming = 63;
+out.dimmingDiffers = snapshotHash(dim) !== h0;
+console.log(JSON.stringify(out));
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "snaphash.js"
+            script.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [node, str(script)], capture_output=True, text=True,
+                encoding="utf-8", timeout=30,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = json.loads(result.stdout.strip().splitlines()[-1])
+        for case in ("keyOrderSame", "volatileSame", "powerTickSame"):
+            with self.subTest(case=case):
+                self.assertTrue(out[case])
+        for case in ("powerStepDiffers", "configDiffers", "groupDiffers", "holdDiffers", "dimmingDiffers"):
+            with self.subTest(case=case):
+                self.assertTrue(out[case])
+
+    def test_renderall_gates_view_owned_renders(self):
+        # R6c: view-owned sub-renders run only for their view; entering a
+        # tab force-renders its owners so nothing reads stale.
+        render_all = JS[JS.index("function renderAll()"):JS.index("function renderTransport()")]
+        for snippet in (
+            'if (shellTab === "scenes")',
+            "renderSessionBoard();",
+            "renderSceneCards();",
+            'if (shellTab === "mixer") renderChannels();',
+            'if (shellTab === "devices") {',
+            "renderEqControls();",
+            "renderSpec();",
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, render_all)
+        entry = JS[JS.index("function openShellTab"):JS.index("function bindShellTabs")]
+        for snippet in (
+            'if (tab === "mixer") renderChannels();',
+            "renderSessionBoard();",
+            "renderSceneCards();",
+            "renderBrowserLights();",
+            "syncChainArrows();",
+        ):
+            with self.subTest(entry=snippet):
+                self.assertIn(snippet, entry)
+        tick = JS[JS.index("async function meterTick()"):JS.index("let resizeTimer")]
+        self.assertIn('if (shellTab === "rooms" || shellTab === "mixer") updateMeters();', tick)
+        self.assertIn('if (shellTab === "devices") {', tick)
+        spec = JS[JS.index("function updateSpec()"):JS.index("function renderLog")]
+        self.assertIn('const inMixer = shellTab === "mixer";', spec)
+        self.assertIn("specNodeCache.tband", spec)
+
     def test_device_rack_is_eq_comp_mapper_in_order(self):
         order = [
             HTML.index('id="eqDevice"'),
