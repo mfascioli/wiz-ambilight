@@ -546,7 +546,7 @@
     renderLog();
     updateTransportPerf();
     paintColors();
-    syncChainArrows();
+    if (shellTab === "devices") syncChainArrows();
     if (!document.hidden) {
       drawEq();
       drawScope();
@@ -1095,6 +1095,20 @@
     }
     const columns = list.reduce((total, group) => total + 1 + group.ips.length, 0);
     const rows = scenes.length;
+    // Key first, like renderChannels: an unchanged board never pays for
+    // the detached cell build below.
+    const key = JSON.stringify({
+      groups: list.map((group) => [group.name, Boolean(group.pseudo), group.ips]),
+      bulbs: list.map((group) => group.ips.map((ip) => {
+        const light = lightByIp(ip);
+        return light ? [light.ip, light.name || light.ip] : null;
+      })),
+      scenes: scenes.map((scene) => scene.name),
+      rows,
+      holds: tracks().map((track) => [track.ip, Boolean(track.hold), track.clip]),
+      summary: clipName(),
+    });
+    if (!sameRender(board, key)) {
     const cells = [];
     const corner = document.createElement("div");
     corner.className = "scene-cell corner";
@@ -1238,19 +1252,9 @@
       hint.innerHTML = 'No scenes stored — <b class="amber">Capture scene</b> to fill the board.';
       cells.push(hint);
     }
-    const key = JSON.stringify({
-      groups: list.map((group) => [group.name, Boolean(group.pseudo), group.ips]),
-      bulbs: list.map((group) => group.ips.map((ip) => {
-        const light = lightByIp(ip);
-        return light ? [light.ip, light.name || light.ip] : null;
-      })),
-      scenes: scenes.map((scene) => scene.name),
-      rows,
-      holds: tracks().map((track) => [track.ip, Boolean(track.hold), track.clip]),
-      summary: clipName(),
-    });
     if (mountNodes(board, cells, key)) {
       board.style.gridTemplateColumns = `128px repeat(${Math.max(1, columns)}, minmax(0, 1fr))`;
+    }
     }
     syncBoardColors(board);
     const heldCount = tracks().filter((track) => track.hold).length;
@@ -1463,6 +1467,7 @@
     if (tab === "devices") {
       drawEq();
       drawScope();
+      syncChainArrows();
     }
     if (focus || focusWasInside) {
       const active = document.querySelector('.shell-tabs button[aria-selected="true"]');
@@ -1674,13 +1679,14 @@
     const list = groups();
     setText($("nowRoomsCount"), `${list.length} groups · ${list.reduce((n, g) => n + g.ips.length, 0)} bulbs`);
     const anySolo = list.some((g) => g.solo);
-    const key = JSON.stringify(list.map((g) => [g.name, g.ips, Math.round(g.gain * 100), g.mute, g.solo, anySolo, state.selectedGroup === g.name]));
+    const key = JSON.stringify(list.map((g) => [g.name, g.ips, Math.round(g.gain * 100), g.mute, g.solo, anySolo, groupUi(g.name).on, state.selectedGroup === g.name]));
+    if (sameRender(host, key)) return;
     const html = list.length
       ? list.map((g) => {
           const level = Math.round(g.gain * 100);
           const names = g.ips.map((ip) => lightByIp(ip)?.name || ip).join(" · ");
           const word = g.mute ? "Muted" : g.solo ? "Solo" : groupAudible(g.name) ? "On" : "Off";
-          return `<button type="button" class="now-room${state.selectedGroup === g.name ? " on" : ""}" data-now-group="${esc(g.name)}" aria-pressed="${state.selectedGroup === g.name}" aria-label="${esc(g.name)}, ${level}%, ${word}"><span class="r1"><span class="dot"></span><b>${esc(g.name)}</b><span class="pct">${level}%</span></span><span class="bulbs">${esc(names)} · ${word}</span><span class="bar"><i data-now-roomlevel="${level}"></i></span></button>`;
+          return `<button type="button" class="now-room${state.selectedGroup === g.name ? " on" : ""}" data-now-group="${esc(g.name)}" aria-pressed="${state.selectedGroup === g.name}" aria-label="${esc(g.name)}, ${level}%, ${word}"><span class="r1"><span class="dot"></span><b>${esc(g.name)}</b><span class="pct">${level}%</span></span><span class="bulbs">${word} · ${esc(names)}</span><span class="bar"><i data-now-roomlevel="${level}"></i></span></button>`;
         }).join("")
       : '<div class="empty">No groups yet. Create one in Rooms.</div>';
     if (mountHTML(host, html, key)) {
@@ -1703,6 +1709,7 @@
     const list = groups();
     setText($("nowScenesNote"), scenes.length ? `${scenes.length} saved ${scenes.length === 1 ? "look" : "looks"} · tap to play per group` : "saved looks");
     const key = JSON.stringify([scenes.map((s) => s.name), list.map((g) => [g.name, g.ips, g.ips.map(trackClip)])]);
+    if (sameRender(host, key)) return;
     const html = scenes.length && list.length
       ? scenes.map((scene) => {
           let anyPlaying = false;
@@ -1828,8 +1835,10 @@
       `${String(cfg.mode || "attach").toUpperCase()} · ${reactionInfo()?.label || "—"}`,
       `Dynamics ${comp.enabled ? "On" : "Bypassed"}`,
     ].join(" · ");
+    const key = JSON.stringify([note, state.selectedGroup, cfg.mode, comp.enabled]);
+    if (sameRender(host, key)) return;
     const html = `<p><b>00 Source → 01 EQ → 02 Dynamics</b><br>03 Mapper → 04 Group bus → 05 Color Shaper</p><p class="now-note">${esc(note)}</p>`;
-    mountHTML(host, html, JSON.stringify([note, state.selectedGroup, cfg.mode, comp.enabled]));
+    mountHTML(host, html, key);
   }
 
   function renderNowMixer() {
@@ -1837,6 +1846,7 @@
     if (!host) return;
     const list = groups();
     const key = JSON.stringify(list.map((g) => [g.name, Math.round(g.gain * 100), g.mute, g.solo, state.selectedGroup === g.name]));
+    if (sameRender(host, key)) return;
     const html = list.length
       ? list.map((g) => {
           const level = Math.round(g.gain * 100);
@@ -2164,6 +2174,7 @@
 
   function vfInit(root) {
     root.querySelectorAll(".vf").forEach((vf) => {
+      vf._vfRect = null;
       vf.value = Number(vf.dataset.value);
       vfPaint(vf);
     });
@@ -2175,6 +2186,8 @@
     const step = Number(vf.dataset.step) || 1;
     let value = min + Math.round((Number(next) - min) / step) * step;
     value = clamp(Number(value.toFixed(6)), min, max);
+    // Quantized value unchanged: no writes, no input event.
+    if (Number(vf.dataset.value) === value) return value;
     vf.dataset.value = String(value);
     vf.value = value;
     vfPaint(vf);
@@ -2184,7 +2197,11 @@
 
   function vfFromPointer(vf, clientY) {
     const body = vf.querySelector(".vf-body") || vf;
-    const rect = body.getBoundingClientRect();
+    let rect = vf._vfRect;
+    if (!rect) {
+      rect = body.getBoundingClientRect();
+      vf._vfRect = rect;
+    }
     if (!rect.height) return Number(vf.dataset.value);
     const min = Number(vf.dataset.min);
     const max = Number(vf.dataset.max);
@@ -2491,11 +2508,18 @@
   }
 
   let vfDrag = null;
+  // The drag rect is read once at pointerdown; scroll/resize invalidate
+  // it (a rebuild drops the element, and with it the cached rect).
+  const invalidateVfRect = () => { if (vfDrag) vfDrag._vfRect = null; };
+  window.addEventListener("resize", invalidateVfRect);
+  window.addEventListener("scroll", invalidateVfRect, { capture: true, passive: true });
   document.addEventListener("pointerdown", (event) => {
     const vf = event.target.closest?.(".vf");
     if (!vf || event.button !== 0) return;
     event.preventDefault();
     vf.focus({ preventScroll: true });
+    const body = vf.querySelector(".vf-body") || vf;
+    vf._vfRect = body.getBoundingClientRect();
     vfSet(vf, vfFromPointer(vf, event.clientY));
     vfDrag = vf;
   });
@@ -3583,10 +3607,21 @@
     return ((18 - clamp(gain, -18, 18)) / 36) * height;
   }
 
+  // Per-canvas ctx/size cache: a hit skips getContext and the backing-size
+  // work; the CSS-size check still catches layout changes, and resize
+  // clears the map outright (see scheduleCanvasRedraw).
+  const canvasCache = new Map();
   function prepareCanvas(canvas) {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const hit = canvasCache.get(canvas);
+    if (hit && hit.dpr === dpr && canvas.clientWidth === hit.cssW && canvas.clientHeight === hit.cssH
+      && canvas.width === hit.bw && canvas.height === hit.bh) {
+      hit.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      hit.ctx.clearRect(0, 0, hit.cssW, hit.cssH);
+      return { ctx: hit.ctx, width: hit.cssW, height: hit.cssH };
+    }
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
     const width = Math.round(rect.width * dpr);
     const height = Math.round(rect.height * dpr);
     if (canvas.width !== width || canvas.height !== height) {
@@ -3596,12 +3631,30 @@
     const ctx = canvas.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, rect.width, rect.height);
+    canvasCache.set(canvas, { ctx, dpr, cssW: rect.width, cssH: rect.height, bw: width, bh: height });
     return { ctx, width: rect.width, height: rect.height };
   }
 
+  let eqDrawKey = "";
   function drawEq() {
     const canvas = $("eqCanvas");
     if (!canvas) return;
+    // Effective-signature cache: identical bands (slope included — it
+    // shapes the cut curves)/scope/selection/size, drag state and meter
+    // levels mean the previous frame is still on the canvas. Meter levels
+    // are quantized to whole dB in the key: sub-dB wobble is invisible at
+    // these heights, so this is a deliberate frame-equality approximation,
+    // not an exact one.
+    const drawKey = JSON.stringify([
+      state.eq.signature, state.eqScope, state.selectedGroup, state.eq.selected,
+      state.eq.scale, state.eq.adaptive, config().react_eq_enabled !== false,
+      canvas.clientWidth, canvas.clientHeight,
+      state.eq.dragging ? [state.eq.dragging.index, state.eq.dragging.mode] : null,
+      eqBands().map((band) => [band.freq, band.gain, band.q, band.slope, band.enabled, band.type, band.color]),
+      (state.meter.bands || []).map((value) => (Number.isFinite(Number(value)) ? Math.round(Number(value)) : null)),
+    ]);
+    if (drawKey === eqDrawKey && canvas.width) return;
+    eqDrawKey = drawKey;
     const prepared = prepareCanvas(canvas);
     if (!prepared) return;
     const { ctx, width, height } = prepared;
@@ -3730,6 +3783,8 @@
       y: event.clientY - rect.top,
       width: rect.width,
       height: rect.height,
+      left: rect.left,
+      top: rect.top,
     };
   }
 
@@ -3750,17 +3805,42 @@
       startQ: Number(band.q) || 1.4,
       width: point.width,
       height: point.height,
+      left: point.left ?? point.x - event.clientX,
+      top: point.top ?? point.y - event.clientY,
     };
+    drawEq();
     event.preventDefault();
   }
 
+  // Drag moves coalesce into one pending frame; the latest coordinates
+  // win and pointerup flushes them synchronously for an exact final state.
   function moveEqDrag(event) {
+    if (!state.eq.dragging) return;
+    state.eq.dragPoint = { clientX: event.clientX, clientY: event.clientY, shiftKey: Boolean(event.shiftKey) };
+    if (typeof requestAnimationFrame !== "function") {
+      applyEqDragPoint();
+      return;
+    }
+    if (state.eq.dragFrame) return;
+    state.eq.dragFrame = requestAnimationFrame(() => {
+      state.eq.dragFrame = null;
+      applyEqDragPoint();
+    });
+  }
+
+  function applyEqDragPoint() {
     const drag = state.eq.dragging;
-    if (!drag) return;
+    const saved = state.eq.dragPoint;
+    if (!drag || !saved) return;
     const band = eqBands()[drag.index];
     if (!band) return;
-    const point = eqPoint(event);
-    const fine = event.shiftKey ? 0.2 : 1;
+    const point = {
+      x: saved.clientX - (drag.left || 0),
+      y: saved.clientY - (drag.top || 0),
+      width: drag.width,
+      height: drag.height,
+    };
+    const fine = saved.shiftKey ? 0.2 : 1;
     if (drag.mode === "q") {
       if (!eqLocked()) {
         band.q = clamp(drag.startQ * Math.pow(2, (-(point.y - drag.startY) / 90) * fine), 0.1, 18);
@@ -3782,9 +3862,15 @@
   }
 
   function endEqDrag() {
+    if (state.eq.dragFrame) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(state.eq.dragFrame);
+      state.eq.dragFrame = null;
+      applyEqDragPoint();
+    }
     const drag = state.eq.dragging;
     if (!drag) return;
     state.eq.dragging = null;
+    drawEq();
     const band = eqBands()[drag.index];
     if (!band) return;
     const gainChanged = (Number(band.gain) || 0) !== (Number(drag.startGain) || 0);
@@ -4243,6 +4329,14 @@
       setText($("mapAssign"), `${bands.length} bands · 0 bulbs · auto`);
       return;
     }
+    // Key first, like renderChannels: an unchanged grid never pays for
+    // the detached cell build below.
+    const key = JSON.stringify({
+      bands: bands.map((band) => band.freq),
+      lamps: lamps.map((lamp) => [lamp.ip, lamp.name || lamp.ip]),
+      active: Boolean(config().react_active_bands),
+    });
+    if (!sameRender(grid, key)) {
     const cells = [];
     const corner = document.createElement("div");
     corner.className = "map-cell corner";
@@ -4283,14 +4377,10 @@
         cells.push(cell);
       });
     });
-    const key = JSON.stringify({
-      bands: bands.map((band) => band.freq),
-      lamps: lamps.map((lamp) => [lamp.ip, lamp.name || lamp.ip]),
-      active: Boolean(config().react_active_bands),
-    });
     if (mountNodes(grid, cells, key)) {
       grid.style.gridTemplateColumns = `minmax(56px, 4.3fr) repeat(${Math.max(1, bands.length)}, minmax(0, 1fr))`;
       paintColors(grid);
+    }
     }
     syncMapperColors();
     setText($("mapAssign"), `${bands.length} bands · ${lamps.length} bulbs · ${config().react_active_bands ? "active" : "auto"}`);
@@ -4313,12 +4403,21 @@
     });
   }
 
+  const mapperCellCache = { sig: null, cells: [] };
   function updateMapper() {
-    const bands = eqBands();
+    const grid = $("mapGrid");
+    const sig = grid ? RENDER_KEYS.get(grid) : null;
+    if (!grid || mapperCellCache.sig !== sig) {
+      mapperCellCache.sig = sig;
+      mapperCellCache.cells = [];
+      if (grid) {
+        grid.querySelectorAll("[data-map-band]").forEach((cell) => {
+          if (cell.classList.contains("hit")) mapperCellCache.cells.push([cell, Number(cell.dataset.mapBand)]);
+        });
+      }
+    }
     const levels = state.meter.bands || [];
-    document.querySelectorAll("[data-map-band]").forEach((cell) => {
-      const index = Number(cell.dataset.mapBand);
-      if (!cell.classList.contains("hit")) return;
+    mapperCellCache.cells.forEach(([cell, index]) => {
       const level = Number(levels[index]);
       const normalized = Number.isFinite(level) ? clamp((level + 60) / 60, 0, 1) : 0.1;
       const next = normalized.toFixed(3);
@@ -4351,17 +4450,36 @@
     }
   }
 
+  const specNodeCache = { sig: null, spec: [], tband: [] };
   function updateSpec() {
+    const specRoot = $("specBars");
+    const tbandRoot = $("transportBands");
+    const sig = `${RENDER_KEYS.get(specRoot) || ""}|${RENDER_KEYS.get(tbandRoot) || ""}`;
+    if (specNodeCache.sig !== sig) {
+      specNodeCache.sig = sig;
+      specNodeCache.spec = [];
+      specNodeCache.tband = [];
+      if (specRoot) {
+        specRoot.querySelectorAll("[data-spec-index]").forEach((bar) => {
+          specNodeCache.spec[Number(bar.dataset.specIndex)] = bar;
+        });
+      }
+      if (tbandRoot) {
+        tbandRoot.querySelectorAll("[data-tband-index]").forEach((bar) => {
+          specNodeCache.tband[Number(bar.dataset.tbandIndex)] = bar;
+        });
+      }
+    }
     const levels = state.meter.bands || [];
-    document.querySelectorAll("[data-spec-index]").forEach((bar) => {
-      const index = Number(bar.dataset.specIndex);
+    specNodeCache.spec.forEach((bar, index) => {
+      if (!bar) return;
       const level = Number(levels[index]);
       const height = Number.isFinite(level) ? clamp((level + 60) / 60, 0.02, 1) * 100 : 2;
       const next = `${height.toFixed(1)}%`;
       if (bar.style.height !== next) bar.style.height = next;
     });
-    document.querySelectorAll("[data-tband-index]").forEach((bar) => {
-      const index = Number(bar.dataset.tbandIndex);
+    specNodeCache.tband.forEach((bar, index) => {
+      if (!bar) return;
       const level = Number(levels[index]);
       const height = Number.isFinite(level) ? clamp((level + 60) / 60, 0.05, 1) * 100 : 4;
       const next = `${height.toFixed(0)}%`;
@@ -4388,12 +4506,32 @@
     }
   }
 
+  const meterNodeCache = { sig: null, byIp: new Map(), byGroup: new Map() };
   function updateMeters() {
+    const root = $("channelList");
+    const sig = root ? RENDER_KEYS.get(root) : null;
+    if (!root || meterNodeCache.sig !== sig) {
+      meterNodeCache.sig = sig;
+      meterNodeCache.byIp = new Map();
+      meterNodeCache.byGroup = new Map();
+      if (root) {
+        root.querySelectorAll("[data-meter-ip]").forEach((bar) => {
+          const list = meterNodeCache.byIp.get(bar.dataset.meterIp) || [];
+          list.push(bar);
+          meterNodeCache.byIp.set(bar.dataset.meterIp, list);
+        });
+        root.querySelectorAll("[data-group-meter]").forEach((bar) => {
+          const list = meterNodeCache.byGroup.get(bar.dataset.groupMeter) || [];
+          list.push(bar);
+          meterNodeCache.byGroup.set(bar.dataset.groupMeter, list);
+        });
+      }
+    }
     const level = Number.isFinite(state.meter.db) ? clamp((state.meter.db + 60) / 60, 0, 1) : 0;
     lights().forEach((light) => {
       const height = light.online ? Math.max(6, level * 100) : 0;
       const next = `${height.toFixed(1)}%`;
-      document.querySelectorAll(`[data-meter-ip="${CSS.escape(light.ip)}"]`).forEach((bar) => {
+      (meterNodeCache.byIp.get(light.ip) || []).forEach((bar) => {
         if (bar.style.height !== next) bar.style.height = next;
       });
     });
@@ -4404,7 +4542,7 @@
         ? members.reduce((sum, light) => sum + Number(light.dimming || 0), 0) / members.length
         : 0;
       const next = `${audible ? clamp(average, 0, 100) : 0}%`;
-      document.querySelectorAll(`[data-group-meter="${CSS.escape(group.name)}"]`).forEach((bar) => {
+      (meterNodeCache.byGroup.get(group.name) || []).forEach((bar) => {
         if (bar.style.height !== next) bar.style.height = next;
       });
     }
@@ -5193,23 +5331,42 @@
       state.eq.rowDrag = { index, startX: event.clientX, startY: event.clientY, freq: band.freq, gain: Number(band.gain) || 0 };
       event.preventDefault();
     });
-    window.addEventListener("pointermove", (event) => {
+    const applyRowDrag = () => {
       const rowDrag = state.eq.rowDrag;
-      if (!rowDrag) return;
+      const saved = state.eq.rowEvent;
+      if (!rowDrag || !saved) return;
       const band = eqBands()[rowDrag.index];
       if (!band) return;
-      const fine = event.shiftKey ? 0.2 : 1;
+      const fine = saved.shiftKey ? 0.2 : 1;
       if (!eqLocked()) {
-        band.freq = clamp(rowDrag.freq * Math.pow(2, ((event.clientX - rowDrag.startX) / 100) * fine), F_MIN, F_MAX);
+        band.freq = clamp(rowDrag.freq * Math.pow(2, ((saved.clientX - rowDrag.startX) / 100) * fine), F_MIN, F_MAX);
       }
       if (bandAllowsGain(band)) {
-        band.gain = clamp(round1(rowDrag.gain + ((rowDrag.startY - event.clientY) / 12) * fine), -18, 18);
+        band.gain = clamp(round1(rowDrag.gain + ((rowDrag.startY - saved.clientY) / 12) * fine), -18, 18);
       }
       syncBandDom(rowDrag.index);
       renderEqControls();
       drawEq();
+    };
+    window.addEventListener("pointermove", (event) => {
+      if (!state.eq.rowDrag) return;
+      state.eq.rowEvent = { clientX: event.clientX, clientY: event.clientY, shiftKey: Boolean(event.shiftKey) };
+      if (typeof requestAnimationFrame !== "function") {
+        applyRowDrag();
+        return;
+      }
+      if (state.eq.rowFrame) return;
+      state.eq.rowFrame = requestAnimationFrame(() => {
+        state.eq.rowFrame = null;
+        applyRowDrag();
+      });
     });
     window.addEventListener("pointerup", () => {
+      if (state.eq.rowFrame) {
+        if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(state.eq.rowFrame);
+        state.eq.rowFrame = null;
+        applyRowDrag();
+      }
       const rowDrag = state.eq.rowDrag;
       if (!rowDrag) return;
       state.eq.rowDrag = null;
@@ -5286,22 +5443,41 @@
         scheduleEqSave(260);
       }, { passive: false });
     });
-    window.addEventListener("pointermove", (event) => {
+    const applyKnobDrag = () => {
       const drag = state.eq.knobDrag;
-      if (!drag) return;
+      const saved = state.eq.knobEvent;
+      if (!drag || !saved) return;
       if (eqLocked() && drag.key !== "gain") return;
       const band = currentBand();
       if (!band) return;
-      const fine = event.shiftKey ? 0.2 : 1;
-      const delta = (drag.startY - event.clientY) * fine;
+      const fine = saved.shiftKey ? 0.2 : 1;
+      const delta = (drag.startY - saved.clientY) * fine;
       if (drag.key === "freq") band.freq = clamp(drag.value * Math.pow(2, delta / 90), F_MIN, F_MAX);
       if (drag.key === "gain") band.gain = clamp(round1(drag.value + (delta / 140) * 36), -18, 18);
       if (drag.key === "q") band.q = clamp(round1(drag.value * Math.pow(2, delta / 110)), 0.1, 18);
       syncBandDom(state.eq.selected);
       renderEqControls();
       drawEq();
+    };
+    window.addEventListener("pointermove", (event) => {
+      if (!state.eq.knobDrag) return;
+      state.eq.knobEvent = { clientY: event.clientY, shiftKey: Boolean(event.shiftKey) };
+      if (typeof requestAnimationFrame !== "function") {
+        applyKnobDrag();
+        return;
+      }
+      if (state.eq.knobFrame) return;
+      state.eq.knobFrame = requestAnimationFrame(() => {
+        state.eq.knobFrame = null;
+        applyKnobDrag();
+      });
     });
     window.addEventListener("pointerup", () => {
+      if (state.eq.knobFrame) {
+        if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(state.eq.knobFrame);
+        state.eq.knobFrame = null;
+        applyKnobDrag();
+      }
       const drag = state.eq.knobDrag;
       if (!drag) return;
       state.eq.knobDrag = null;
@@ -5551,6 +5727,8 @@
 
   let resizeTimer = 0;
   function scheduleCanvasRedraw() {
+    canvasCache.clear();
+    eqDrawKey = "";
     window.clearTimeout(resizeTimer);
     resizeTimer = window.setTimeout(() => {
       drawEq();
@@ -5631,6 +5809,7 @@
     // A wheel or touch gesture during the jump pin means the user takes
     // the chain back: drop pin and timer so scroll derivation resumes.
     const clearJumpPin = () => {
+      if (!chainJumpTimer && chainActive === null) return;
       window.clearTimeout(chainJumpTimer);
       chainJumpTimer = null;
       chainActive = null;
@@ -5638,7 +5817,8 @@
     };
     center.addEventListener("wheel", clearJumpPin, { passive: true });
     center.addEventListener("touchstart", clearJumpPin, { passive: true });
-    center.addEventListener("scroll", () => {
+    let chainScrollFrame = null;
+    const handleChainScroll = () => {
       if (chainJumpTimer) {
         // Programmatic jump still travelling: keep the pinned chip.
         syncChainArrows();
@@ -5646,6 +5826,17 @@
       }
       chainActive = null;
       syncChainArrows();
+    };
+    center.addEventListener("scroll", () => {
+      if (typeof requestAnimationFrame !== "function") {
+        handleChainScroll();
+        return;
+      }
+      if (chainScrollFrame) return;
+      chainScrollFrame = requestAnimationFrame(() => {
+        chainScrollFrame = null;
+        handleChainScroll();
+      });
     }, { passive: true });
     syncChainArrows();
   }
