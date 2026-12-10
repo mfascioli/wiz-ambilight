@@ -3873,6 +3873,89 @@ class KeyboardFocusTests(unittest.TestCase):
         self.assertIn('name="theme-color"', HTML)
         self.assertIn("font-variant-numeric: tabular-nums", CSS)
 
+    def test_computed_contrast_ratios_meet_the_floors(self):
+        # R7c: relative-luminance ratios computed from the actual tokens.
+        # Assumption (the only compositing the tokens need): every surface
+        # is an rgba() white over the opaque --bg root, so surfaces are
+        # composited over --bg first; control borders are then blended
+        # over the composited surface they delimit. Pairs that cannot be
+        # expressed this way (text over gradients/photos) are excluded.
+        def parse(value):
+            value = value.strip()
+            if value.startswith("#"):
+                digits = value[1:]
+                return tuple(int(digits[i:i + 2], 16) for i in (0, 2, 4)), 1.0
+            match = re.match(r"rgba\((\d+),\s*(\d+),\s*(\d+),\s*([0-9.]+)\)", value)
+            self.assertIsNotNone(match, value)
+            return tuple(int(match.group(i)) for i in (1, 2, 3)), float(match.group(4))
+
+        def luminance(rgb):
+            def channel(c):
+                c = c / 255
+                return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+            r, g, b = (channel(c) for c in rgb)
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+        def ratio(fg, bg):
+            first, second = luminance(fg), luminance(bg)
+            return (max(first, second) + 0.05) / (min(first, second) + 0.05)
+
+        bg, _ = parse(TOKENS["--bg"])
+
+        def composite(token):
+            rgb, alpha = parse(TOKENS[token])
+            return tuple(round(rgb[i] * alpha + bg[i] * (1 - alpha)) for i in range(3))
+
+        surfaces = {name: composite(token) for name, token in (
+            ("panel", "--panel"), ("panel-2", "--panel-2"), ("well", "--well"))}
+        for fg_token in ("--text", "--muted", "--dim"):
+            fg, _ = parse(TOKENS[fg_token])
+            for surface_name, surface in surfaces.items():
+                with self.subTest(pair=f"{fg_token} on {surface_name}"):
+                    self.assertGreaterEqual(ratio(fg, surface), 4.5)
+        placeholder = re.search(r"\.search input::placeholder \{ color: ([^;]+); \}", CSS).group(1)
+        if placeholder.startswith("var("):
+            placeholder = TOKENS[placeholder[4:-1].strip()]
+        placeholder_rgb, _ = parse(placeholder)
+        self.assertGreaterEqual(ratio(placeholder_rgb, surfaces["well"]), 4.5)
+        line_rgb, line_alpha = parse(TOKENS["--line-2"])
+        for surface_name, surface in surfaces.items():
+            border = tuple(round(line_rgb[i] * line_alpha + surface[i] * (1 - line_alpha)) for i in range(3))
+            with self.subTest(pair=f"--line-2 on {surface_name}"):
+                self.assertGreaterEqual(ratio(border, surface), 3.0)
+        focus_rgb, _ = parse(TOKENS["--focus"])
+        self.assertGreaterEqual(ratio(focus_rgb, surfaces["panel"]), 3.0)
+
+    def test_target_floors_are_pinned(self):
+        # R7c representative floors per family (24px piso, 44px primarios).
+        for snippet in (
+            ".power {\n  width: 24px; height: 24px;",
+            "#masterPower, #manualPower { width: 44px; height: 44px; }",
+            ".tbtn {\n  flex: 0 0 auto;\n  width: 44px; height: 44px;",
+            ".logo {\n  width: 44px; height: 44px;",
+            ".ghost {\n  min-height: 24px;",
+            ".range-order button { width: 24px; height: 24px;",
+            ".switch { width: 44px; height: 24px;",
+            ".vf {\n  position: relative;\n  width: 24px;",
+            ".eq-band.cut { flex-basis: 128px; min-width: 128px; }",
+            ".group-editor #groupSave, .group-editor #sceneSave, .group-editor #setupSave { min-height: 44px; }",
+            # R7d leftovers: member chips ride their own --line shadow,
+            # browser fold/pick and card/channel names keep the 24px
+            # floor, colour inputs are 24 tall, gaps are 8.
+            "border: 1px solid var(--line-2); background: var(--panel);",
+            ".group-row .fold {\n  flex: 0 0 auto; min-width: 24px; min-height: 24px;",
+            ".group-row .group-pick {\n  flex: 1; min-width: 0; min-height: 24px;",
+            "#view-mixer .ch-name { font-size: 11px; min-height: 24px; }",
+            ".color-input { width: 22px; min-height: 24px;",
+            ".insp-row .color-input { width: 20px; min-height: 24px; }",
+            ".range-stop input[type=\"color\"] {\n  width: 100%;\n  min-height: 24px;",
+            ".range-order { display: inline-flex; align-items: center; gap: 8px;",
+            ".transport-mid { display: flex; align-items: center; gap: 8px;",
+            ".group-editor .swatches button:focus-visible { outline: 2px solid #fff;",
+        ):
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, CSS)
+
     def test_canvases_are_labelled_or_hidden(self):
         self.assertIn('id="eqCanvas" role="img"', HTML)
         self.assertIn('id="perfCanvas" role="img"', HTML)
