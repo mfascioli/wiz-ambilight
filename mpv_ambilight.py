@@ -44,6 +44,7 @@ import ipaddress
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import socket
@@ -683,10 +684,97 @@ def _normalize_dyn(raw, name: str):
     return dyn
 
 
+def _is_canonical_band_key(key) -> bool:
+    """Whether `key` has the exact syntax `band_key` produces.
+
+    Validates form only: `f` prefix, two-decimal frequency and Q within the
+    EQ limits, a known type and a permitted slope, plus an exact round-trip
+    through `band_key`. Membership in the current plan is deliberately not
+    checked, so a valid orphan key survives a geometry edit while a
+    malformed key that could never identify a band is rejected.
+    """
+    if not isinstance(key, str):
+        return False
+    parts = key.split("|")
+    if len(parts) != 4:
+        return False
+    freq_part, kind, slope_part, q_part = parts
+    if not freq_part.startswith("f"):
+        return False
+    freq_text = freq_part[1:]
+    if not re.fullmatch(r"\d+\.\d{2}", freq_text):
+        return False
+    if not re.fullmatch(r"\d+\.\d{2}", q_part):
+        return False
+    if kind not in EQ_BAND_TYPES or slope_part not in ("12", "24", "48"):
+        return False
+    freq = float(freq_text)
+    q = float(q_part)
+    if not (EQ_FREQ_MIN <= freq <= EQ_FREQ_MAX and EQ_Q_MIN <= q <= EQ_Q_MAX):
+        return False
+    rebuilt = band_key(
+        {"freq": freq, "type": kind, "slope": int(slope_part), "q": q}
+    )
+    return rebuilt == key
+
+
+def _normalize_eq_override(raw, name: str):
+    """Optional per-group EQ gains for the mix bus (Stage 6.2, Tier P).
+
+    No `eq` (or an explicit null) inherits the live global EQ gain curve. A
+    present `eq` must be a complete object `{scale, gains}`: `scale` (0-200)
+    replaces the global scale for the group, and `gains` maps canonical band
+    keys (`band_key`) to absolute replacement gains (-18..+18 dB). The gains
+    map itself may be sparse by design: a band without an entry uses the
+    current global gain times the group's scale, so topology changes degrade
+    safely instead of rejecting the document. Keys must carry canonical
+    `band_key` syntax (validated without reference to the current plan):
+    valid orphans left by a geometry edit are preserved verbatim, while
+    malformed keys reject the document. Structurally valid overrides are
+    never dropped by the backend (panel-side pruning is a 6.2c concern).
+    Structural errors reject the whole mix, like every other field; the
+    lenient `normalize_eq_bands` is deliberately not reused here.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(f"group {name}: eq must be an object")
+    missing = [field for field in ("scale", "gains") if field not in raw]
+    if missing:
+        raise ValueError(
+            f"group {name}: eq is incomplete (missing {', '.join(missing)}); "
+            f"omit eq to inherit the global EQ"
+        )
+    scale = _mix_number(
+        raw["scale"], f"group {name}: eq scale", EQ_SCALE_MIN, EQ_SCALE_MAX
+    )
+    raw_gains = raw["gains"]
+    if not isinstance(raw_gains, dict):
+        raise ValueError(f"group {name}: eq gains must be an object")
+    gains = {}
+    for key, value in raw_gains.items():
+        if not _is_canonical_band_key(key):
+            raise ValueError(
+                f"group {name}: eq gain keys must be canonical band keys"
+            )
+        gains[key] = _mix_number(
+            value, f"group {name}: eq gain {key}", -EQ_GAIN_LIMIT, EQ_GAIN_LIMIT
+        )
+    return {"scale": scale, "gains": gains}
+
+
 def _normalize_group(raw, name: str) -> dict:
     if not isinstance(raw, dict):
         raise ValueError(f"group {name} must be an object")
-    group = {"gain": 1.0, "hue": 0.0, "sat": 1.0, "mute": False, "solo": False, "dyn": None}
+    group = {
+        "gain": 1.0,
+        "hue": 0.0,
+        "sat": 1.0,
+        "mute": False,
+        "solo": False,
+        "dyn": None,
+        "eq": None,
+    }
     if "gain" in raw:
         group["gain"] = _mix_number(
             raw["gain"], f"group {name}: gain", 0.0, MIX_GAIN_MAX
@@ -703,6 +791,8 @@ def _normalize_group(raw, name: str) -> dict:
         group["solo"] = _mix_bool(raw["solo"], f"group {name}: solo")
     if "dyn" in raw:
         group["dyn"] = _normalize_dyn(raw["dyn"], name)
+    if "eq" in raw:
+        group["eq"] = _normalize_eq_override(raw["eq"], name)
     return group
 
 
@@ -871,6 +961,27 @@ def group_dynamics_map(mix, lights) -> dict:
         name = track.get("group")
         group = groups.get(name) if name else None
         resolved[ip] = (group or {}).get("dyn")
+    return resolved
+
+
+def group_eq_map(mix, lights) -> dict:
+    """Resolve each lamp's per-group EQ override from a mix snapshot.
+
+    Returns ``{ip: eq-or-None}``; ``None`` (ungrouped lamp or group without
+    its own EQ gains) inherits the live global gain curve exactly. Pure
+    function of the snapshot, installed with the Dynamics generation
+    immediately before the update that consumes it (Stage 6.2, Tier P): the
+    Lua analyser bank and detection stay global; only the Python gain/scale
+    transform resolves per group.
+    """
+    tracks = (mix or {}).get("tracks") or {}
+    groups = (mix or {}).get("groups") or {}
+    resolved = {}
+    for ip in lights:
+        track = tracks.get(ip) or {}
+        name = track.get("group")
+        group = groups.get(name) if name else None
+        resolved[ip] = (group or {}).get("eq")
     return resolved
 
 
@@ -1694,6 +1805,23 @@ def eq_band_allows_gain(band) -> bool:
     return str(band.get("type") or "bell") in EQ_GAIN_TYPES
 
 
+def band_key(band) -> str:
+    """Stable identity of one EQ band for per-group gains (Stage 6.2).
+
+    Canonical geometry key built only from normalized band values, so every
+    producer (panel, CLI, Reaction) derives the identical key for the same
+    band whatever the plan order. Frequency and Q use fixed two-decimal
+    formatting (locale-independent); slope and type are already canonical
+    after `normalize_eq_bands`. Bands with identical geometry share a key
+    and therefore a per-group gain.
+    """
+    return (
+        f"f{float(band.get('freq', 0.0)):.2f}|{band.get('type') or 'bell'}"
+        f"|{int(band.get('slope', EQ_DEFAULT_SLOPE))}"
+        f"|{float(band.get('q', EQ_DEFAULT_Q)):.2f}"
+    )
+
+
 def eq_effective_q(band, adaptive: bool = True) -> float:
     """Base Q, optionally narrowed as the band's gain rises.
 
@@ -2244,10 +2372,28 @@ class Reaction:
         # Stage 6.1: per-IP Dynamics overrides resolved from the mix bus
         # ({ip: dyn-or-None}); detection stays global in this instance.
         self._group_dyn = {}
+        # Stage 6.2 (Tier P): per-IP EQ gain overrides ({ip: eq-or-None})
+        # resolved from the same bus snapshot. The analyser bank, detection
+        # and assignments stay global; only gains/scale resolve per group.
+        self._group_eq = {}
 
     def set_group_dynamics(self, mapping) -> None:
         """Install the latest bus-resolved per-IP Dynamics overrides."""
         self._group_dyn = dict(mapping or {})
+
+    def set_group_eq(self, mapping) -> None:
+        """Install the latest bus-resolved per-IP EQ overrides (Stage 6.2)."""
+        self._group_eq = dict(mapping or {})
+
+    def _eq_for(self, ip: str):
+        """Effective per-group EQ override for one lamp, or None to inherit.
+
+        None means the lamp uses the live global gains and scale exactly. A
+        present override replaces both (its scale was frozen at
+        materialisation; bands missing from its gains map fall back to the
+        current global gain — see `_shape_bands`).
+        """
+        return self._group_eq.get(ip)
 
     def _dynamics_for(self, ip: str) -> dict:
         """Effective Dynamics parameters for one lamp.
@@ -2420,7 +2566,7 @@ class Reaction:
             return blend_rgb(self.color_a, self.color_b, level)
         return self.color_a
 
-    def _shape_bands(self, values, peaks):
+    def _shape_bands(self, values, peaks, override=None):
         """Apply the graphic EQ's gain and API-style thrust.
 
         The shape itself is applied by the Lua analyser's filter bank: a bell,
@@ -2428,8 +2574,24 @@ class Reaction:
         stage only offsets the detected level, so gain still never touches
         mpv's output. A disabled band reports nothing, and a bypassed EQ uses
         no gain at all, matching the flat `anull` filter graph.
+
+        Stage 6.2 (Tier P): `override` is one group's `{scale, gains}` set.
+        The effective gain per band is the resolution formula
+
+            base = override gain for the band key, else the global gain
+            effective = base * (override scale or global scale) / 100
+
+        Thrust stays a global offset (keyed on the global auto mode, exactly
+        as before); a group's Dynamics `auto` never enters this stage. With
+        no override the result is bit-identical to the pre-6.2 path.
         """
-        scale = 0.0 if not self.eq_on else self.eq_scale / 100.0
+        if not self.eq_on:
+            scale = 0.0
+        elif override:
+            scale = float(override.get("scale", self.eq_scale)) / 100.0
+        else:
+            scale = self.eq_scale / 100.0
+        override_gains = override.get("gains") if override else None
         gains = []
         for band in self.eq:
             if band.get("enabled", True) is False:
@@ -2437,7 +2599,12 @@ class Reaction:
             elif not eq_band_allows_gain(band):
                 gains.append(0.0)
             else:
-                gains.append(float(band.get("gain", 0.0)) * scale)
+                base = float(band.get("gain", 0.0))
+                if override_gains:
+                    key = band_key(band)
+                    if key in override_gains:
+                        base = float(override_gains[key])
+                gains.append(base * scale)
         thrust = [
             eq_thrust_db(float(band.get("freq", 0.0)))
             if self.auto in ("api", "hybrid")
@@ -2517,6 +2684,12 @@ class Reaction:
             and all(value is None for value in combined)
         ):
             return
+        # Detection (activity floors, beat transients, the shared band_db
+        # readout) always runs on the globally-shaped levels. Stage 6.2
+        # per-group EQ re-shapes these same raw measurements per group in
+        # the bulb loop below, without touching detection.
+        raw_combined = combined
+        raw_peaks = peaks
         combined, peaks = self._shape_bands(combined, peaks)
         self.band_db = combined
         self.band_peak_db = peaks
@@ -2621,22 +2794,43 @@ class Reaction:
         range_positions = {
             ip: index for index, ip in enumerate(range_lights)
         }
+        plan_cache = {}
         for index, ip in enumerate(lights):
             assigned = assignments[ip]
             # A group Dynamics override re-drives only this lamp's levels;
-            # detection, assignments and colour choice stay global.
+            # detection and assignments stay global. Stage 6.2 (Tier P): a
+            # group EQ override additionally re-shapes this lamp's measured
+            # levels with its own gains/scale, and its dominant band is then
+            # chosen over those re-shaped levels.
             override = self._group_dyn.get(ip)
-            if override:
+            eq_override = self._eq_for(ip)
+            driven = None
+            ip_overall = None
+            if eq_override:
+                plan_key = id(eq_override)
+                plan_combined = plan_cache.get(plan_key)
+                if plan_combined is None:
+                    plan_combined, _plan_peaks = self._shape_bands(
+                        raw_combined, raw_peaks, override=eq_override
+                    )
+                    plan_cache[plan_key] = plan_combined
+            else:
+                plan_combined = combined
+            if override or eq_override:
                 params = self._dynamics_for(ip)
                 driven = [
                     self._drive_level(value, params) if active[band_index] else 0.0
-                    for band_index, value in enumerate(combined)
+                    for band_index, value in enumerate(plan_combined)
                 ]
                 if self.active_bands:
                     ip_overall = (
                         max((driven[band_index] for band_index in soloed), default=0.0)
                         if soloed
                         else max(driven)
+                    )
+                elif eq_override and soloed:
+                    ip_overall = max(
+                        (driven[band_index] for band_index in soloed), default=0.0
                     )
                 elif overall_db is not None:
                     ip_overall = self._drive_level(overall_db, params)
@@ -2649,18 +2843,17 @@ class Reaction:
                     if active[band_index]
                 ]
                 if active_assigned:
-                    if override:
-                        level = sum(
-                            driven[band_index] for band_index in active_assigned
-                        ) / len(active_assigned)
-                    else:
-                        level = sum(
-                            self.band_levels[band_index]
-                            for band_index in active_assigned
-                        ) / len(active_assigned)
+                    level_source = driven if driven is not None else self.band_levels
+                    level = sum(
+                        level_source[band_index] for band_index in active_assigned
+                    ) / len(active_assigned)
+                    # With a group EQ override the colour band is the
+                    # strongest band after that group's gains; with only a
+                    # Dynamics override the choice stays global (Stage 6.1).
+                    color_source = driven if (eq_override and driven is not None) else self.band_levels
                     color_band = max(
                         active_assigned,
-                        key=lambda band_index: self.band_levels[band_index],
+                        key=lambda band_index: color_source[band_index],
                     )
                     pulses = [
                         self.band_at[band_index]
@@ -2673,8 +2866,16 @@ class Reaction:
                     color_band = assigned[0]
                     pulse = self.beat_at
             else:
-                level = ip_overall if override else overall
-                color_band = dominant
+                level = ip_overall if driven is not None else overall
+                if eq_override and driven is not None:
+                    # Dominant band per group: argmax over this group's
+                    # gain-shaped driven levels (Stage 6.2 decision).
+                    color_band = max(
+                        soloed if soloed else (enabled_indices or range(self.band_count)),
+                        key=lambda band_index: driven[band_index],
+                    )
+                else:
+                    color_band = dominant
                 pulse = self.beat_at
             self.levels[ip] = level
             self.pulse_at[ip] = pulse
@@ -3282,9 +3483,16 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
                             # frame installs another — levels and envelope
                             # never mix generations, and a config change
                             # takes effect on the next processed frame.
+                            # The Stage 6.2 EQ generation installs at the
+                            # same point, from the same snapshot.
                             reaction.set_group_dynamics(
                                 group_dynamics_map(bus.mix, lights)
                             )
+                            # Stage 6.2 (Tier P): per-group EQ gains ride the
+                            # same generation. The Lua analyser bank and all
+                            # detection stay global; only Python gain/scale
+                            # resolution is per group, live next frame.
+                            reaction.set_group_eq(group_eq_map(bus.mix, lights))
                             raw = {}
                             if has_zones:
                                 for ip, zone in zip(lights, zone_names):

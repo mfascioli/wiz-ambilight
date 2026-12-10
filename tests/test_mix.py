@@ -109,6 +109,113 @@ class NormalizeMixTests(unittest.TestCase):
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 m.normalize_mix(raw)
 
+    def test_group_without_eq_inherits_global_eq(self):
+        mix = m.normalize_mix({"groups": {"Living": {"gain": 0.8}}})
+        self.assertIsNone(mix["groups"]["Living"]["eq"])
+        explicit = m.normalize_mix({"groups": {"Living": {"eq": None}}})
+        self.assertIsNone(explicit["groups"]["Living"]["eq"])
+
+    def test_group_eq_is_normalized_and_sparse_gains_are_valid(self):
+        # Stage 6.2 (Tier P): a complete {scale, gains} object. The gains
+        # map may be sparse (absent band = global gain fallback) and may
+        # carry orphan keys no longer in the global plan; the backend
+        # preserves both verbatim.
+        mix = m.normalize_mix(
+            {
+                "groups": {
+                    "Living": {
+                        "eq": {
+                            "scale": 150,
+                            "gains": {
+                                "f247.00|bell|24|1.40": -3.5,
+                                "f31.00|bell|24|1.40": 2.0,
+                            },
+                            "future": "dropped",
+                        }
+                    }
+                }
+            }
+        )
+        self.assertEqual(
+            mix["groups"]["Living"]["eq"],
+            {
+                "scale": 150.0,
+                "gains": {"f247.00|bell|24|1.40": -3.5, "f31.00|bell|24|1.40": 2.0},
+            },
+        )
+        scale_only = m.normalize_mix(
+            {"groups": {"Living": {"eq": {"scale": 50, "gains": {}}}}}
+        )
+        self.assertEqual(
+            scale_only["groups"]["Living"]["eq"], {"scale": 50.0, "gains": {}}
+        )
+
+    def test_invalid_group_eq_rejects_the_whole_document(self):
+        complete = {"scale": 100.0, "gains": {"f247.00|bell|24|1.40": -3.5}}
+        for raw in (
+            {"groups": {"Living": {"eq": []}}},
+            # Incomplete objects are rejected: omit eq entirely to inherit.
+            {"groups": {"Living": {"eq": {}}}},
+            {"groups": {"Living": {"eq": {"scale": 100.0}}}},
+            {"groups": {"Living": {"eq": {"gains": {}}}}},
+            {"groups": {"Living": {"eq": {**complete, "scale": 201}}}},
+            {"groups": {"Living": {"eq": {**complete, "scale": -1}}}},
+            {"groups": {"Living": {"eq": {**complete, "scale": True}}}},
+            {"groups": {"Living": {"eq": {**complete, "scale": "100"}}}},
+            {"groups": {"Living": {"eq": {**complete, "gains": []}}}},
+            {"groups": {"Living": {"eq": {**complete, "gains": {"f247.00|bell|24|1.40": 19}}}}},
+            {"groups": {"Living": {"eq": {**complete, "gains": {"f247.00|bell|24|1.40": -19}}}}},
+            {"groups": {"Living": {"eq": {**complete, "gains": {"f247.00|bell|24|1.40": False}}}}},
+            {"groups": {"Living": {"eq": {**complete, "gains": {"k" * 65: 1.0}}}}},
+            {"groups": {"Living": {"eq": {**complete, "gains": {7: 1.0}}}}},
+        ):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                m.normalize_mix(raw)
+
+    def test_group_eq_malformed_band_keys_are_rejected(self):
+        # Keys must carry canonical band_key syntax; membership in the
+        # current plan is never required (valid orphans above survive),
+        # but a key that could never be produced by band_key() rejects
+        # the whole document instead of being silently ignored forever.
+        for key in (
+            "esto-no-es-una-band-key",
+            "f247.0|bell|24|1.40",
+            "247.00|bell|24|1.40",
+            "f0247.00|bell|24|1.40",
+            "f247.00|bogus|24|1.40",
+            "f247.00|Bell|24|1.40",
+            "f247.00|bell|99|1.40",
+            "f247.00|bell|24|1.4",
+            "f99999.00|bell|24|1.40",
+            "f10.00|bell|24|1.40",
+            "f247.00|bell|24|99.00",
+            "f247.00|bell|24|0.01",
+            "f247.00|bell|24",
+        ):
+            raw = {"groups": {"Living": {"eq": {"scale": 100.0, "gains": {key: 1.0}}}}}
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                m.normalize_mix(raw)
+        # Boundary-valid canonical keys (orphans included) are accepted.
+        mix = m.normalize_mix(
+            {
+                "groups": {
+                    "Living": {
+                        "eq": {
+                            "scale": 100.0,
+                            "gains": {
+                                "f20.00|bell|12|0.10": 1.0,
+                                "f20000.00|notch|48|18.00": -1.0,
+                            },
+                        }
+                    }
+                }
+            }
+        )
+        self.assertEqual(
+            set(mix["groups"]["Living"]["eq"]["gains"]),
+            {"f20.00|bell|12|0.10", "f20000.00|notch|48|18.00"},
+        )
+
     def test_invalid_master_rejects_the_whole_document(self):
         for raw in (
             {"master": []},

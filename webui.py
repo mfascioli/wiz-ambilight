@@ -2149,6 +2149,16 @@ class Panel:
                             target.pop("dyn", None)
                         else:
                             target["dyn"] = entry["dyn"]
+                    if "eq" in entry:
+                        # Stage 6.2 (Tier P): per-group EQ gains. null
+                        # returns the group to inheriting the global curve.
+                        # Orphan band keys are preserved verbatim here; the
+                        # backend normalizer keeps structurally valid
+                        # overrides (panel pruning arrives with the 6.2c UI).
+                        if entry["eq"] is None:
+                            target.pop("eq", None)
+                        else:
+                            target["eq"] = entry["eq"]
             if "master" in patch:
                 entry = patch["master"]
                 if not isinstance(entry, dict):

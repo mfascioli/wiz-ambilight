@@ -4,6 +4,13 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
 
 ## Unreleased
 
+- **Per-group EQ gains (Stage 6.2, Tier P):** a group can carry its own EQ
+  gain curve and scale (`groups[name].eq` in the mix bus) over the shared
+  global analyser bank, applied per lamp from the next processed frame in
+  launch and attach alike — no restart, no Lua change, no extra analyser
+  channels. Filter geometry, detection, assignments, solo and colours stay
+  global; the dominant band is picked per group after its gains. Groups
+  without an override inherit the global curve exactly.
 - **Per-group Dynamics (Stage 6.1):** the Dynamics module gained a
   GLOBAL/GROUP scope. A selected group can carry its own gate, punch,
   rise/fall, auto-release and bypass (`groups[name].dyn` in the mix bus),

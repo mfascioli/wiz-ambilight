@@ -167,6 +167,37 @@ playback. `GET /api/mix` returns `{mix, path, error}`.
   rename retargets it to the new name, a failed lifecycle operation
   restores it unchanged (reconciled against a fresh snapshot when the
   failure is ambiguous), and a successful delete discards it.
+- `groups[name].eq` is an optional per-group EQ gain override (Stage 6.2,
+  Tier P) over the shared global analyser bank. Absent or `null` inherits
+  the live global gain curve; a present object must be complete (`scale`
+  0–200 plus a `gains` map) or the whole document is rejected. Gains are
+  absolute replacements keyed by canonical band identity (`band_key`:
+  `f<freq>|<type>|<slope>|<q>` from normalized values, two-decimal
+  frequency/Q), never positional indexes; bands with identical geometry
+  share a key. The map may be sparse by design: a band without an entry
+  uses the current global gain times the group's scale. Keys must carry
+  canonical `band_key` syntax (two-decimal frequency/Q within the EQ
+  limits, known type, slope 12/24/48; validated without reference to the
+  current plan): malformed keys reject the document, while valid orphans
+  left by a global geometry edit are preserved by the backend normalizer
+  (the panel prunes them once it knows the current plan). Resolution per band
+  is `g_effective = g_base × scale/100`, with `g_base` the group gain when
+  an entry exists and the global gain otherwise; API thrust stays a global
+  offset and never keys on a group's Dynamics `auto`. Filter geometry
+  (frequency, type, slope, Q, adaptive Q, band count), detection (activity
+  floors, beat transients), assignments, solo and the palette stay global;
+  the dominant band is picked per group after its gains. The Lua analyser
+  is unchanged: per-group EQ is a Python transform over the shared
+  measurements, installed with the Dynamics generation and applied from
+  the next processed frame in launch and attach mode alike. One inherited
+  path stays global by design: a lamp with no assigned band (single-bulb
+  spread, or an explicit plan without a match) follows the global overall
+  level when neither solo nor active-band mode substitutes a band level,
+  so its brightness does not take the group curve even though its dominant
+  colour band does; reconstructing a per-group overall would need an
+  aggregation formula and is deliberately out of Stage 6.2 scope. Older
+  versions that do not know `groups[name].eq` drop it when they rewrite
+  `mix.json`; override preservation across a downgrade is not guaranteed.
 - Group gain and hue are written only to `groups[name]` through `POST /api/mix`;
   the running Group Bus has no parallel per-lamp brightness route. The legacy
   `group_dims` value in `lights.json` is used only as a direct-control fallback

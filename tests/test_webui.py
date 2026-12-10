@@ -1665,6 +1665,88 @@ class MixPanelTests(unittest.TestCase):
         panel.set_group({"name": "Office", "delete": True})
         self.assertEqual(panel.get_mix()["mix"]["groups"], {})
 
+    def test_group_eq_round_trips_through_the_mix(self):
+        panel = self.make_panel()
+        eq = {"scale": 150.0, "gains": {"f247.00|bell|24|1.40": -3.5}}
+        panel.update_mix({"groups": {"Desk": {"eq": eq}}})
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["groups"]["Desk"]["eq"], eq)
+        on_disk = json.loads(self.mix_file().read_text(encoding="utf-8"))
+        self.assertEqual(on_disk["groups"]["Desk"]["eq"], eq)
+
+    def test_group_eq_null_returns_to_inheriting_global(self):
+        panel = self.make_panel()
+        eq = {"scale": 90.0, "gains": {}}
+        panel.update_mix({"groups": {"Desk": {"eq": eq}}})
+        panel.update_mix({"groups": {"Desk": {"eq": None}}})
+        self.assertIsNone(panel.get_mix()["mix"]["groups"]["Desk"]["eq"])
+
+    def test_invalid_group_eq_is_rejected(self):
+        panel = self.make_panel()
+        complete = {"scale": 100.0, "gains": {"f247.00|bell|24|1.40": -3.5}}
+        with self.assertRaises(ValueError):
+            panel.update_mix({"groups": {"Desk": {"eq": {}}}})
+        with self.assertRaises(ValueError):
+            panel.update_mix(
+                {"groups": {"Desk": {"eq": {**complete, "scale": 201}}}}
+            )
+        with self.assertRaises(ValueError):
+            panel.update_mix(
+                {
+                    "groups": {
+                        "Desk": {
+                            "eq": {
+                                "scale": 100.0,
+                                "gains": {"f247.00|bell|24|1.40": 99.0},
+                            }
+                        }
+                    }
+                }
+            )
+        # An eq write for a group that no longer exists is rejected too.
+        with self.assertRaises(ValueError):
+            panel.update_mix({"groups": {"Nope": {"eq": complete}}})
+
+    def test_concurrent_group_eq_updates_both_survive(self):
+        panel = self.make_panel()
+        panel.config["groups"]["Studio"] = ["10.0.0.3"]
+        base = {"scale": 120.0, "gains": {"f247.00|bell|24|1.40": -3.5}}
+        barrier = threading.Barrier(2)
+        errors = []
+
+        def write(name, eq):
+            try:
+                barrier.wait(timeout=5)
+                panel.update_mix({"groups": {name: {"eq": eq}}})
+            except Exception as exc:  # collected and asserted below
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=write, args=("Desk", base)),
+            threading.Thread(
+                target=write, args=("Studio", {**base, "scale": 60.0})
+            ),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        self.assertEqual(errors, [])
+        groups = panel.get_mix()["mix"]["groups"]
+        self.assertEqual(groups["Desk"]["eq"], base)
+        self.assertEqual(groups["Studio"]["eq"]["scale"], 60.0)
+
+    def test_group_rename_preserves_eq_and_delete_prunes_it(self):
+        panel = self.make_panel()
+        eq = {"scale": 130.0, "gains": {"f247.00|bell|24|1.40": 2.5}}
+        panel.update_mix({"groups": {"Desk": {"eq": eq}}})
+        panel.set_group({"name": "Office", "previous": "Desk"})
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["groups"]["Office"]["eq"], eq)
+        self.assertNotIn("Desk", mix["groups"])
+        panel.set_group({"name": "Office", "delete": True})
+        self.assertEqual(panel.get_mix()["mix"]["groups"], {})
+
     def test_eq_and_dynamics_config_changes_restart_a_running_sync(self):
         panel = self.make_panel()
         panel.session.running = lambda: True
@@ -1856,6 +1938,7 @@ class MixPanelTests(unittest.TestCase):
                 "mute": True,
                 "solo": True,
                 "dyn": None,
+                "eq": None,
             },
         )
         self.assertEqual(mix["tracks"]["10.0.0.2"]["hold"]["rgb"], [10, 20, 30])

@@ -638,6 +638,438 @@ class GroupDynamicsTests(unittest.TestCase):
         self.assertLess(install_at, update_at)
 
 
+class BandKeyTests(unittest.TestCase):
+    """Stage 6.2: canonical band identity for per-group gains (Tier P)."""
+
+    def test_key_format_is_canonical_two_decimal(self):
+        band = {"freq": 247.0, "type": "bell", "slope": 24, "q": 1.4}
+        self.assertEqual(m.band_key(band), "f247.00|bell|24|1.40")
+
+    def test_key_is_stable_across_normalization_and_reorder(self):
+        raw = [
+            {"freq": 1000, "type": "bell", "gain": 1, "q": 1.4, "slope": 24},
+            {"freq": 247, "type": "bell", "gain": -2, "q": 0.9, "slope": 12},
+            {"freq": 60, "type": "lowpass", "gain": 0, "q": 1.1, "slope": 48},
+        ]
+        plan = m.normalize_eq_bands(raw, 3)
+        again = m.normalize_eq_bands(plan, 3)
+        self.assertEqual(
+            [m.band_key(band) for band in plan],
+            [m.band_key(band) for band in again],
+        )
+        reversed_plan = m.normalize_eq_bands(list(reversed(raw)), 3)
+        self.assertEqual(
+            {m.band_key(band) for band in plan},
+            {m.band_key(band) for band in reversed_plan},
+        )
+
+    def test_identical_geometry_shares_a_key(self):
+        first = {"freq": 500.0, "type": "bell", "slope": 24, "q": 1.4, "gain": 3.0}
+        second = {"freq": 500.0, "type": "bell", "slope": 24, "q": 1.4, "gain": -9.0}
+        self.assertEqual(m.band_key(first), m.band_key(second))
+
+
+class GroupEqTests(unittest.TestCase):
+    """Stage 6.2 (Tier P): per-group gains over one shared global bank."""
+
+    def eqov(self, scale=100.0, gains=None):
+        return {"scale": float(scale), "gains": dict(gains or {})}
+
+    def update(self, reaction, now, audio=None, lights=("a", "b")):
+        raw = {}
+        state = {}
+        if audio is not None:
+            state["audio"] = audio
+        reaction.update(now, state, raw, list(lights), ["all"] * len(lights))
+        return raw
+
+    def test_two_groups_get_different_levels_for_identical_input(self):
+        reaction = m.Reaction("vu", 1.0, 0.45)
+        keys = [m.band_key(band) for band in reaction.eq]
+        reaction.set_group_eq(
+            {
+                "a": self.eqov(gains={keys[0]: 18.0}),
+                "b": self.eqov(gains={keys[4]: -18.0}),
+            }
+        )
+        self.update(
+            reaction,
+            100.0,
+            audio={"rms": -12.0, "bands": [-12.0] * 5},
+        )
+        # Same measured bands: group A's boosted band drives hard, group B's
+        # cut band falls under the gate and stays dark.
+        self.assertGreater(reaction.levels["a"], 0.5)
+        self.assertEqual(reaction.levels["b"], 0.0)
+
+    def test_group_without_eq_matches_global_only_reaction(self):
+        plain = m.Reaction("vu", 1.0, 0.45)
+        mapped = m.Reaction("vu", 1.0, 0.45)
+        mapped.set_group_eq({"a": None, "b": None})
+        audio = {"rms": -14.0, "bands": [-8.0, -20.0, -30.0, -12.0, -40.0]}
+        self.update(plain, 100.0, audio=audio)
+        self.update(mapped, 100.0, audio=audio)
+        self.assertEqual(mapped.levels, plain.levels)
+
+    def test_changing_one_group_does_not_affect_the_other(self):
+        reaction = m.Reaction("vu", 1.0, 0.45)
+        keys = [m.band_key(band) for band in reaction.eq]
+        audio = {"rms": -12.0, "bands": [-12.0] * 5}
+        reaction.set_group_eq(
+            {"a": self.eqov(gains={keys[0]: 18.0}), "b": None}
+        )
+        self.update(reaction, 100.0, audio=audio)
+        level_b_before = reaction.levels["b"]
+        reaction.set_group_eq(
+            {"a": self.eqov(gains={keys[0]: -18.0}), "b": None}
+        )
+        self.update(reaction, 100.05, audio=audio)
+        self.assertEqual(reaction.levels["b"], level_b_before)
+
+    def test_ungrouped_light_keeps_global_behaviour(self):
+        reaction = m.Reaction("vu", 1.0, 0.45)
+        plain = m.Reaction("vu", 1.0, 0.45)
+        keys = [m.band_key(band) for band in reaction.eq]
+        audio = {"rms": -12.0, "bands": [-12.0] * 5}
+        reaction.set_group_eq({"a": self.eqov(gains={keys[0]: 18.0})})
+        self.update(reaction, 100.0, audio=audio)
+        self.update(plain, 100.0, audio=audio)
+        self.assertEqual(reaction.levels["b"], plain.levels["b"])
+        self.assertNotEqual(reaction.levels["a"], plain.levels["a"])
+
+    def test_dominant_band_uses_group_gains(self):
+        # Lamp b has no assigned band (explicit plan: only band 0 is lamp 0),
+        # so its colour follows the dominant band. Globally band 1 is
+        # loudest; group B's gain on band 3 must move its dominant to band 3
+        # without touching lamp a (assigned to band 0) or global detection.
+        plan = []
+        for index, freq in enumerate((100.0, 250.0, 600.0, 1500.0, 4000.0)):
+            plan.append(
+                {
+                    "freq": freq,
+                    "type": "bell",
+                    "gain": 0.0,
+                    "q": 1.4,
+                    "slope": 24,
+                    "lamp": 0 if index == 0 else -1,
+                    "solo": False,
+                    "enabled": True,
+                }
+            )
+        # Values stay below the -6 dB ceiling so the drive curve does not
+        # saturate both bands to 1.0 and tie the argmax.
+        audio = {"rms": -12.0, "bands": [-30.0, -14.0, -30.0, -20.0, -30.0]}
+        control = m.Reaction("vu", 1.0, 0.45, eq=plan)
+        raw_control = self.update(control, 100.0, audio=audio)
+        self.assertEqual(raw_control["b"], control.band_colors[1])
+
+        reaction = m.Reaction("vu", 1.0, 0.45, eq=plan)
+        key3 = m.band_key(reaction.eq[3])
+        reaction.set_group_eq({"b": self.eqov(gains={key3: 18.0})})
+        raw = self.update(reaction, 100.0, audio=audio)
+        self.assertEqual(raw["b"], reaction.band_colors[3])
+        self.assertEqual(raw["a"], raw_control["a"])
+
+    def test_assigned_dominant_band_uses_group_gains(self):
+        # Lamp a is assigned bands 0 and 3 (explicit plan). Globally band 0
+        # is stronger; group A's gain on band 3 must flip which assigned
+        # band colours lamp a, leaving lamp b and detection untouched.
+        plan = []
+        for index, freq in enumerate((100.0, 250.0, 600.0, 1500.0, 4000.0)):
+            plan.append(
+                {
+                    "freq": freq,
+                    "type": "bell",
+                    "gain": 0.0,
+                    "q": 1.4,
+                    "slope": 24,
+                    "lamp": 0 if index in (0, 3) else -1,
+                    "solo": False,
+                    "enabled": True,
+                }
+            )
+        audio = {"rms": -12.0, "bands": [-14.0, -30.0, -30.0, -20.0, -30.0]}
+        control = m.Reaction("vu", 1.0, 0.45, eq=plan)
+        raw_control = self.update(control, 100.0, audio=audio)
+        self.assertEqual(raw_control["a"], control.band_colors[0])
+
+        reaction = m.Reaction("vu", 1.0, 0.45, eq=plan)
+        key3 = m.band_key(reaction.eq[3])
+        reaction.set_group_eq({"a": self.eqov(gains={key3: 18.0})})
+        raw = self.update(reaction, 100.0, audio=audio)
+        self.assertEqual(raw["a"], reaction.band_colors[3])
+        self.assertEqual(raw["b"], raw_control["b"])
+        self.assertEqual(reaction.band_db, control.band_db)
+
+    def test_beat_transients_stay_global_under_group_eq(self):
+        # Beat detection consumes the globally-shaped levels only: group EQ
+        # gains must not create per-group baselines or transient histories.
+        plain = m.Reaction("beat", 1.0, 0.45)
+        grouped = m.Reaction("beat", 1.0, 0.45)
+        keys = [m.band_key(band) for band in grouped.eq]
+        grouped.set_group_eq(
+            {
+                "a": self.eqov(scale=200.0, gains={keys[0]: 18.0, keys[1]: -18.0}),
+                "b": self.eqov(gains={keys[0]: -18.0, keys[1]: 18.0}),
+            }
+        )
+        frames = [
+            (100.0, {"rms": -24.0, "bands": [-30.0] * 5}),
+            (100.1, {"rms": -10.0, "bands": [-8.0, -25.0, -25.0, -25.0, -25.0]}),
+            (100.2, {"rms": -12.0, "bands": [-25.0, -9.0, -25.0, -25.0, -25.0]}),
+            (100.3, {"rms": -22.0, "bands": [-28.0] * 5}),
+        ]
+        for now, audio in frames:
+            self.update(plain, now, audio=audio)
+            self.update(grouped, now, audio=audio)
+            self.assertEqual(grouped.band_bases, plain.band_bases)
+            self.assertEqual(grouped.band_at, plain.band_at)
+            self.assertEqual(grouped.beat_base, plain.beat_base)
+            self.assertEqual(grouped.beat_at, plain.beat_at)
+
+    def test_api_thrust_stays_global_and_ignores_group_auto(self):
+        # Thrust keys on the Reaction's global auto mode only. A group's
+        # Dynamics auto (either direction) never alters EQ shaping, and the
+        # no-override path keeps the pre-6.2 behaviour exactly.
+        plan = [
+            {
+                "freq": 100.0,
+                "type": "bell",
+                "gain": 0.0,
+                "q": 1.4,
+                "slope": 24,
+                "lamp": -1,
+                "solo": False,
+                "enabled": True,
+            }
+        ] + [
+            {
+                "freq": freq,
+                "type": "bell",
+                "gain": 0.0,
+                "q": 1.4,
+                "slope": 24,
+                "lamp": -1,
+                "solo": False,
+                "enabled": True,
+            }
+            for freq in (250.0, 600.0, 1500.0, 4000.0)
+        ]
+        values = [-12.0] * 5
+        peaks = [None] * 5
+
+        api = m.Reaction("vu", 1.0, 0.45, auto="api", eq=plan)
+        shaped, _ = api._shape_bands(values, peaks)
+        self.assertEqual(shaped[0], -15.0)  # -3 dB thrust under 120 Hz
+        # Group Dynamics auto=off must not remove the global thrust, with
+        # or without a group EQ override resolved for the lamp.
+        api.set_group_dynamics({"a": {"auto": "off"}})
+        shaped, _ = api._shape_bands(
+            values, peaks, override=self.eqov(gains={"f100.00|bell|24|1.40": 6.0})
+        )
+        self.assertEqual(shaped[0], -9.0)  # -12 + 6 gain - 3 thrust
+
+        off = m.Reaction("vu", 1.0, 0.45, auto="off", eq=plan)
+        off.set_group_dynamics({"a": {"auto": "api"}})
+        shaped, _ = off._shape_bands(
+            values, peaks, override=self.eqov(gains={"f100.00|bell|24|1.40": 6.0})
+        )
+        self.assertEqual(shaped[0], -6.0)  # gain only: no thrust
+
+    def test_unassigned_overall_level_stays_global_under_group_eq(self):
+        # Inherited Stage 6.2 limitation, pinned deliberately: a lamp with
+        # no assigned band (single-bulb spread returns None; explicit plan
+        # without a match behaves the same) and neither solo nor
+        # active-band mode substituting a band level follows the global
+        # overall level. Its dominant colour band still moves with the
+        # group gains, but its brightness does not take the group curve.
+        # Inventing an aggregation formula for the overall level is out of
+        # Stage 6.2 scope; this test keeps the behaviour from reading as an
+        # accidental omission later.
+        plan = [
+            {
+                "freq": freq,
+                "type": "bell",
+                "gain": 0.0,
+                "q": 1.4,
+                "slope": 24,
+                "lamp": -1,
+                "solo": False,
+                "enabled": True,
+            }
+            for freq in (100.0, 250.0, 600.0, 1500.0, 4000.0)
+        ]
+        audio = {"rms": -12.0, "bands": [-20.0, -16.0, -20.0, -20.0, -20.0]}
+        plain = m.Reaction("vu", 1.0, 0.45, eq=plan)
+        raw_plain = self.update(plain, 100.0, audio=audio, lights=("a",))
+        self.assertEqual(raw_plain["a"], plain.band_colors[1])
+
+        reaction = m.Reaction("vu", 1.0, 0.45, eq=plan)
+        key3 = m.band_key(reaction.eq[3])
+        reaction.set_group_eq({"a": self.eqov(gains={key3: 18.0})})
+        raw = self.update(reaction, 100.0, audio=audio, lights=("a",))
+        # Dominant colour follows the group curve...
+        self.assertEqual(raw["a"], reaction.band_colors[3])
+        # ...but the overall level is the same global drive.
+        self.assertEqual(reaction.levels["a"], plain.levels["a"])
+
+    def test_global_detection_is_unchanged_by_group_eq(self):
+        audio = {"rms": -14.0, "bands": [-8.0, -20.0, -30.0, -12.0, -40.0]}
+        plain = m.Reaction("vu", 1.0, 0.45, active_bands=True)
+        grouped = m.Reaction("vu", 1.0, 0.45, active_bands=True)
+        keys = [m.band_key(band) for band in grouped.eq]
+        grouped.set_group_eq(
+            {
+                "a": self.eqov(scale=200.0, gains={keys[0]: 18.0, keys[3]: -18.0}),
+                "b": self.eqov(gains={keys[1]: 12.0}),
+            }
+        )
+        for now in (100.0, 100.05, 100.1):
+            self.update(plain, now, audio=audio)
+            self.update(grouped, now, audio=audio)
+        self.assertEqual(grouped.band_db, plain.band_db)
+        self.assertEqual(grouped.band_floor, plain.band_floor)
+        self.assertEqual(grouped.band_active_until, plain.band_active_until)
+        self.assertEqual(grouped.band_levels, plain.band_levels)
+
+    def test_shape_bands_resolution_formula(self):
+        # g_effective = g_base(group override else global) * scale_group/100;
+        # thrust stays global (auto off here, so thrust is zero).
+        reaction = m.Reaction("vu", 1.0, 0.45)
+        reaction.eq[0]["gain"] = 6.0
+        key0 = m.band_key(reaction.eq[0])
+        values = [-12.0] * reaction.band_count
+        peaks = [None] * reaction.band_count
+
+        shaped, _ = reaction._shape_bands(values, peaks)
+        self.assertEqual(shaped[0], -6.0)
+
+        # Scale-only override: global gain at the group's scale.
+        shaped, _ = reaction._shape_bands(
+            values, peaks, override=self.eqov(scale=50.0)
+        )
+        self.assertEqual(shaped[0], -9.0)
+
+        # Band override wins over the global gain, at the group's scale.
+        shaped, _ = reaction._shape_bands(
+            values,
+            peaks,
+            override=self.eqov(scale=50.0, gains={key0: -2.0}),
+        )
+        self.assertEqual(shaped[0], -13.0)
+
+        # Orphan keys are ignored, never applied to a different band.
+        shaped, _ = reaction._shape_bands(
+            values,
+            peaks,
+            override=self.eqov(scale=50.0, gains={"f999.00|bell|24|1.40": 18.0}),
+        )
+        self.assertEqual(shaped[0], -9.0)
+
+    def test_geometry_change_does_not_apply_old_gain(self):
+        def plan(first_freq):
+            bands = []
+            for index, freq in enumerate((first_freq, 250.0, 600.0, 1500.0, 4000.0)):
+                bands.append(
+                    {
+                        "freq": freq,
+                        "type": "bell",
+                        "gain": 0.0,
+                        "q": 1.4,
+                        "slope": 24,
+                        "lamp": -1,
+                        "solo": False,
+                        "enabled": True,
+                    }
+                )
+            return bands
+
+        old_key = m.band_key(m.normalize_eq_bands(plan(100.0), 5)[0])
+        override = self.eqov(gains={old_key: 18.0})
+        retuned = m.Reaction("vu", 1.0, 0.45, eq=plan(120.0))
+        values = [-12.0] * retuned.band_count
+        peaks = [None] * retuned.band_count
+        shaped, _ = retuned._shape_bands(values, peaks, override=override)
+        # The retuned band is a new key: no entry, so the global gain (0)
+        # applies. The stale +18 must not leak onto it.
+        self.assertEqual(shaped[0], -12.0)
+
+    def test_materialised_scale_is_independent_of_global(self):
+        reaction = m.Reaction("vu", 1.0, 0.45)
+        reaction.eq[0]["gain"] = 8.0
+        values = [-12.0] * reaction.band_count
+        peaks = [None] * reaction.band_count
+        override = self.eqov(scale=25.0)
+
+        grouped, _ = reaction._shape_bands(values, peaks, override=override)
+        self.assertEqual(grouped[0], -10.0)
+        # A later global scale change moves only inheriting lamps.
+        reaction.eq_scale = 200.0
+        plain, _ = reaction._shape_bands(values, peaks)
+        grouped_after, _ = reaction._shape_bands(values, peaks, override=override)
+        self.assertEqual(plain[0], 4.0)
+        self.assertEqual(grouped_after[0], -10.0)
+
+    def test_returning_to_inherit_restores_global_levels(self):
+        reaction = m.Reaction("vu", 1.0, 0.45)
+        plain = m.Reaction("vu", 1.0, 0.45)
+        keys = [m.band_key(band) for band in reaction.eq]
+        audio = {"rms": -12.0, "bands": [-12.0] * 5}
+        reaction.set_group_eq({"a": self.eqov(gains={keys[0]: 18.0})})
+        self.update(reaction, 100.0, audio=audio)
+        self.assertNotEqual(reaction.levels["a"], plain.levels.get("a"))
+        reaction.set_group_eq({"a": None})
+        self.update(reaction, 100.05, audio=audio)
+        self.update(plain, 100.05, audio=audio)
+        self.assertEqual(reaction.levels["a"], plain.levels["a"])
+
+    def test_runtime_update_reuses_the_same_reaction_instance(self):
+        reaction = m.Reaction("vu", 1.0, 0.45)
+        self.update(
+            reaction,
+            100.0,
+            audio={"rms": -10.0, "bands": [-10.0] * 5},
+            lights=("a",),
+        )
+        band_db_before = list(reaction.band_db)
+        floors_before = list(reaction.band_floor)
+        reaction.set_group_eq({"a": self.eqov(scale=200.0)})
+        # Installing a generation alone never touches detection state.
+        self.assertEqual(reaction.band_db, band_db_before)
+        self.assertEqual(reaction.band_floor, floors_before)
+        self.assertIsNone(reaction._eq_for("other"))
+
+    def test_group_eq_map_resolves_from_a_mix_snapshot(self):
+        override = {"scale": 150.0, "gains": {"f247.00|bell|24|1.40": -3.5}}
+        mix = m.normalize_mix(
+            {
+                "tracks": {
+                    "10.0.0.1": {"group": "Living"},
+                    "10.0.0.2": {"group": "Bedroom"},
+                    "10.0.0.3": {},
+                },
+                "groups": {
+                    "Living": {"gain": 0.8, "eq": override},
+                    "Bedroom": {"gain": 1.2},
+                },
+            }
+        )
+        resolved = m.group_eq_map(mix, ["10.0.0.1", "10.0.0.2", "10.0.0.3"])
+        self.assertEqual(resolved["10.0.0.1"], override)
+        self.assertIsNone(resolved["10.0.0.2"])
+        self.assertIsNone(resolved["10.0.0.3"])
+
+    def test_run_sync_installs_the_eq_generation_with_the_frame(self):
+        source = Path(m.__file__).read_text(encoding="utf-8")
+        segment = source[source.index("def run_sync"):source.index("def build_mpv_command")]
+        self.assertEqual(segment.count("reaction.set_group_eq("), 1)
+        gate_at = segment.index("if has_zones or has_audio:")
+        install_at = segment.index("reaction.set_group_eq")
+        update_at = segment.index("reaction.update(")
+        self.assertLess(gate_at, install_at)
+        self.assertLess(install_at, update_at)
+
+
 class DiscoveryTargetTests(unittest.TestCase):
     def test_broadcast_targets_include_global_and_subnet(self):
         targets = m.broadcast_targets([("192.168.1.42", 24), ("10.0.0.5", 28)])
