@@ -180,7 +180,17 @@ playback. `GET /api/mix` returns `{mix, path, error}`.
   limits, known type, slope 12/24/48; validated without reference to the
   current plan): malformed keys reject the document, while valid orphans
   left by a global geometry edit are preserved by the backend normalizer
-  (the panel prunes them once it knows the current plan). Resolution per band
+  (group-save pruning by the panel is part of the approved Stage 6.2c
+  design and is not implemented yet). The approved Stage 6.2c design
+  requires the panel to preserve that sparsity: first materialization
+  will seed only the group scale from the effective global scale and
+  store just the bands the user actually edits, so untouched bands keep
+  inheriting live global gains; a group save will derive its keys from
+  the normalized snapshot plan (never from mutable working-copy
+  geometry) and prune orphans then — global-only saves never prune. A
+  group save that finds a global geometry save pending will resolve
+  that first and build its payload from the resulting plan. Full
+  design: [`stage-6.2c-eq-scope.md`](stage-6.2c-eq-scope.md). Resolution per band
   is `g_effective = g_base × scale/100`, with `g_base` the group gain when
   an entry exists and the global gain otherwise; API thrust stays a global
   offset and never keys on a group's Dynamics `auto`. Filter geometry
@@ -195,7 +205,12 @@ playback. `GET /api/mix` returns `{mix, path, error}`.
   level when neither solo nor active-band mode substitutes a band level,
   so its brightness does not take the group curve even though its dominant
   colour band does; reconstructing a per-group overall would need an
-  aggregation formula and is deliberately out of Stage 6.2 scope. Older
+  aggregation formula and is deliberately out of Stage 6.2 scope. During
+  Stage 6.2c implementation, group selection will be funneled through one
+  setter that resynchronizes the EQ working copy immediately and ends
+  any active edit gesture; pending EQ saves will capture their target
+  and will follow the same rename/delete suspend-restore lifecycle as
+  Dynamics. Older
   versions that do not know `groups[name].eq` drop it when they rewrite
   `mix.json`; override preservation across a downgrade is not guaranteed.
 - Group gain and hue are written only to `groups[name]` through `POST /api/mix`;
