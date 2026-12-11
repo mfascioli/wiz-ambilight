@@ -17,9 +17,11 @@ Ableton reference, with sources and confidence labels, lives in
 
 ![Design strip: amber, not white](../assets/design.png)
 
-The reviewed mockup in
-[`docs/mockups/ableton-restructure/`](mockups/ableton-restructure/) is the
-canonical design. When this file and the mockup disagree, the mockup wins.
+This file and [`tests/test_design.py`](../tests/test_design.py) are the
+contract. The mockups under
+[`docs/mockups/`](mockups/) — the older ableton restructure and the
+redesign-2026 set — are historical explorations; where they disagree with
+the shipped shell, this file wins.
 
 ## Tokens
 
@@ -65,7 +67,7 @@ actually lit (Mixer and meters). The status bar stays global in every view.
 The app is a three-row grid — top bar, views, status bar — at `100dvh`
 with no page scroll on desktop:
 
-- **Row 1 — top bar** (`56px`, pill): brand and status square, sync state,
+- **Row 1 — top bar** (pill, ~54px derived from its 44px controls): brand and status square, sync state,
   stop/start, the media name, the segmented `Now | Rooms | Scenes |
   Mixer | Devices` tablist, and the mode/online chips, demo and version
   badges and **Quit** on the right.
@@ -77,37 +79,41 @@ with no page scroll on desktop:
   below). **Rooms** holds the browser beside a stage of its groups and
   a read-only detail of the selected bulb — the track popover stays the
   only direct-control surface, and the detail's group trim reuses the
-  group-bus fader wiring. **Scenes** the session board,
-  **Devices** the chain — a navigation strip over **00 Source → 01 EQ →
-  02 Dynamics → 03 Mapper → 04 Group bus → 05 Color shaper** in one
-  horizontal band, like Ableton's Device View — and **Mixer** the
-  channel strips, input analyser and master fader.
+  group-bus fader wiring. **Scenes** the session board under its scene-card
+  strip, **Devices** the studio interior — a vertical `00–05` rail, the
+  **01 EQ** hero, and **00 Source → 02 Dynamics → 03 Mapper → 04 Group bus →
+  05 Color shaper** in a bottom row — and **Mixer** the channel strips,
+  input analyser and master fader.
 - **Row 3 — status** (`28px`): run state, rates, live UDP/CPU/RAM,
-  reachable bulbs, **Activity**, **Log** and the version. It stays
-  global in every view.
+  reachable bulbs, **Activity**, **Log** and the version. The three figures
+  follow the Activity series and update on every poll. It stays global in
+  every view.
 
-All six modules fit a `1600px` Devices view; below that the band scrolls
-sideways and never stacks vertically. The source/profile selects live
-in the Now hero (the same fields the Source module edits) because the
-top bar carries navigation instead.
+All six modules fit a `1600px` Devices view without horizontal scroll; the
+centre always scrolls vertically (EQ hero, then the bottom row), and below
+that width the bottom row keeps its `1050px` minimum and scrolls
+horizontally inside the centre — the chain never stacks vertically. The
+mode and reaction selects live in the Now hero; **00 Source** only shows
+their tags and edits file, style and strength, because the top bar carries
+navigation instead.
 
 ### Transport
 
-The status square is the brand logo. It doubles as the hidden crazy trigger:
-three taps inside three seconds toggle the five-second burst, and the square
-turns red while it runs. The gesture is deliberately undocumented in the panel
-copy; never turn it back into a visible button.
+The status square is a real button carrying the brand logo. It doubles as
+the hidden crazy trigger: three taps inside three seconds toggle the
+five-second burst, and the square turns red while it runs; the gesture is
+suppressed under `prefers-reduced-motion` and deliberately undocumented in
+the panel copy.
 
 Narrow navigation is the **Rooms** tab (there is no drawer anymore). The centre shows stop before
-play, the current mode (`ATTACH` / `LAUNCH`) and the media name. The three
-figures follow the Activity series and update on every poll. **Quit** closes the
-panel and stops the sync it started.
+play, the current mode (`ATTACH` / `LAUNCH`) and the media name. **Quit**
+closes the panel and stops the sync it started.
 
 ### Now
 
 **Now** is a summary over real state, not a second control surface. The
 hero reads the running state, the active reaction and any playing scene
-hold (`clipName()` over the mix bus); the Source and Profile selects that
+hold (`clipName()` over the mix bus); the Source and Reaction selects that
 used to sit in the transport live here beside it. **Rooms** lists the
 real groups with bulb counts, levels and on/mute/solo words, and
 selecting one drives the same `setSelectedGroup` funnel as the browser.
@@ -169,19 +175,19 @@ counts. Scene launches respect the same mute/solo/dim gating as direct control.
 
 ### Device rack
 
-The chain is a full-width horizontal band at the base of the screen, above the
-mixer: **00 Source → 01 EQ → 02 Dynamics → 03 Mapper → 04 Group bus → 05 Color
-shaper**. **01 EQ** and **02 Dynamics** have individual bypass/power controls;
-**00 Source**, **03 Mapper**, **04 Group bus** and **05 Color Shaper** do not.
-The Mapper is read-only. Teal marks the live path, amber marks values. A
-compact navigation strip above the modules carries previous/next chevrons, the
-`00–05` jump chips (`Alt+0`–`Alt+5`) and a wheel hint. The wheel walks the chain
-sideways except over controls that own it; a visible scrollbar and the chevrons
-keep every module reachable when the band is narrower than the six modules. The
-devices share one height and sit side by side; the band never stacks. Each
-module distributes its full body height — EQ graph and band strip, dynamics
-transfer and knobs, mapper rows, group members and shaper rows — instead of
-packing its controls at the top over dead space.
+The chain fills the **Devices** view as a studio interior: a vertical
+`00–05` rail with previous/next chevrons (`Alt+0`–`Alt+5`, wheel scroll),
+the **01 EQ** hero across the top, and **00 Source → 02 Dynamics → 03
+Mapper → 04 Group bus → 05 Color shaper** in a bottom row whose height
+matches it. **01 EQ** and **02 Dynamics** have individual bypass/power
+controls; **00 Source**, **03 Mapper**, **04 Group bus** and **05 Color
+Shaper** do not. The Mapper is read-only. Teal marks the live path, amber
+marks values. The centre scrolls vertically; the bottom row keeps its
+minimum width and scrolls horizontally inside it below ~1600px, so the
+chain never stacks into a column. Each module distributes its full body
+height — EQ graph and band strip, dynamics transfer and knobs, mapper rows,
+group members and shaper rows — instead of packing its controls at the top
+over dead space.
 
 **01 · EQ** (parametric, 2–16 bands, default 8). The main body is a three-zone
 grid: a knob rail (`FREQ` / `GAIN` / `Q`), the response canvas with the band
@@ -309,8 +315,8 @@ track popover, which the browser and the session board select.
 
 ### Mixer
 
-The footer is the mixer: one channel per group, then one per bulb child, then
-the master pinned to the right. A channel has a colour dot, name, power, its
+The Mixer view is the old footer promoted to a tab: one channel per group,
+then one per bulb child, then the master pinned to the right. A channel has a colour dot, name, power, its
 zone/IP line, a fader beside a level meter, the value and its buttons. Inside
 the Mixer view the strips grow to fill the channel list (floors of `104px`
 per bulb and `112px` per group before horizontal scroll) with the zone on
@@ -354,22 +360,25 @@ a row or re-rendering the EQ therefore never drops focus to `body`.
   and the page itself never scrolls (`body` overflow hidden). Zones with
   long content — Now, the browser, the session board and the device
   chain — keep their own internal scroll.
-- Below `1000px` of viewport height the top bar and status bar tighten
-  (`52px`/`24px`); below `820px` they drop to `48px`/`22px`. The flexible
-  view row gives up the pixels, so a view never loses its content to a
-  shorter neighbour.
+- The pill transport derives its height from its 44px controls (~54px
+  measured at 1920 and at 900 wide) at every width and height: no cut
+  derives a smaller top bar. Below `1000px` of viewport height only the
+  status bar tightens (`28px` → `24px`, `22px` below `820px`, where the
+  transport also gains 2px of padding); the flexible view row gives up
+  the pixels, so a view never loses its content to a shorter neighbour.
 - At **≤1320px** the Dynamics and Mapper header subtitles hide, the jump chips
-  drop their names to `00–05` and the wheel hint hides; the six-module chain
-  keeps scrolling sideways instead of stacking. A bypassed device also hides
+  drop their names to `00–05` and the wheel hint hides; the input analyser
+  card leaves the Mixer row. A bypassed device also hides
   its subtitle, because the `BYPASSED` tag takes its place.
 - At **≤1180px** the top bar scrolls sideways as one row (the segmented
   tabs stay reachable without wrapping), the page still never scrolls,
   and each view scrolls internally. There is no drawer: narrow
   navigation is the **Rooms** tab itself, and the legacy drawer state
   machine never engages.
-- At **≤720px** the device chain stays horizontal and scrolls sideways with its
-  base minimums (`300 / 372 / 282 / 200 / 180 / 200px`), and channels narrow to
-  `88px` (`96px` for groups).
+- At **≤720px** the device chain stays horizontal too: the bottom row keeps
+  its base minimums and scrolls sideways inside the Devices centre, never
+  stacking into a column. Mixer strips keep their in-view floors and scroll
+  horizontally in their list; the Rooms detail stacks under the stage.
 - `prefers-reduced-motion: reduce` collapses animation and transition
   durations; the panel has no decorative motion of its own.
 

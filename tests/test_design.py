@@ -222,7 +222,7 @@ class ShellTests(unittest.TestCase):
         self.assertIn("jumpDevice(index)", JS)
         # Desktop: detail beside the stage; narrow: stacked under it.
         self.assertIn(".rooms-detail { flex: 0 0 320px;", CSS)
-        self.assertIn(".rooms-main { flex-direction: column; }", CSS)
+        self.assertIn(".rooms-main { flex-direction: column; flex: none; }", CSS)
         self.assertIn(".rooms-detail-open {\n  min-height: 44px;", CSS)
         # R2b: the tiles stretch over the full stage height beside the
         # detail, pushing the group cards to the bottom.
@@ -3955,6 +3955,36 @@ class KeyboardFocusTests(unittest.TestCase):
         ):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, CSS)
+
+    def test_responsive_closeout_pins(self):
+        # R8: the brand/sync-state never collapse inside the scrolling
+        # transport, Quit stays reachable at small widths, the Devices
+        # bottom row never stacks, and the popover is solid + clamped.
+        self.assertIn(".brand { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 0 0 auto; }", CSS)
+        self.assertIn("flex: 0 0 auto;", CSS.split(".sync-state {")[1].split("}")[0])
+        # Negatives scoped to the small-width block that owns them, not
+        # to the whole stylesheet.
+        small_start = CSS.index("@media (max-width: 720px) {")
+        small = CSS[small_start:small_start + 1500]
+        self.assertIn(".mock-badge { display: none; }", small)
+        self.assertNotIn(".quit { display: none; }", small)
+        self.assertNotIn(".devices-bottom { min-width: 0; grid-template-columns: 1fr;", small)
+        self.assertIn(".devices-bottom { flex: none; }", small)
+        # R8b D1/D4: transport stops squeezing the mid group (play/stop
+        # stay hit-testable under the tabs) and .media keeps a floor.
+        mid_block = CSS[CSS.index("@media (max-width: 1600px) {"):CSS.index("@media (max-width: 1320px) {")]
+        self.assertIn(".transport-mid { flex: 0 0 auto; }", mid_block)
+        self.assertIn(".media { flex: 0 0 180px; }", mid_block)
+        self.assertIn(".transport { overflow-x: auto;", mid_block)
+        # R8b D2: Rooms stacks at <=1180 instead of squeezing the stage.
+        self.assertIn("#view-rooms { flex-direction: column; }", CSS)
+        self.assertIn("#view-rooms .workspace { flex: 0 0 auto; width: 100%; height: auto; min-height: 0; max-height: 42%;", CSS)
+        self.assertIn(".rooms-main { flex-direction: column; flex: none; }", CSS)
+        self.assertIn(".rooms-stage-main { flex: none; width: 100%; }", CSS)
+        popover = CSS[CSS.index(".track-popover {"):CSS.index(".tp-head {")]
+        self.assertIn("background: #17181b;", popover)
+        self.assertIn("max-width: calc(100vw - 16px);", popover)
+        self.assertNotIn("background: var(--panel);", popover)
 
     def test_canvases_are_labelled_or_hidden(self):
         self.assertIn('id="eqCanvas" role="img"', HTML)

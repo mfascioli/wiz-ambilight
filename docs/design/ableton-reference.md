@@ -1,5 +1,12 @@
 # Ableton reference for the panel
 
+> Historical disposition note: the zone mapping below describes the
+> pre-redesign panel this project started from. The shipped layout is the
+> Apple-style tab shell defined in [`docs/design.md`](../design.md) (pill
+> transport, five tab views, global status bar); where the mapping here
+> disagrees with that contract, `design.md` wins. The Live notes themselves
+> are unchanged.
+
 Distilled notes from Ableton Live 12's UI grammar. They guide this project; they
 are not a specification of Live and do not copy its assets, font, icons or
 screenshots.
