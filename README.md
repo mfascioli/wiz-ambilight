@@ -4,7 +4,7 @@
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![python: 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 
-![WIZ AMBILIGHT banner: amber title over a charcoal HUD grid, with tags for MPV frames, 18 Hz fade, UDP 38899 and zero dependencies](assets/banner.png?v=1.14.0)
+![WIZ AMBILIGHT banner: amber title over a charcoal HUD grid, with tags for MPV frames, 18 Hz fade, UDP 38899 and zero dependencies](assets/banner.png?v=2.0.0-beta.1)
 
 `wiz-ambilight` reads the video frame mpv is already decoding and paints the
 edges of the picture onto WiZ bulbs over your local network. No capture card,
@@ -867,7 +867,7 @@ Four pieces, in the order they matter:
 
 ## 🙏 Credits & License
 
-![Credits banner: built on mpv, wiz-hack and Merriweather](assets/credits.png)
+![Credits banner: built on mpv, wiz-hack and Inter](assets/credits.png)
 
 - **[wiz-hack](https://github.com/myselfshravan/wiz-hack)** by
   [@myselfshravan](https://github.com/myselfshravan) reverse-engineered the WiZ

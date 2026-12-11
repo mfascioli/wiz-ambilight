@@ -4,6 +4,49 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
 
 ## Unreleased
 
+## 2.0.0-beta.1 - 2026-12-10
+
+- **Apple tab shell:** the panel is rebuilt around five full-screen views —
+  **Now**, **Rooms**, **Scenes**, **Mixer**, **Devices** — under a pill
+  transport and a global status bar, following the reviewed designer-apple
+  mockup. **Now** is a summary over real state (hero with the mode and
+  reaction selects, live look, rooms, scenes and doors to the other views);
+  the page never scrolls at any width and each view scrolls internally.
+- **Panel typeface:** Inter Variable is served self-hosted from `web/fonts/`;
+  Merriweather is no longer part of the panel. Frost surfaces, graded radii
+  (24px cards, 12px panels, pill tabs) and the amber/teal system carry over.
+- **Rooms view:** the browser beside a group stage with per-bulb tiles
+  (power/Level/popover), group cards including a functional Ungrouped, and a
+  read-only selected-bulb detail (state in words, hardware fields only when
+  present) whose group trim reuses the existing group-bus wiring.
+- **Scenes view:** a strip of scene cards above the canonical session board —
+  state in words, real scope, launch/delete via the existing setters, and no
+  invented per-scene stop. The board keeps its per-group/per-bulb granularity.
+- **Devices studio interior:** a vertical `00–05` rail, the EQ hero with a
+  full-height graph and legible band strip, and module bodies that
+  distribute their height (Dynamics transfer and knobs, Mapper rows, Group
+  bus members, Color Shaper rows) inside a centre scroller; the bottom row
+  keeps its minimum width and scrolls horizontally, never stacking.
+- **Mixer view:** strips grow to fill the view with two-line zone labels, a
+  display-only master/holds summary in the panel head, and the input
+  analyser as a legible full-height card.
+- **Performance:** identical snapshots skip the structural render pass via a
+  stable hash (volatile perf/lux paths stay fresh through directed updates),
+  view-owned renders run only for the active view and are forced fresh on
+  tab entry, drags coalesce per animation frame with cached rects, and the
+  EQ graph and meter scans cache their work. Idle DOM churn stays at the
+  guarded figures only.
+- **Accessibility:** EQ knobs are fully keyboard-operable, band selection
+  never loses focus, mixer names are real buttons, dialogs/popover/drawer
+  restore focus with inert siblings behind modals, computed contrast meets
+  4.5:1 for text and 3:1 for control borders (pinned by a computed-ratio
+  test), and interactive targets meet 24px / 44px floors.
+- **Responsive close-out:** layout measured and fixed across desktop and
+  small widths — the transport scrolls instead of clipping or overlapping
+  its controls, Rooms stacks under 1180px with reachable tiles, the solid
+  track popover is clamped inside the viewport, and the device chain stays
+  horizontal with internal scroll at every width.
+
 ## 1.14.0 - 2026-12-10
 
 - **Per-group EQ scope (Stage 6.2c):** the EQ module gained a

@@ -1858,7 +1858,9 @@ button.scene-cell.name:hover { color: var(--amber); }
 .source-device .src-row .label { flex: 1 1 100%; }
 .source-device .src-row .value { margin-left: 0; text-align: left; }
 .source-device #samplingTag { display: none; }
-.source-device .src-col { gap: 1px; }
+.source-device .src-col { gap: 0; }
+.source-device .src-row { row-gap: 1px; }
+.source-device .src-mini { row-gap: 0; }
 .source-device #reactHintShort { display: none; }
 .source-device .src-row:has(#reactHintShort) { min-height: 0; }
 .src-row input[type="text"], .src-row select {
@@ -1884,9 +1886,15 @@ button.scene-cell.name:hover { color: var(--amber); }
    status and the button keep their full labels at 1600px. */
 .src-lua {
   grid-column: 1 / -1;
-  padding-top: 2px;
+  padding-top: 0;
   border-top: 1px solid var(--line);
 }
+/* R9: the Dry Run row stays on one line (label, switch, lua status,
+   Install) at its natural 24px height instead of wrapping into three
+   lines that overflowed the row box and pushed past the card. */
+.source-device .src-lua { flex-wrap: nowrap; }
+.source-device .src-lua .label { flex: 0 0 auto; }
+.source-device .src-lua .value { margin-left: auto; }
 .src-row .look-palette { flex: 1; margin: 0; }
 .src-row .look-palette i { width: 13px; height: 13px; }
 

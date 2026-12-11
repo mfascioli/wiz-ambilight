@@ -201,7 +201,7 @@ STRIPS = (
     ("configuration.png", "CONFIGURATION", "LOOK AND COST",
      "layouts \u00b7 styles \u00b7 sampling"),
     ("design.png", "DESIGN", "AMBER, NOT WHITE",
-     "#FCBE11 \u00b7 Merriweather \u00b7 HUD"),
+     "#FCBE11 \u00b7 Inter \u00b7 HUD"),
     ("styles.png", "STYLES", "CAPTURE, FADE, SEND",
      "12\u201324 fps \u00b7 0\u2013220 ms \u00b7 15\u201330 Hz"),
     ("layouts.png", "LAYOUTS AND ZONES", "EDGE TO EDGE",
@@ -223,7 +223,7 @@ STRIPS = (
     ("privacy.png", "PRIVACY & SECURITY", "LAN ONLY, BY DESIGN",
      "no cloud \u00b7 no account \u00b7 token"),
     ("credits.png", "CREDITS", "BUILT ON",
-     "mpv \u00b7 wiz-hack \u00b7 Merriweather"),
+     "mpv \u00b7 wiz-hack \u00b7 Inter"),
     ("related.png", "RELATED PROJECTS", "ALSO IN MPV",
      "mpv-config"),
 )
@@ -232,7 +232,7 @@ STRIPS = (
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--out", type=Path, default=HERE)
-    p.add_argument("--version", default="v1.14.0")
+    p.add_argument("--version", default="v2.0.0-beta.1")
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     hero(a.out / "banner.png", a.version)
