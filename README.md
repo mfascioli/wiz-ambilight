@@ -4,7 +4,7 @@
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![python: 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 
-![WIZ AMBILIGHT banner: amber title over a charcoal HUD grid, with tags for MPV frames, 18 Hz fade, UDP 38899 and zero dependencies](assets/banner.png?v=2.0.0-beta.2)
+![WIZ AMBILIGHT banner: amber title over a charcoal HUD grid, with tags for MPV frames, 18 Hz fade, UDP 38899 and zero dependencies](assets/banner.png?v=1.14.0)
 
 `wiz-ambilight` reads the video frame mpv is already decoding and paints the
 edges of the picture onto WiZ bulbs over your local network. No capture card,
@@ -107,17 +107,17 @@ Attach mode is the only exception: it needs a one-time Lua copy, explained in
 
 ### First run
 
-1. With the panel open, press **Scan** in the **Rooms** tab, name the bulbs
-   and tick the ones to include in the sync.
-2. In the **Devices** tab, open **00 Source** and pick a style (the default
-   `hue` is a good start); choose a reaction in the **Now** remote (the default
+1. With the panel open, press **Scan** in the **Browser**, name the bulbs and
+   tick the ones to include in the sync.
+2. In the **Device View**, open **00 Source** and pick a style (the default
+   `hue` is a good start); choose a reaction in the transport (the default
    `color` is classic Ambilight). Leave the capture preset on `auto`.
-3. Optional: in the **Groups** tab of **Rooms**, create a group, name it, give
-   it a colour and tick its bulbs. The group gets a **Mixer** channel and a
-   **04 Group bus** whose trim multiplies each bulb's dim.
-4. Set **Source** to **Launch** in the **Now** remote and pick a file in
-   **00 Source** — or set **Attach** after the one-time Lua install — then
-   press the big **Play** (▶) in the remote.
+3. Optional: in the **Groups** tab, create a group, name it, give it a colour
+   and tick its bulbs. The group gets a **Mixer** channel and a **04 Group bus**
+   whose trim multiplies each bulb's dim.
+4. Set **Source** to **Launch** in the transport and pick a file in **00
+   Source** — or set **Attach** after the one-time Lua install — then press
+   **Start** (▶).
 5. Drag the **Mixer** faders, trim a group in **04 Group bus**, or shape one
    lamp in **05 Color Shaper**; **Activity** in the status bar opens the live
    cost chart.
@@ -133,29 +133,26 @@ control and scripting — are in [`docs/cli.md`](docs/cli.md).
 ![Panel banner: local only — 127.0.0.1, a per-run token and a strict CSP](assets/panel.png)
 
 The panel is the normal interface. It scans the LAN, lists every bulb it finds,
-and fits the whole session on one screen under a pill transport bar: the
-**Now**, **Rooms**, **Scenes**, **Mixer** and **Devices** tabs are full-screen
-views over a global status bar, filling a 1920×1080 display without page
-scrolling. At smaller widths each view still scrolls internally (the Now
-field, the Rooms plan, the Scenes board, the Devices waterfall and the
-Mixer shelves) instead of scrolling the page.
+and fits the whole session on one screen — transport, browser, Session board,
+six-module Device View and Mixer — filling a 1920×1080 display without page
+scrolling. At 1600 px the whole chain still fits; below that it scrolls
+sideways instead of stacking.
 
 | Area | What it does |
 | --- | --- |
-| **Transport** | Status square, sync state, ghost stop/start, media name and the tablist; the primary **Play** lives in the **Now** remote under a sentence title of the real state (for example "Movie night is playing in Walls."), and the **Source** (Attach / Launch) and reaction selects live only there. Live CPU/RAM/UDP sit in the status bar. Also the VIDEO/AUDIO badge, the demo and version badges, and **Quit** (stops the sync and closes the panel). |
-| **Rooms** | The browser (**Lights**, **Groups** and **Devices** tabs behind one search field) beside the corporeal plan: group territories with their bulb tiles, group cards under the plan, and the selected bulb's bench below them. Name and include bulbs, assign zones, **Identify**, two-step **Forget**; create, colour and fill groups; jump to a chain module or open a hardware row; **Scan**. |
-| **Scenes** | One full-width horizon per scene (**Play everywhere**, **Stop**, **Delete scene**) over the **scenes × groups × tracks** clip board. A board row launches on every group, a group cell launches it on that group, a lamp cell on one lamp, and the stop cells release one group or one lamp. **Capture scene** stores the effective look; **■ Stop all** clears every clip. |
-| **Devices** | **00 Source → 01 EQ → 02 Dynamics → 03 Mapper → 04 Group bus → 05 Color Shaper** as a waterfall: six full-width terraces in signal order under a sticky `00–05` chapter index (`Alt+0`–`Alt+5`, wheel scroll). EQ and Dynamics are audio-only and tagged **AUDIO ONLY** in Video mode; Mapper is read-only. |
-| **Mixer** | Shelves in one scroller: the input analyser on top, one shelf per group (bus trim in the header, bulb faders inside), then the master on its own elevated shelf. Group level multiplies the bulb level (`bulb.dim × group.dim / 100`); mute/solo gate the sends. The read-only analyser mirrors the Mapper band meter and adds RMS/peak/crest. |
-| **Track popover** | The selected bulb's direct controls: target (bulb / group / all), power, dimming, colour and saved swatches, white temperature, WiZ scene and speed, zone, group move, sync inclusion, **Forget**, RSSI / firmware / watts / model. Opened from the `⋯` button in the browser, a Rooms plan tile or bench, the Session board or the hardware list. |
+| **Transport** | Status square, **Browse**, sync state, stop/start, media name, the **Source** (Attach / Launch) and reaction select, live CPU/RAM/UDP, the VIDEO/AUDIO badge, the demo and version badges, and **Quit** (stops the sync and closes the panel). |
+| **Browser** | **Lights**, **Groups** and **Devices** tabs behind one search field. Name and include bulbs, assign zones, **Identify**, two-step **Forget**; create, colour and fill groups; jump to a chain module or open a hardware row; **Scan**. |
+| **Session** | The **scenes × groups × tracks** clip board. A scene row launches on every group, a group cell launches it on that group, a lamp cell on one lamp, and the stop cells release one group or one lamp. **Capture scene** stores the effective look; **■ Stop all** clears every clip. |
+| **Device View** | **00 Source → 01 EQ → 02 Dynamics → 03 Mapper → 04 Group bus → 05 Color Shaper**, with a navigation strip (chevrons, `00–05` chips, `Alt+0`–`Alt+5`, wheel scroll). EQ and Dynamics are audio-only and dim in Video mode; Mapper is read-only. |
+| **Mixer** | One channel per group and per bulb, plus the master fader pinned right. Group level multiplies the bulb level (`bulb.dim × group.dim / 100`); mute/solo gate the sends. A read-only input analyser mirrors the Mapper band meter and adds RMS/peak/crest. |
+| **Track popover** | The selected bulb's direct controls: target (bulb / group / all), power, dimming, colour and saved swatches, white temperature, WiZ scene and speed, zone, group move, sync inclusion, **Forget**, RSSI / firmware / watts / model. Opened from the `⋯` button in the browser, the Session board or the hardware list. |
 | **Activity** | A drawer from the status bar: CPU, RAM and WiZ UDP chart for mpv and the panel, plus video and capture resolution, read fps and process count; **Log** opens the session log. |
 
 ### The six devices
 
-- **00 Source** — the look controls: media path, the mode and reaction tags,
+- **00 Source** — the look: media path and Attach / Launch mode, reaction and
   strength, **Auto Lux**, **Color mode**, **White LEDs**, brightness, vibrance,
-  **Dry Run**, and the **Install Lua** action. The mode and reaction selects
-  themselves live only in the **Now** remote.
+  **Dry Run**, and the **Install Lua** action.
 - **01 EQ** — the parametric band detector: 2–16 bands, the response curve,
   per-band lamp and solo, **Detect active bands**, **Adapt Q** and **Scale**.
 - **02 Dynamics** — the light-drive gate: threshold, punch, rise and fall, a
@@ -169,11 +166,11 @@ Mixer shelves) instead of scrolling the page.
 
 **Audio and Video modes.** The transport chip and the module tags follow the
 selected reaction. Video reactions use Source → Mapper → Group bus → Color
-Shaper; EQ and Dynamics stay visible but are tagged **AUDIO ONLY**.
+Shaper; EQ and Dynamics stay visible but are tagged **AUDIO ONLY** and dimmed.
 Audio reactions use the full chain, with EQ and Dynamics shaping the band levels
 before the bus and shaper.
 
-![The panel in use: the Now light field with a scene gradient, a dark remote card reading Stopped with Source mode and Reaction selects and a big amber Play button, scene tiles for Focus, Movie night and Warm evening on the right, a Light levels bank for the four groups below, and EQ summary, shaping-chain, brightness and mixer summary cards underneath, under a pill transport with a status bar reading v2.0.0-beta.2](docs/gui.png)
+![The panel in use: a transport bar reading SYNC LIVE, a browser with the Lights, Groups and Devices tabs, the Session clip board with Warm evening playing on the two wall lamps, the six-module Device View and Color Shaper holding that colour, and the Mixer with group and bulb channels](docs/gui.png)
 <sub>Demo mode at 1920×1080: the browser drives the Session board, a scene runs as clips on the two wall lamps, the six modules shape the look, and the mixer trims groups and bulbs.</sub>
 
 ### Clips, holds and the live mix
@@ -243,7 +240,7 @@ mpv it starts, so it needs nothing.
 1. Start the panel. If **00 Source** shows the Lua status as `missing` or
    `stale`, press **Install Lua**. It is a local copy, never a download.
 2. Start mpv the way you normally do — desktop launcher, file manager, shell.
-3. In the **Now** hero, set **Source** to **Attach** and press **Start** (▶).
+3. In the transport, set **Source** to **Attach** and press **Start** (▶).
 
 The installed script idles unless a live control file exists in the runtime
 directory, so installing it once is safe. After updating the checkout, reinstall
@@ -367,10 +364,10 @@ layout. With two bulbs, `thirds` uses the outer thirds (`t1` and `t3`). If
 
 A **reaction** is what the bulbs do with the colors: plain color, or one layer
 that reacts to the picture or to the audio. The default is still `color`, so
-nothing changes unless you ask. The **Now** remote shows one **Reaction**
-dropdown, split into **Video** and **Audio** groups, so the same control says
-how the lights react and what they react to; **00 Source** shows the mode and
-reaction tags and carries the strength.
+nothing changes unless you ask. The transport shows one **Reaction** dropdown,
+split into **Video** and **Audio** groups, so the same control says how the
+lights react and what they react to; **00 Source** repeats the selection and
+carries its strength.
 
 | reaction   | source | what it does |
 |------------|--------|--------------|
@@ -417,16 +414,16 @@ when there is no reading. The panel shows the current reading and its age.
 Setup, wiring and the limits are in
 [`contrib/lux-sensor.md`](contrib/lux-sensor.md).
 
-The **Now** hero selects the reaction; **00 Source** carries its strength and
-the related look controls. The matching flags and command examples are in the
+The transport selects the reaction; **00 Source** carries its strength and the
+related look controls. The matching flags and command examples are in the
 [command line reference](docs/cli.md#styles-reactions-and-sampling).
 
 ### 🔊 Audio Dynamics
 
-Audio modes use the same six-module chain in the **Devices** tab: **00 Source
-→ 01 EQ → 02 Dynamics → 03 Mapper → 04 Group bus → 05 Color Shaper**. **01 EQ**
-and **02 Dynamics** have a power switch; bypassing a device keeps it and its
-settings and tags it **Bypassed**. **03 Mapper** has no switch and is read-only:
+Audio modes use the same six-module Device View: **00 Source → 01 EQ → 02
+Dynamics → 03 Mapper → 04 Group bus → 05 Color Shaper**. **01 EQ** and **02
+Dynamics** have a power switch; bypassing a device keeps it and its settings,
+dims it and tags it **Bypassed**. **03 Mapper** has no switch and is read-only:
 it shows the spread over the enabled bulbs. The order is fixed because the
 analyser runs the EQ first and the dynamics shaping second; the Group bus and
 Color Shaper sit after the mapper, before the lamp.
@@ -811,7 +808,7 @@ default and its range, so the README does not repeat the command catalogue.
 | **Bulbs lag behind the picture** | Pick `reactive` in **Capture & fade preset**; the finer fade and send values are in the [command line reference](docs/cli.md). |
 | **Cuts feel soft** | Pick `reactive`; lower the fade value from the [command line](docs/cli.md) for smaller transitions too. |
 | **Bulbs keep the last color after quitting** | Expected. `--on-exit off` from the [command line](docs/cli.md) turns them off instead. |
-| **Attach does nothing** | Press **Install Lua** in **00 Source**, restart mpv, set **Source** to **Attach** in the **Now** hero and press **Start** (▶). Check that only one mpv instance is playing (the control file is global). |
+| **Attach does nothing** | Press **Install Lua** in **00 Source**, restart mpv, set **Source** to **Attach** in the transport and press **Start** (▶). Check that only one mpv instance is playing (the control file is global). |
 | **Panel says “already running”** | A sync child is still alive. Press **Stop**, or use the PID shown in the status bar / `$XDG_RUNTIME_DIR/wiz-ambilight/gui-daemon.json`. |
 | **Port 8765 is taken** | Start the panel with `--gui-port 9000`; see the [command line reference](docs/cli.md). |
 | **Bulb names** | Not available over UDP. Name them in the panel; `--discover` maps IP ↔ model ↔ MAC from the [command line](docs/cli.md). |
@@ -856,19 +853,19 @@ Four pieces, in the order they matter:
    attempt (2026-12-09) could not run on the maintainer's host, which has no
    working Defender service, so the confirming scan is still owed before
    the next release.
-4. **UI/UX redesign (shipped).** The panel has been reworked around an
-   Apple-style tab shell — **Now** (a living light field with a floating
-   remote), **Rooms** (browser, corporeal plan and bulb bench), **Scenes**
-   (horizons over the clip board), **Mixer** (per-group shelves, master
-   status, input analyser) and **Devices** (a signal waterfall under a
-   sticky chapter index) under a pill transport, with the design
-   system in [`docs/design.md`](docs/design.md) and the staged mockups kept
-   as history under `docs/mockups/`. This was a redesign, not a new feature;
-   the reaction algorithms stayed as they were.
+4. **UI/UX redesign.** The panel is being reworked around a DAW: a live mix
+   bus, a six-module Device View, clips per lamp and a single browser instead of
+   the earlier side panel. Hierarchy, progressive disclosure and plain-language
+   labels replace the rows that grew one by one, and the live meter is feedback
+   rather than another control. The audit and the staged plan are in
+   [`docs/mockups/daw-restructure/`](docs/mockups/daw-restructure/README.md);
+   the interface contract they converge on is
+   [`docs/design.md`](docs/design.md). This is a redesign, not a new feature;
+   the reaction algorithms stay as they are.
 
 ## 🙏 Credits & License
 
-![Credits banner: built on mpv, wiz-hack and Inter](assets/credits.png)
+![Credits banner: built on mpv, wiz-hack and Merriweather](assets/credits.png)
 
 - **[wiz-hack](https://github.com/myselfshravan/wiz-hack)** by
   [@myselfshravan](https://github.com/myselfshravan) reverse-engineered the WiZ
@@ -885,9 +882,10 @@ Four pieces, in the order they matter:
   `getPower`/`pc` metering that the **White LEDs** switch and the Direct
   control watt readout follow.
 - **[mpv-config](https://github.com/mfascioli/mpv-config)** lent the design
-  language: the amber `#FCBE11` mark over graphite.
-- **[Inter](https://github.com/rsms/inter)** by Rasmus Andersson, bundled in
-  `web/fonts/` under the [SIL Open Font License](web/fonts/Inter-OFL.txt).
+  language: amber `#FCBE11`, charcoal HUD grid and bracket corners.
+- **[Merriweather](https://github.com/EbenSorkin/Merriweather)** by Eben
+  Sorkin, bundled in `web/fonts/` under the
+  [SIL Open Font License](web/fonts/Merriweather-OFL.txt).
 
 Both the original work and these changes are released under the
 [MIT license](LICENSE).
