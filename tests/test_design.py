@@ -696,13 +696,16 @@ console.log(JSON.stringify(out));
         # R5: the head carries a display-only master/holds summary, and
         # the strips grow inside the Mixer view with a two-line zone.
         self.assertIn('id="mixerStatus"', HTML)
+        self.assertIn('id="mixerSentence"', HTML)
         channels = JS[JS.index("function renderChannels()"):JS.index("async function updateMix")]
         self.assertIn('setText(\n      $("mixerStatus")', channels)
         self.assertIn("Master ${gain}%", channels)
         self.assertIn("clipName()", channels)
         for rule in (
             ".mixer-shelf {",
-            ".channel {\n  flex: 1 0 104px; width: auto; height: 216px;",
+            ".channel {\n  padding: 6px 8px;",
+            ".bulb-row { display: flex; align-items: center; gap: 10px; min-width: 0; }",
+            "input[type=\"range\"].mixer-range { height: 46px; min-height: 46px;",
             "#view-mixer .ch-zone { font-size: 10px;",
             ".spec { height: 152px;",
             ".input-stats { margin-left: auto; display: flex; gap: 12px; font-size: 11px;",
@@ -3873,7 +3876,7 @@ class KeyboardFocusTests(unittest.TestCase):
         self.assertIn("function closeActivityDrawer", JS)
         self.assertNotIn('id="logView" aria-live', HTML)
         self.assertIn('id="statusDot" aria-label="Panel status"', HTML.replace('type="button" class="logo" id="statusDot"', 'id="statusDot"'))
-        self.assertIn("[role='slider'], .eq-knob, .vf", JS)
+        self.assertIn("[role='slider'], .eq-knob", JS)
         # R7b: one step source for EQ wheel+keyboard, slope value in its
         # accessible name, palette label per mode, role=img indicators.
         self.assertIn("const EQ_KNOB_STEPS = { freq: 0.08, gain: 0.5, q: 0.1 }", JS)
@@ -4035,7 +4038,7 @@ class KeyboardFocusTests(unittest.TestCase):
             ".ghost {\n  min-height: 24px;",
             ".range-order button { width: 24px; height: 24px;",
             ".switch { width: 44px; height: 24px;",
-            ".vf {\n  position: relative;\n  width: 24px;",
+            "input[type=\"range\"].mixer-range { height: 46px; min-height: 46px;",
             ".eq-band.cut { flex-basis: 128px; min-width: 128px; }",
             ".group-editor #groupSave, .group-editor #sceneSave, .group-editor #setupSave { min-height: 44px; }",
             # R7d leftovers: member chips ride their own --line shadow,
@@ -4044,7 +4047,7 @@ class KeyboardFocusTests(unittest.TestCase):
             "border: 1px solid var(--line-2); background: var(--panel);",
             ".plan-zone-pick {\n  display: inline-flex; align-items: center; gap: var(--space-1);",
             ".group-row .group-pick {\n  flex: 1; min-width: 0; min-height: 24px;",
-            "#view-mixer .ch-name { font-size: 11px; min-height: 24px; }",
+            "#view-mixer .ch-name { font-size: 13px; min-height: 24px; }",
             ".color-input { width: 22px; min-height: 24px;",
             ".insp-row .color-input { width: 20px; min-height: 24px; }",
             ".range-stop input[type=\"color\"] {\n  width: 100%;\n  min-height: 24px;",
@@ -4160,7 +4163,8 @@ class ResponsiveTests(unittest.TestCase):
         self.assertIn(".devices-center .device { flex: none; height: auto; margin: 0; }", block)
         self.assertIn('.eq-device .eq-main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "graph" "knobs" "global"; height: auto; }', block)
         self.assertIn(".gb-grid { grid-template-columns: minmax(0, 1fr); }", block)
-        self.assertIn(".channel { flex: 0 0 96px; width: 96px; min-width: 0; }", block)
+        self.assertIn(".bulb-row { flex-wrap: wrap; }", block)
+        self.assertIn(".bulb-row .mixer-range { order: 5; flex-basis: 100%; }", block)
         self.assertNotIn(".inspector { display: block; }", block)
 
 

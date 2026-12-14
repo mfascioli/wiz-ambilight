@@ -1310,31 +1310,15 @@ input[type="range"].slider.fat-slider::-moz-range-thumb { width: 24px; height: 2
 .hidden { display: none !important; }
 
 /* custom vertical fader: value grows upward, cap rides the value */
-.vf {
-  position: relative;
-  width: 24px; height: 100%;
-  padding: 0 4px;
-  flex: 0 0 auto;
-  cursor: ns-resize;
-  touch-action: none;
-  user-select: none;
-}
-.vf:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
-.vf-body { position: absolute; inset: 5px 0; }
-.vf-track { position: absolute; top: 0; bottom: 0; left: 50%; width: 3px; margin-left: -1.5px; background: #2e2e31; }
-.vf-fill { position: absolute; left: 50%; bottom: 0; width: 3px; margin-left: -1.5px; height: var(--pos, 50%); background: color-mix(in srgb, var(--amber) 42%, transparent); }
-.vf-cap { position: absolute; left: 50%; bottom: var(--pos, 50%); width: 12px; height: 6px; margin-left: -6px; margin-bottom: -3px; background: var(--amber); box-shadow: 0 0 0 1px #0007; }
-.vf:hover .vf-cap, .vf:focus-visible .vf-cap { background: #ffd24a; }
-.vf.mix { width: 26px; padding: 0 4px; }
-.vf.mix .vf-track { width: 4px; margin-left: -2px; }
-.vf.mix .vf-cap { width: 16px; height: 8px; margin-left: -8px; margin-bottom: -4px; }
-.vf.bipolar .vf-track::after {
-  content: "";
-  position: absolute; left: -3px; right: -3px; top: 50%;
-  height: 1px; background: #505055;
-}
-.vf.bipolar .vf-fill { background: color-mix(in srgb, var(--amber) 55%, transparent); }
-.vf.disabled { opacity: .4; pointer-events: none; }
+/* T5: native horizontal fat ranges replace the vertical vf faders
+   everywhere in the Mixer (bulb rows, shelf trims, master). */
+input[type="range"].mixer-range { height: 46px; min-height: 46px; margin: 0; flex: 1 1 160px; min-width: 0; cursor: pointer; }
+input[type="range"].mixer-range::-webkit-slider-runnable-track { height: 12px; border-radius: var(--radius-pill); border: 1px solid rgba(255,255,255,.30); background: linear-gradient(90deg, var(--amber) var(--fill, 50%), rgba(255,255,255,.22) var(--fill, 50%)); }
+input[type="range"].mixer-range::-webkit-slider-thumb { -webkit-appearance: none; width: 30px; height: 30px; margin-top: -10px; border-radius: 50%; background: #fff; border: 3px solid #171106; box-shadow: 0 0 0 2px var(--amber), 0 2px 8px rgba(0,0,0,.45); }
+input[type="range"].mixer-range::-moz-range-track { height: 12px; border-radius: var(--radius-pill); border: 1px solid rgba(255,255,255,.30); background: rgba(255,255,255,.22); }
+input[type="range"].mixer-range::-moz-range-progress { height: 12px; border-radius: var(--radius-pill); background: var(--amber); }
+input[type="range"].mixer-range::-moz-range-thumb { width: 24px; height: 24px; border-radius: 50%; background: #fff; border: 3px solid #171106; box-shadow: 0 0 0 2px var(--amber), 0 2px 8px rgba(0,0,0,.45); }
+input[type="range"].mixer-master-range { height: 56px; min-height: 56px; }
 .eq-device .band-detail {
   display: flex; align-items: center; gap: 9px;
   flex: 0 0 auto;
@@ -1563,10 +1547,16 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
 .legend b { color: var(--text); font-weight: 500; }
 
 /* ----------------------------------------------------------------- mixer */
-/* S5 shelves: analyser card on top, one shelf per group (bus trim vf in
-   the header, bulb vf strips inside), master elevated last. The vf
-   mechanism (vfPaint/vfSet/commitVf) is untouched — only the layout. */
+/* S5 shelves, T5 horizontal rows: analyser card on top, one shelf per
+   group (native trim range in the header, horizontal bulb rows inside),
+   master elevated last. Setters/commit logic unchanged — faders are
+   native ranges now (vfSet quantize + 260ms commit debounce reused). */
 .mixer { min-width: 0; }
+.mixer-sentence {
+  margin: 0; padding: var(--space-2) var(--space-3) 0;
+  font: 800 clamp(22px, 2vw, 30px)/1.12 var(--ui); letter-spacing: -.02em; color: var(--text);
+  text-wrap: balance; flex: 0 0 auto;
+}
 .shortcuts { font: 6.5px/1 var(--mono); color: var(--dim); letter-spacing: .03em; }
 .mixer-scroll {
   flex: 1; min-height: 0; min-width: 0;
@@ -1620,8 +1610,8 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
 .shelf-count { font-size: 13px; color: var(--muted); white-space: nowrap; }
 .shelf-trim { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .shelf-trim-lab { font: 700 11px/1 var(--ui); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
-.shelf-trim .vf { height: 56px; }
-.shelf-meter { height: 56px; }
+.shelf-trim .mixer-range { flex: 0 1 220px; }
+.shelf-meter { height: 46px; }
 .shelf-btns { display: flex; align-items: center; gap: 8px; }
 .shelf-btns button {
   min-width: 32px; height: 32px; padding: 0 8px;
@@ -1632,40 +1622,39 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
 .shelf-btns button.swatch { background: var(--c); border-color: #0008; }
 .shelf-btns .power { width: 32px; height: 32px; padding: 0; }
 .mixer-shelf-strips {
-  display: flex; gap: var(--space-1);
-  overflow-x: auto; scrollbar-width: none;
+  display: flex; flex-direction: column; gap: var(--space-1);
   padding: var(--space-1) 2px 2px;
   min-width: 0;
 }
-.mixer-shelf-strips::-webkit-scrollbar { height: 0; }
 .mixer-shelf.collapsed .mixer-shelf-strips { display: none; }
 .channel {
-  flex: 1 0 104px; width: auto; height: 216px;
-  display: flex; flex-direction: column;
-  padding: 6px;
-  background: var(--panel);
+  padding: 6px 8px;
+  background: #141415;
+  border: 1px solid var(--line);
   border-radius: var(--radius-tile);
   min-height: 0; min-width: 0;
 }
-.channel.selected { background: #17150f; box-shadow: inset 0 2px 0 var(--amber); }
+.channel.selected { background: #17150f; box-shadow: inset 0 0 0 2px var(--amber); }
 .channel.child .ch-zone { color: var(--dim); }
-.channel.child { box-shadow: inset 1px 0 0 #1f1f22; }
-.ch-head { display: flex; align-items: center; gap: 5px; min-width: 0; }
+/* T5 bulb rows: dot, name+zone, meter, fat range, value, P/S/M/swatch. */
+.bulb-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.bulb-id { display: flex; flex-direction: column; flex: 0 1 190px; min-width: 0; }
+.bulb-meter { width: 6px; height: 46px; flex: 0 0 auto; }
 .ch-name { flex: 1; min-width: 0; font: 9px/1.2 var(--ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; border: 0; padding: 0; color: inherit; text-align: left; cursor: pointer; }
 .ch-name:focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
 .ch-zone { margin-top: 1px; font: 6.5px/1 var(--mono); color: var(--dim); letter-spacing: .1em; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fader-row { flex: 1; min-height: 0; display: flex; justify-content: center; align-items: stretch; gap: 4px; padding: 2px 0; }
 .meter { width: 6px; background: #0c0c0d; border: 1px solid #222; display: flex; align-items: flex-end; }
 .meter i { width: 100%; height: 0%; background: linear-gradient(to top, #2dd4bf, #fcbe11 72%, #ff6b5e); }
-.ch-val { text-align: center; font-size: 13px; font-weight: 700; color: var(--amber); font-variant-numeric: tabular-nums; }
-.ch-btns { display: flex; gap: 8px; justify-content: center; margin-top: 3px; }
+.ch-val { text-align: right; font-size: 15px; font-weight: 700; color: var(--amber); font-variant-numeric: tabular-nums; min-width: 44px; flex: 0 0 auto; }
+.ch-btns { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 .ch-btns button {
-  min-width: 24px; height: 24px; padding: 0 4px;
+  min-width: 32px; height: 32px; padding: 0 6px;
   border: 1px solid var(--line-2);
   background: #101011;
   color: var(--dim);
-  font: 6px/1 var(--mono);
+  font: 700 11px/1 var(--ui);
 }
+.ch-btns .power { width: 32px; padding: 0; }
 .ch-btns button.on { border-color: var(--amber); background: #2a2105; color: var(--amber); }
 .ch-btns button.swatch { background: var(--c); border-color: #0008; }
 .mixer-master-shelf {
@@ -1680,9 +1669,8 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
 .mixer-master-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .mixer-master-head .ch-name { flex: 0 0 auto; cursor: default; font-size: 20px; font-weight: 800; color: var(--text); }
 .mixer-master-head .power { width: 32px; height: 32px; }
-.mixer-master-body { display: flex; align-items: stretch; gap: var(--space-2); margin-top: var(--space-1); min-width: 0; }
-.master-meter { height: 168px; width: 8px; flex: 0 0 auto; }
-.master-vf { height: 168px; width: 34px; flex: 0 0 auto; }
+.mixer-master-body { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-1); min-width: 0; }
+.master-meter { height: 56px; width: 8px; flex: 0 0 auto; }
 .mixer-master-side { display: flex; flex-direction: column; gap: var(--space-2); justify-content: center; }
 .mixer-master-side .ch-val { font-size: 28px; text-align: left; }
 #masterAll {
@@ -1691,7 +1679,7 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
   border: 1px solid var(--line-2); background: rgba(255,255,255,.10);
   color: var(--text); font: 700 13px/1 var(--ui);
 }
-#view-mixer .ch-name { font-size: 11px; min-height: 24px; }
+#view-mixer .ch-name { font-size: 13px; min-height: 24px; }
 #view-mixer .mixer-shelf .ch-name { font-size: 17px; }
 #view-mixer .ch-zone { font-size: 10px; letter-spacing: .04em; overflow: visible; }
 #view-mixer .ch-zone-a, #view-mixer .ch-zone-b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1763,7 +1751,9 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
   .mixer { margin-top: 0; border-left: 0; border-right: 0; }
   .mixer-scroll { padding: var(--space-2); }
   .spec { height: 110px; }
-  .channel { flex: 0 0 96px; width: 96px; min-width: 0; }
+  .bulb-row { flex-wrap: wrap; }
+  .bulb-id { flex-basis: 100%; }
+  .bulb-row .mixer-range { order: 5; flex-basis: 100%; }
   .master-meter, .master-vf { height: 140px; }
   .shortcuts { display: none; }
 }

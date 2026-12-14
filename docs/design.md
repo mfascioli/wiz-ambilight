@@ -411,15 +411,18 @@ track popover, which the browser and the session board select.
 
 ### Mixer
 
-The Mixer view stacks shelves in one scroller: the **Input analyser** on
-top (fixed-height chart), one shelf per group — bus trim vf, power and
-Mute/Solo in the header, the group's bulb strips inside — then the Master
-on its own elevated shelf last. A bulb strip keeps its colour dot, name
-button, power, two-line zone/IP, vertical fader beside a level meter, the
-value and its Solo/Mute/swatch buttons; strips keep a `104px` floor and the
-shelf's strip row scrolls horizontally inside the shelf. The panel head
-carries a display-only summary — master gain in words (`Muted` when muted)
-plus the clips currently holding.
+The Mixer view stacks shelves in one scroller under a sentence title
+derived from the same state the head summary shows (`Movie night is
+playing · master 140%.`): the **Input analyser** on top (fixed-height
+chart), one shelf per group — native trim range, power and Mute/Solo in
+the header, the group's bulb rows inside — then the Master on its own
+elevated shelf last. A bulb row keeps its colour dot, name button,
+two-line zone/IP, level meter, value and Power/Solo/Mute/swatch buttons,
+with a native horizontal fat range (46px hit height) as its fader; rows
+stack full-width inside the shelf (at ≤720px the name/zone line takes its
+own row and the range follows full-width; titles carry the full text).
+The panel head carries a display-only summary — master gain in words
+(`Muted` when muted) plus the clips currently holding.
 Group gain multiplies track output in the running Sync; the panel writes it only
 to `groups[name].gain` in `mix.json`. With Sync stopped the value is stored and
 will apply when Sync resumes; the panel does not send per-lamp brightness
@@ -427,14 +430,25 @@ commands as a fallback.
 The individual bulb fader writes that track's `gain` to `mix.json`; it is not a
 direct brightness command. Direct bulb dimming remains available in the track
 popover and is a physical, non-mix control.
+All three fader families (bulb rows, shelf trims, master) are native
+horizontal ranges since T5: their `input` events quantize and mirror
+through the same `vfSet` logic the vertical faders used (equality guard,
+dataset mirror, paint), and `change` commits through the same 260 ms
+debounce into `commitVf` — the vertical vf paint/drag/keyboard machinery
+(`vfPaint`, `vfDrag`, pointer handlers) is retired with zero live
+references; shelf trims additionally ride the shared `data-group-dim`
+preview/commit path, and double-click resets any of them to its
+`data-reset` through the same debounce. Native keys (arrows, PageUp/Down,
+Home/End) replace the custom vf keyboard handler.
 The Master fader writes `master.gain` and Master power writes `master.mute`;
 both are applied after the track and group buses. Master mute silences output
 without changing individual tracks, holds or clips. Known projection limit
 (pre-existing): the snapshot's `mix` carries only `clip` and `groups`, so
-the Master fader's readback comes from its own just-written value until the
+the Master range's readback comes from its own just-written value until the
 next changing poll; the write itself persists in the mix server-side.
+**RESET** repaints the range to 100 in-session through that same path.
 Mute, solo and bulb mute gate every direct-control send, including group-dim
-sends. **RESET** returns the Master gain to unity. The read-only **Input analyser**
+sends. The read-only **Input analyser**
 is the top shelf: one bar per EQ band at real heights from the same
 `state.meter.bands` the Mapper consumes, plus RMS, peak, crest, capture fps
 and resolution. It is a view of the existing meter, never a second audio

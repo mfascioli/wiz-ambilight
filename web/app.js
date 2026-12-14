@@ -2710,71 +2710,43 @@
 
   // ---------------------------------------------------------------- mixer
 
-  function vfMarkup(options) {
-    const { min, max, step, value, reset, label, mix = false, bipolar = false } = options;
+  // T5: Mixer faders are native horizontal ranges. The data contract
+  // (min/max/step/value/reset + data-fader-*) is the one commitVf has
+  // always read, so setters and the 260ms commit debounce are unchanged;
+  // only the paint/drag machinery of the vertical vf is gone.
+  function rangeMarkup(options) {
+    const { min, max, step, value, reset, label } = options;
     const attrs = [];
     if (options.ip) attrs.push(`data-fader-ip="${esc(options.ip)}"`);
     if (options.group) attrs.push(`data-fader-group="${esc(options.group)}"`);
+    if (options.groupDim) attrs.push(`data-group-dim="${esc(options.groupDim)}"`);
     if (options.master) attrs.push(`data-fader-master="1"`);
-    return `<div class="vf${mix ? " mix" : ""}${bipolar ? " bipolar" : ""}" role="slider" aria-orientation="vertical" tabindex="0" aria-label="${esc(label)}" data-min="${min}" data-max="${max}" data-step="${step}" data-value="${value}" data-reset="${reset}" ${attrs.join(" ")} aria-valuemin="${min}" aria-valuemax="${max}" aria-valuenow="${value}">
-      <div class="vf-body"><div class="vf-track"></div><div class="vf-fill"></div><div class="vf-cap"></div></div>
-    </div>`;
+    return `<input type="range" class="slider mixer-range" min="${min}" max="${max}" step="${step}" value="${value}" data-min="${min}" data-max="${max}" data-step="${step}" data-value="${value}" data-reset="${reset}" ${attrs.join(" ")} aria-label="${esc(label)}" aria-valuetext="${value}%">`;
   }
 
-  function vfPaint(vf) {
-    const min = Number(vf.dataset.min);
-    const max = Number(vf.dataset.max);
-    const value = Number(vf.dataset.value);
+  function rangePaint(el) {
+    const min = Number(el.dataset.min);
+    const max = Number(el.dataset.max);
+    const value = Number(el.dataset.value);
     const pos = max === min ? 0 : clamp(((value - min) / (max - min)) * 100, 0, 100);
-    vf.style.setProperty("--pos", `${pos.toFixed(3)}%`);
-    setAttr(vf, "aria-valuenow", String(value));
-    setAttr(vf, "aria-valuetext", `${value}%`);
-    const fill = vf.querySelector(".vf-fill");
-    if (!fill) return;
-    if (vf.classList.contains("bipolar")) {
-      fill.style.bottom = `${Math.min(pos, 50).toFixed(3)}%`;
-      fill.style.height = `${Math.abs(pos - 50).toFixed(3)}%`;
-    } else {
-      fill.style.bottom = "0%";
-      fill.style.height = `${pos.toFixed(3)}%`;
-    }
+    const fill = `${pos}%`;
+    if (el.style.getPropertyValue("--fill") !== fill) el.style.setProperty("--fill", fill);
+    setAttr(el, "aria-valuetext", `${value}%`);
   }
 
-  function vfInit(root) {
-    root.querySelectorAll(".vf").forEach((vf) => {
-      vf._vfRect = null;
-      vf.value = Number(vf.dataset.value);
-      vfPaint(vf);
-    });
-  }
-
-  function vfSet(vf, next, emit = true) {
-    const min = Number(vf.dataset.min);
-    const max = Number(vf.dataset.max);
-    const step = Number(vf.dataset.step) || 1;
+  function vfSet(el, next, emit = true) {
+    const min = Number(el.dataset.min);
+    const max = Number(el.dataset.max);
+    const step = Number(el.dataset.step) || 1;
     let value = min + Math.round((Number(next) - min) / step) * step;
     value = clamp(Number(value.toFixed(6)), min, max);
     // Quantized value unchanged: no writes, no input event.
-    if (Number(vf.dataset.value) === value) return value;
-    vf.dataset.value = String(value);
-    vf.value = value;
-    vfPaint(vf);
-    if (emit) vf.dispatchEvent(new Event("input", { bubbles: true }));
+    if (Number(el.dataset.value) === value) return value;
+    el.dataset.value = String(value);
+    if (el.value !== String(value)) el.value = String(value);
+    rangePaint(el);
+    if (emit) el.dispatchEvent(new Event("input", { bubbles: true }));
     return value;
-  }
-
-  function vfFromPointer(vf, clientY) {
-    const body = vf.querySelector(".vf-body") || vf;
-    let rect = vf._vfRect;
-    if (!rect) {
-      rect = body.getBoundingClientRect();
-      vf._vfRect = rect;
-    }
-    if (!rect.height) return Number(vf.dataset.value);
-    const min = Number(vf.dataset.min);
-    const max = Number(vf.dataset.max);
-    const ratio = 1 - (clientY - rect.top) / rect.height;
-    return min + clamp(ratio, 0, 1) * (max - min);
   }
 
   function channelStrip(light) {
@@ -2786,21 +2758,21 @@
     channel.dataset.ip = light.ip;
     const zoneTitle = `${group ? `${group.name} · ` : ""}${light.zone || "auto"} · ${light.ip}`;
     channel.innerHTML = `
-      <div class="ch-head">
+      <div class="bulb-row">
         <span class="ch-dot" data-c="${colorOf(light)}"></span>
-        <button type="button" class="ch-name" data-select-ip="${esc(light.ip)}" title="${esc(light.name || light.ip)}"${light.ip === state.selectedIp ? ' aria-current="true"' : ""}>${esc(light.name || light.ip)}</button>
-        <button class="power ${light.state ? "on" : ""}" data-power-ip="${esc(light.ip)}" aria-label="Power ${esc(light.name || light.ip)}" aria-pressed="${Boolean(light.state)}"><i></i></button>
-      </div>
-      <div class="ch-zone"><span class="ch-zone-a" title="${esc(zoneTitle)}">${esc(group ? group.name : light.zone || "auto")}</span><span class="ch-zone-b" title="${esc(zoneTitle)}">${esc(light.ip)} · ${esc(light.zone || "auto")}</span></div>
-      <div class="fader-row">
-        <div class="meter"><i data-meter-ip="${esc(light.ip)}"></i></div>
-        ${vfMarkup({ min: 0, max: 200, step: 1, value: gain, reset: 100, label: `${light.name || light.ip} track gain`, mix: true, ip: light.ip })}
-      </div>
-      <div class="ch-val" data-gain-val="${esc(light.ip)}">${gain}</div>
-      <div class="ch-btns">
-        <button class="${track.solo ? "on" : ""}" data-bulb-solo="${esc(light.ip)}" aria-pressed="${Boolean(track.solo)}" title="Solo ${esc(light.name || light.ip)}" aria-label="Solo ${esc(light.name || light.ip)}">S</button>
-        <button class="${track.mute ? "on" : ""}" data-bulb-mute="${esc(light.ip)}" aria-pressed="${Boolean(track.mute)}" title="Mute ${esc(light.name || light.ip)}" aria-label="Mute ${esc(light.name || light.ip)}">M</button>
-        <button class="swatch" data-bulb-color="${esc(light.ip)}" data-c="${colorOf(light)}" title="Colour ${esc(light.name || light.ip)}" aria-label="Colour ${esc(light.name || light.ip)}"></button>
+        <span class="bulb-id">
+          <button type="button" class="ch-name" data-select-ip="${esc(light.ip)}" title="${esc(light.name || light.ip)}"${light.ip === state.selectedIp ? ' aria-current="true"' : ""}>${esc(light.name || light.ip)}</button>
+          <span class="ch-zone"><span class="ch-zone-a" title="${esc(zoneTitle)}">${esc(group ? group.name : light.zone || "auto")}</span><span class="ch-zone-b" title="${esc(zoneTitle)}">${esc(light.ip)} · ${esc(light.zone || "auto")}</span></span>
+        </span>
+        <span class="meter bulb-meter"><i data-meter-ip="${esc(light.ip)}"></i></span>
+        ${rangeMarkup({ min: 0, max: 200, step: 1, value: gain, reset: 100, label: `${light.name || light.ip} track gain`, ip: light.ip })}
+        <output class="ch-val" data-gain-val="${esc(light.ip)}">${gain}</output>
+        <span class="ch-btns">
+          <button class="power ${light.state ? "on" : ""}" data-power-ip="${esc(light.ip)}" aria-label="Power ${esc(light.name || light.ip)}" aria-pressed="${Boolean(light.state)}"><i></i></button>
+          <button class="${track.solo ? "on" : ""}" data-bulb-solo="${esc(light.ip)}" aria-pressed="${Boolean(track.solo)}" title="Solo ${esc(light.name || light.ip)}" aria-label="Solo ${esc(light.name || light.ip)}">S</button>
+          <button class="${track.mute ? "on" : ""}" data-bulb-mute="${esc(light.ip)}" aria-pressed="${Boolean(track.mute)}" title="Mute ${esc(light.name || light.ip)}" aria-label="Mute ${esc(light.name || light.ip)}">M</button>
+          <button class="swatch" data-bulb-color="${esc(light.ip)}" data-c="${colorOf(light)}" title="Colour ${esc(light.name || light.ip)}" aria-label="Colour ${esc(light.name || light.ip)}"></button>
+        </span>
       </div>`;
     return channel;
   }
@@ -2825,7 +2797,7 @@
         <div class="shelf-trim">
           <span class="shelf-trim-lab">Trim</span>
           <div class="meter shelf-meter"><i data-group-meter="${esc(group.name)}"></i></div>
-          ${vfMarkup({ min: 0, max: 100, step: 1, value: group.dim, reset: 100, label: `${group.name} group brightness`, mix: true, group: group.name })}
+          ${rangeMarkup({ min: 0, max: 100, step: 1, value: group.dim, reset: 100, label: `${group.name} group trim`, group: group.name, groupDim: group.name })}
           <output class="ch-val" data-group-val="${esc(group.name)}">${group.dim}</output>
         </div>
         <div class="shelf-btns">
@@ -2855,11 +2827,18 @@
     return strip;
   }
 
-  function syncFader(vf, value) {
-    if (!vf) return;
-    if (Number(vf.dataset.value) === Number(value)) return;
-    vf.dataset.value = String(value);
-    vfPaint(vf);
+  // Range sync: dataset mirrors the shown value (commitVf and the spine
+  // preview read it). While the range itself holds focus (drag/keyboard
+  // in flight) a poll writes nothing — neither dataset nor value — so
+  // the commit always reads what the user left under the thumb. The
+  // RESET repaint passes force to override the guard for one write.
+  function syncFader(el, value, force = false) {
+    if (!el) return;
+    if (!force && document.activeElement === el) return;
+    const text = String(value);
+    if (el.dataset.value !== text) el.dataset.value = text;
+    if (el.value !== text) el.value = text;
+    rangePaint(el);
   }
 
   function syncChannelValues(root) {
@@ -2876,7 +2855,7 @@
         power.classList.toggle("on", Boolean(light.state));
         setAttr(power, "aria-pressed", String(Boolean(light.state)));
       }
-      syncFader(channel.querySelector(".vf"), gain);
+      syncFader(channel.querySelector(".mixer-range"), gain);
       const nameBtn = channel.querySelector("[data-select-ip]");
       if (nameBtn) setAttr(nameBtn, "aria-current", String(light.ip === state.selectedIp));
       const val = channel.querySelector("[data-gain-val]");
@@ -2918,7 +2897,7 @@
         power.classList.toggle("on", Boolean(ui.on));
         setAttr(power, "aria-pressed", String(Boolean(ui.on)));
       }
-      syncFader(strip.querySelector(".vf"), group.dim);
+      syncFader(strip.querySelector(".mixer-range"), group.dim);
       const groupNameBtn = strip.querySelector("[data-group-select]");
       if (groupNameBtn) setAttr(groupNameBtn, "aria-current", String(state.selectedGroup === group.name));
       const val = strip.querySelector("[data-group-val]");
@@ -2943,7 +2922,6 @@
   }
 
   function renderChannels() {
-    if (vfDrag) return;
     const root = $("channelList");
     const list = uiGroups();
     // S5 shelves: state word per group from the same bulb states the
@@ -2981,7 +2959,7 @@
         root.replaceChildren(empty);
         RENDER_KEYS.set(root, "empty");
       }
-    } else if (!sameRender(root, key)) {
+    } else if (!sameRender(root, key) && !mixerRangeDrag) {
       const nodes = [];
       for (const group of list) {
         const shelf = groupStrip(group, wordFor(group.ips, group));
@@ -3000,7 +2978,7 @@
         for (const light of rest) row.append(channelStrip(light));
       }
       mountNodes(root, nodes, key);
-      vfInit(root);
+      root.querySelectorAll(".mixer-range").forEach((el) => rangePaint(el));
       paintColors(root);
     }
     syncChannelValues(root);
@@ -3008,13 +2986,11 @@
     const masterMix = mix().master || {};
     const gain = clamp(Math.round(Number(masterMix.gain ?? 1) * 100), 0, 200);
     const muted = Boolean(masterMix.mute);
-    if (!vfDrag || vfDrag.dataset.faderMaster !== "1") {
-      syncFader(master, gain);
-      const out = $("masterVal");
-      if (out.textContent !== String(gain)) out.textContent = String(gain);
-    }
-    // The spine preview mirrors the fader just synced (or the live
-    // drag value while the master itself is moving), so it lands in
+    syncFader(master, gain);
+    const out = $("masterVal");
+    if (out.textContent !== String(gain)) out.textContent = String(gain);
+    // The spine preview mirrors the range just synced (or the live
+    // input value while the master itself is moving), so it lands in
     // this same pass instead of one render behind.
     setText($("spinePreviewMixer"), `Master ${master?.dataset.value ?? 100}%`);
     const power = $("masterPower");
@@ -3029,6 +3005,28 @@
       $("mixerStatus"),
       `Master ${gain}%${muted ? " · Muted" : ""}${clip ? ` · ${clip} · ${heldCount} held` : heldCount ? ` · ${heldCount} held` : ""}`,
     );
+    // Window sentence from the same real state: the shown master value
+    // (dataset mirrors in-session writes; the snapshot exposes none).
+    setText($("mixerSentence"), mixerSentenceText(master?.dataset.value ?? gain));
+  }
+
+  // Shared by renderChannels and the master commit path: the snapshot
+  // never exposes master, so a written value must carry every display
+  // of it (range, val, spine preview, sentence) in its own cycle.
+  function mixerSentenceText(masterPct) {
+    const muted = Boolean(mix().master?.mute);
+    const clip = clipName();
+    const heldCount = tracks().filter((track) => track.hold).length;
+    const running = Boolean(state.snapshot?.session?.running);
+    return muted
+      ? `Master muted at ${masterPct}%.`
+      : clip
+        ? running
+          ? `${clip} is playing · master ${masterPct}%.`
+          : `${clip} loaded — sync stopped · master ${masterPct}%.`
+        : heldCount
+          ? `${heldCount} held · master ${masterPct}%.`
+          : `Master ${masterPct}% — nothing held.`;
   }
 
   // -------------------------------------------------------------- actions
@@ -3089,11 +3087,6 @@
         if (node.style.getPropertyValue("--fill") !== fill) node.style.setProperty("--fill", fill);
       }
     });
-    const fader = document.querySelector(`.mixer-shelf[data-group="${CSS.escape(name)}"] .vf`);
-    if (fader) {
-      fader.dataset.value = String(dim);
-      vfPaint(fader);
-    }
     // The Mix Bus is the only persistent and runtime route. With Sync stopped
     // the value is still stored and will apply when Sync resumes.
     await updateMix(
@@ -3130,41 +3123,22 @@
     );
   }
 
-  let vfDrag = null;
-  // The drag rect is read once at pointerdown; scroll/resize invalidate
-  // it (a rebuild drops the element, and with it the cached rect).
-  const invalidateVfRect = () => { if (vfDrag) vfDrag._vfRect = null; };
-  window.addEventListener("resize", invalidateVfRect);
-  window.addEventListener("scroll", invalidateVfRect, { capture: true, passive: true });
-  document.addEventListener("pointerdown", (event) => {
-    const vf = event.target.closest?.(".vf");
-    if (!vf || event.button !== 0) return;
-    event.preventDefault();
-    vf.focus({ preventScroll: true });
-    const body = vf.querySelector(".vf-body") || vf;
-    vf._vfRect = body.getBoundingClientRect();
-    vfSet(vf, vfFromPointer(vf, event.clientY));
-    vfDrag = vf;
-  });
-  window.addEventListener("pointermove", (event) => {
-    if (!vfDrag) return;
-    vfSet(vfDrag, vfFromPointer(vfDrag, event.clientY));
-  });
-  window.addEventListener("pointerup", () => {
-    if (!vfDrag) return;
-    const vf = vfDrag;
-    vfDrag = null;
-    commitVf(vf);
-  });
+  // T5: native ranges own drag/keyboard themselves; the only custom
+  // gesture left is dblclick-to-reset (same data-reset, same debounce).
   document.addEventListener("dblclick", (event) => {
-    const vf = event.target.closest?.(".vf");
-    if (!vf || vf.classList.contains("disabled")) return;
-    const reset = Number(vf.dataset.reset);
+    const range = event.target.closest?.(".mixer-range");
+    if (!range || range.disabled) return;
+    const reset = Number(range.dataset.reset);
     if (!Number.isFinite(reset)) return;
-    vfSet(vf, reset);
-    window.clearTimeout(vf.keyTimer);
-    vf.keyTimer = window.setTimeout(() => commitVf(vf), 260);
+    vfSet(range, reset);
+    window.clearTimeout(range.keyTimer);
+    range.keyTimer = window.setTimeout(() => commitVf(range), 260);
   });
+
+  // Active native-range drag (pointer down, no up yet): while set,
+  // renderChannels skips structural remounts so a poll can never replace
+  // the node under the pointer mid-drag (the vfDrag guard's equivalent).
+  let mixerRangeDrag = null;
 
   function commitVf(vf) {
     const value = Number(vf.dataset.value);
@@ -3177,9 +3151,12 @@
       return;
     }
     if (vf.dataset.faderMaster) {
-      // The write itself carries the spine preview in the same cycle;
-      // the snapshot does not expose master, so no render pass would.
+      // The write itself carries every master display in the same
+      // cycle; the snapshot does not expose master, so no render pass
+      // would (spine preview pattern from the T1 micro-correction).
       setText($("spinePreviewMixer"), `Master ${value}%`);
+      setText($("masterVal"), String(value));
+      setText($("mixerSentence"), mixerSentenceText(value));
       updateMix(
         { master: { gain: clamp(value, 0, 200) / 100 } },
         `Master gain ${value}`,
@@ -5901,11 +5878,6 @@
           if (node.style.getPropertyValue("--fill") !== fill) node.style.setProperty("--fill", fill);
         }
       });
-      const fader = document.querySelector(`.mixer-shelf[data-group="${CSS.escape(name)}"] .vf`);
-      if (fader && fader !== vfDrag) {
-        fader.dataset.value = String(value);
-        vfPaint(fader);
-      }
     };
     const onRange = (event) => {
       const input = event.target.closest("[data-group-dim]");
@@ -5967,16 +5939,83 @@
       if (channel) selectIp(channel.dataset.ip);
       return undefined;
     });
+    // T5 native ranges: input quantizes/mirrors immediately through
+    // vfSet (same equality guard + paint as the old vf path). Commits:
+    // pointer-origin changes land on release with no debounce (the old
+    // vf pointerup timing); keyboard changes keep the 260ms debounce.
+    // The shelf trim range also carries data-group-dim, whose
+    // preview/commit are the shared document handlers above — hence
+    // excluded from the bulb/master delegates below.
+    document.addEventListener("pointerdown", (event) => {
+      const range = event.target.closest?.(".mixer-range");
+      if (!range) return;
+      mixerRangeDrag = range;
+      range._pointerOrigin = true;
+    });
+    const clearRangeDrag = () => { mixerRangeDrag = null; };
+    window.addEventListener("pointerup", clearRangeDrag);
+    window.addEventListener("pointercancel", clearRangeDrag);
+    // Shift+arrows were the old vf coarse gesture (x10 step); native
+    // ranges have no Shift modifier, so restore it here, clamped.
+    const coarseRangeStep = (event) => {
+      if (!event.shiftKey) return;
+      const range = event.target.closest?.(".mixer-range");
+      if (!range) return;
+      let dir = 0;
+      if (event.key === "ArrowRight" || event.key === "ArrowUp") dir = 1;
+      else if (event.key === "ArrowLeft" || event.key === "ArrowDown") dir = -1;
+      else return;
+      event.preventDefault();
+      const step = Number(range.dataset.step) || Number(range.step) || 1;
+      const next = clamp(Number(range.value) + dir * step * 10, Number(range.min), Number(range.max));
+      vfSet(range, next);
+      window.clearTimeout(range.keyTimer);
+      range.keyTimer = window.setTimeout(() => commitVf(range), 260);
+    };
+    on("channelList", "keydown", coarseRangeStep);
+    on("masterFader", "keydown", coarseRangeStep);
+    on("channelList", "input", (event) => {
+      const range = event.target.closest(".mixer-range");
+      if (!range || range.dataset.faderGroup) return;
+      vfSet(range, Number(range.value), false);
+    });
+    on("channelList", "change", (event) => {
+      const range = event.target.closest(".mixer-range[data-fader-ip]");
+      if (!range) return;
+      window.clearTimeout(range.keyTimer);
+      if (range._pointerOrigin) {
+        range._pointerOrigin = false;
+        commitVf(range);
+        return;
+      }
+      range.keyTimer = window.setTimeout(() => commitVf(range), 260);
+    });
+    on("masterFader", "input", (event) => {
+      const range = event.target.closest(".mixer-range");
+      if (range) vfSet(range, Number(range.value), false);
+    });
+    on("masterFader", "change", (event) => {
+      const range = event.target.closest(".mixer-range");
+      if (!range) return;
+      window.clearTimeout(range.keyTimer);
+      if (range._pointerOrigin) {
+        range._pointerOrigin = false;
+        commitVf(range);
+        return;
+      }
+      range.keyTimer = window.setTimeout(() => commitVf(range), 260);
+    });
     on("masterPower", "click", toggleMasterPower);
     on("masterAll", "click", async () => {
       const data = await updateMix({ master: { gain: 1 } }, "Master reset");
       // The snapshot-diff may skip the next render (the reset restores
-      // the snapshot's default master), so repaint the fader right away
-      // with the value just written — vfPaint resyncs aria-valuetext.
+      // the snapshot's default master), so repaint the range right away
+      // with the value just written — syncFader resyncs valuetext/fill.
       if (data) {
-        syncFader($("masterFader"), 100);
+        syncFader($("masterFader"), 100, true);
         setText($("masterVal"), "100");
         setText($("spinePreviewMixer"), "Master 100%");
+        setText($("mixerSentence"), mixerSentenceText(100));
       }
     });
   }
@@ -6435,27 +6474,6 @@
       return;
     }
 
-    const vf = event.target.closest?.(".vf");
-    if (vf) {
-      const min = Number(vf.dataset.min);
-      const max = Number(vf.dataset.max);
-      const step = Number(vf.dataset.step) || 1;
-      const current = Number(vf.dataset.value);
-      const span = max - min;
-      let next = null;
-      if (event.key === "ArrowUp" || event.key === "ArrowRight") next = current + step * (event.shiftKey ? 10 : 1);
-      else if (event.key === "ArrowDown" || event.key === "ArrowLeft") next = current - step * (event.shiftKey ? 10 : 1);
-      else if (event.key === "Home") next = min;
-      else if (event.key === "End") next = max;
-      else if (event.key === "PageUp") next = current + span / 10;
-      else if (event.key === "PageDown") next = current - span / 10;
-      else return;
-      event.preventDefault();
-      vfSet(vf, next);
-      window.clearTimeout(vf.keyTimer);
-      vf.keyTimer = window.setTimeout(() => commitVf(vf), 260);
-      return;
-    }
     if (event.key === "Escape") {
       closeTrackPopover();
       closeActivityDrawer();
@@ -6464,7 +6482,7 @@
       return;
     }
     if (event.target.closest?.("input, select, textarea, [contenteditable]")) return;
-    if (event.target.closest?.("button, a, [role='button'], [role='switch'], [role='tab'], [role='slider'], .eq-knob, .vf")) return;
+    if (event.target.closest?.("button, a, [role='button'], [role='switch'], [role='tab'], [role='slider'], .eq-knob")) return;
     const running = Boolean(state.snapshot?.session?.running);
     if (event.code === "Space") {
       event.preventDefault();
