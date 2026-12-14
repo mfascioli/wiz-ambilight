@@ -176,24 +176,44 @@ saved `{hex, brightness}` pairs live in the Color Shaper palette.
 Rooms is the plan. Beside the browser, every group is a territory cell in
 normal flow — a `TV — screen` marker above the zones, `Sofa` below — and its
 bulb tiles flow inside their own zone (`flex-wrap`), never absolutely
-positioned, so no two tiles can overlap at any width. A tile click keeps its
-exact semantics: it selects the bulb and opens the track popover. The zone
-header and the group cards under the plan select the group through
-`setSelectedGroup`, the only group-selection writer; the head line still
-derives the shown group the R2 way (the selected bulb's group wins).
+positioned, so no two tiles can overlap at any width. The window title is a
+sentence derived from the selected bulb (`Desk Lamp is on in Walls.`) with
+real counts under it. A tile click only selects the bulb: the always-visible
+bench under the plan shows it, with no overlay. The zone header (the whole
+row delegates, pill and count included) and the group cards under the plan
+select the group through `setSelectedGroup`, the only group-selection
+writer, with pressed/current state derived from `selectedGroup`; the head
+line still derives the shown group the R2 way (the selected bulb's group
+wins).
 
 The bench under the plan edits the selected bulb with the setters that
 already own each control: saved-colour swatches hold the colour at its
-saved brightness (`holdTrack`, as in the shaper palette), Power/Mute/Solo as `role=switch` toggles with the ON/OFF word
+saved brightness (`holdTrack`, as in the shaper palette) while the colour
+picker sends its hex directly (`sendControl` at the bulb, no hold),
+Power/Mute/Solo as `role=switch` toggles with the ON/OFF word
 visible (`toggleBulbPower`, `toggleTrackFlag`), membership chips
 (`assignGroup`, plus `+ New group…` into the group editor), the range-order
 stepper (`moveRangeLight`, disabled at both bounds), group trim
 (`data-group-dim` / `setGroupDim`) and Level as track gain only
 (`setTrackGain` — the note on the bench says group trim multiplies after).
-Hardware fields (model, firmware, RSSI, watts) appear only when the light
-object carries them. Direct dimming, white temperature, WiZ scenes,
-identify, inclusion and **Forget** stay in the track popover, conserved
-intact behind **Open track controls**.
+A **Direct — this bulb only** row absorbs the popover's single-bulb fields
+with their own setters: white temperature (`sendControl` temp), WiZ scene +
+speed + Apply (`sendControl` scene/speed), the zone select and the sync
+inclusion checkbox with All/None (`/api/light`, `setAllEnabled`),
+**Identify** (`/api/identify`) and **Forget** as a visible inline two-step
+(first click arms the button in place, second click deletes; the popover
+keeps its `confirm` version). Hardware fields (model, firmware, RSSI,
+watts) appear only when the light object carries them, RSSI falling back
+to the online marker the popover already showed.
+
+The track popover survives only as the residual broad-target surface,
+opened from the bench's **Open track controls** button (focus returns to
+that button on close; the browser rows' ⋯ door keeps its exact wiring):
+its target select (bulb/group/all) still drives direct power, colour and
+saved-swatch sends, white temperature and WiZ scenes to a whole group or
+every bulb, and direct dimming stays there too — none of that fits the
+single-bulb bench without breaking its contract. Group power/mute/solo
+keep their existing homes (browser group cards, Mixer shelves).
 
 The browser's fold buttons are gone: plan tiles and browser members are
 always visible. The persisted `collapsed` group-UI state

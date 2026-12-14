@@ -245,7 +245,7 @@ class ShellTests(unittest.TestCase):
         # S2 bench: switches with words, swatches, membership, range order
         # — each routed to the setter that already owns it.
         bench = JS[JS.index("function renderBulbDetail"):JS.index("function renderStageSummary")]
-        for needle in ('role="switch"', "data-bench-power", "data-bench-flag", "data-bench-color", "data-bench-group", "data-range-move", "Level is track gain only", "track?.level"):
+        for needle in ('role="switch"', "data-bench-power", "data-bench-flag", "data-bench-color", "data-bench-group", "data-range-move", "Level is track gain only", "track?.level", "data-bench-picker", "data-bench-whitetemp", "data-bench-wizscene", "data-bench-wizspeed", "data-bench-zone", "data-bench-enabled", "data-bench-enable-all", "data-bench-identify", "data-bench-forget"):
             with self.subTest(bench=needle):
                 self.assertIn(needle, bench)
         self.assertIn("toggleBulbPower(benchPower.dataset.benchPower)", JS)
@@ -259,8 +259,12 @@ class ShellTests(unittest.TestCase):
         self.assertNotIn("sendControl(benchColor.dataset.benchColorIp", JS)
         self.assertIn('on("roomsDetail", "input"', JS)
         self.assertIn('on("roomsDetail", "change"', JS)
-        # S2 plan: zones flow in normal layout; tiles select via the same
-        # track-menu/popover path as before. The browser fold is gone.
+        # T2: the bench Forget is an inline two-step armed in place.
+        self.assertIn('benchForget.dataset.armed !== "1"', JS)
+        # S2 plan: zones flow in normal layout. T2: a tile click only
+        # selects the bulb (the bench below shows it); the track popover
+        # opens solely from the bench button, never from a tile. The
+        # browser fold is gone.
         stage = JS[JS.index("function renderStageSummary"):JS.index("function renderTrackPopover")]
         self.assertIn('class="plan-zones"', stage)
         self.assertIn("data-stage-group", stage)
@@ -284,6 +288,11 @@ class ShellTests(unittest.TestCase):
         self.assertIn(".plan-zone-tiles { display: flex; flex-wrap: wrap;", CSS)
         self.assertIn(".bench-grid { display: grid;", CSS)
         self.assertIn(".bench-grid { grid-template-columns: 1fr; }", CSS)
+        # T2: the bench's absorbed direct section flows and stacks too.
+        self.assertIn(".bench-direct-grid { display: grid;", CSS)
+        self.assertIn(".bench-direct-grid { grid-template-columns: minmax(0, 1fr); }", CSS)
+        self.assertIn('data-bulb-tile="${esc(ip)}"', stage)
+        self.assertIn("selectIp(tile.dataset.bulbTile)", JS)
         # R2b: the detail signature is computed before any HTML is built,
         # the watts value ticks through a directed node update, and the
         # signature carries what the card shows (group on-flag included).

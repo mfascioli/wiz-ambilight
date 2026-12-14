@@ -1706,10 +1706,14 @@
       }
       const power = event.target.closest("[data-power-ip]");
       if (power) return toggleBulbPower(power.dataset.powerIp);
-      // Tile click semantics are conserved exactly: the main button opens
-      // the track popover (which also selects the bulb).
-      const menu = event.target.closest("[data-track-menu]");
-      if (menu) return openTrackPopover(menu.dataset.trackMenu);
+      // T2: a tile click only selects the bulb — the always-visible
+      // bench below the plan shows it. The popover opens solely from
+      // the bench's explicit button (plus the browser's own ⋯ door).
+      const tile = event.target.closest("[data-bulb-tile]");
+      if (tile) {
+        selectIp(tile.dataset.bulbTile);
+        return undefined;
+      }
       return undefined;
     });
     on("roomsStageTiles", "input", (event) => {
@@ -1740,11 +1744,70 @@
       if (benchGroup) return assignGroup(benchGroup.dataset.benchGroupIp, benchGroup.dataset.benchGroup);
       const rangeMove = event.target.closest("[data-range-move]");
       if (rangeMove) return moveRangeLight(rangeMove.dataset.rangeMove, Number(rangeMove.dataset.rangeDirection));
+      // T2 absorbed popover fields, bulb target, same setters as the
+      // popover bindings (bindBrowser/bindTrackPopover/bindTransport).
+      const benchIdentify = event.target.closest("[data-bench-identify]");
+      if (benchIdentify) {
+        return action("/api/identify", { ip: benchIdentify.dataset.benchIdentify }, "Flashing the bulb…", benchIdentify);
+      }
+      if (event.target.closest("[data-bench-enable-all]")) return setAllEnabled(true);
+      if (event.target.closest("[data-bench-enable-none]")) return setAllEnabled(false);
+      const benchApplyWiz = event.target.closest("[data-bench-applywiz]");
+      if (benchApplyWiz) {
+        const card = benchApplyWiz.closest(".rooms-detail-card");
+        const sceneSelect = card?.querySelector("[data-bench-wizscene]");
+        const speedSlider = card?.querySelector("[data-bench-wizspeed]");
+        const scene = Number(sceneSelect?.value);
+        if (!scene) return undefined;
+        const speed = clamp(Math.round(Number(speedSlider?.value) || 100), 20, 200);
+        const label = sceneSelect.selectedOptions[0]?.textContent || `scene ${scene}`;
+        return sendControl(benchApplyWiz.dataset.benchApplywiz, { scene, speed }, `${label} · speed ${speed}`, benchApplyWiz);
+      }
+      const benchForget = event.target.closest("[data-bench-forget]");
+      if (benchForget) {
+        const ip = benchForget.dataset.benchForget;
+        const lamp = lightByIp(ip);
+        if (!lamp) return undefined;
+        // Inline two-step: the first click arms the button in place
+        // (no remount, focus kept); the second click forgets.
+        if (benchForget.dataset.armed !== "1") {
+          benchForget.dataset.armed = "1";
+          benchForget.textContent = "Confirm forget";
+          setAttr(benchForget, "aria-label", `Confirm forgetting ${lamp.name || ip}`);
+          return undefined;
+        }
+        if (state.popoverIp === ip) closeTrackPopover(false);
+        return action("/api/light/delete", { ip }, `Forgot ${lamp.name || ip}`);
+      }
       const menu = event.target.closest("[data-track-menu]");
       if (menu) return openTrackPopover(menu.dataset.trackMenu);
       return undefined;
     });
     on("roomsDetail", "input", (event) => {
+      const picker = event.target.closest("[data-bench-picker]");
+      if (picker) {
+        const hexOut = document.querySelector(`[data-bench-hex="${CSS.escape(picker.dataset.benchPicker)}"]`);
+        if (hexOut) setText(hexOut, picker.value);
+        return;
+      }
+      const temp = event.target.closest("[data-bench-whitetemp]");
+      if (temp) {
+        state.control.temp = Number(temp.value);
+        setAttr(temp, "aria-valuetext", `${temp.value} K`);
+        setText(document.querySelector(`[data-bench-whitetemp-out="${CSS.escape(temp.dataset.benchWhitetemp)}"]`), `${temp.value} K`);
+        const fill = `${clamp(((Number(temp.value) - 2200) / 4300) * 100, 0, 100)}%`;
+        if (temp.style.getPropertyValue("--fill") !== fill) temp.style.setProperty("--fill", fill);
+        return;
+      }
+      const wizSpeed = event.target.closest("[data-bench-wizspeed]");
+      if (wizSpeed) {
+        state.control.speed = Number(wizSpeed.value);
+        setAttr(wizSpeed, "aria-valuetext", String(wizSpeed.value));
+        setText(document.querySelector(`[data-bench-wizspeed-out="${CSS.escape(wizSpeed.dataset.benchWizspeed)}"]`), String(wizSpeed.value));
+        const fill = `${clamp(((Number(wizSpeed.value) - 20) / 180) * 100, 0, 100)}%`;
+        if (wizSpeed.style.getPropertyValue("--fill") !== fill) wizSpeed.style.setProperty("--fill", fill);
+        return;
+      }
       const slider = event.target.closest("[data-bulb-level]");
       if (!slider) return;
       setAttr(slider, "aria-valuetext", `${slider.value}%`);
@@ -1754,6 +1817,29 @@
       if (slider.style.getPropertyValue("--fill") !== fill) slider.style.setProperty("--fill", fill);
     });
     on("roomsDetail", "change", (event) => {
+      const picker = event.target.closest("[data-bench-picker]");
+      if (picker) return sendControl(picker.dataset.benchPicker, { hex: picker.value }, `Color ${picker.value}`);
+      const temp = event.target.closest("[data-bench-whitetemp]");
+      if (temp) {
+        const kelvin = clamp(Math.round(Number(temp.value) || 3000), 2200, 6500);
+        state.control.temp = kelvin;
+        return sendControl(temp.dataset.benchWhitetemp, { temp: kelvin }, `White ${kelvin} K`);
+      }
+      const zone = event.target.closest("[data-bench-zone]");
+      if (zone) {
+        return action("/api/light", { ip: zone.dataset.benchZone, zone: zone.value === "auto" ? "" : zone.value }, "Zone saved");
+      }
+      const enabled = event.target.closest("[data-bench-enabled]");
+      if (enabled) {
+        return action("/api/light", { ip: enabled.dataset.benchEnabled, enabled: enabled.checked }, enabled.checked ? "Bulb included" : "Bulb excluded");
+      }
+      const sceneSelect = event.target.closest("[data-bench-wizscene]");
+      if (sceneSelect) {
+        state.control.wizScene = sceneSelect.value;
+        const apply = sceneSelect.closest(".bench-row")?.querySelector("[data-bench-applywiz]");
+        if (apply) apply.disabled = !sceneSelect.value;
+        return undefined;
+      }
       const slider = event.target.closest("[data-bulb-level]");
       if (slider) setTrackGain(slider.dataset.bulbLevel, Number(slider.value));
     });
@@ -2125,14 +2211,20 @@
     return light.state ? "On" : "Standby";
   }
 
-  // S2 bench (was the R2 side detail): the selected-bulb editor under the
-  // plan. Every control reuses the setter that already owns it — colour
-  // swatches holdTrack with the saved brightness, like the shaper palette,
-  // Power toggleBulbPower, Mute/Solo toggleTrackFlag, membership
-  // assignGroup, range order moveRangeLight, trim
-  // data-group-dim/setGroupDim, Level setTrackGain. Model/Firmware/RSSI/watts rows appear only when the
-  // light object carries them (same fields the popover reads); watts tick
-  // through a directed setText so they never remount the bench mid-drag.
+  // S2 bench (was the R2 side detail), T2 absorption: the selected-bulb
+  // editor under the plan, always visible. Every control reuses the
+  // setter that already owns it — colour swatches holdTrack with the
+  // saved brightness, like the shaper palette, Power toggleBulbPower,
+  // Mute/Solo toggleTrackFlag, membership assignGroup, range order
+  // moveRangeLight, trim data-group-dim/setGroupDim, Level setTrackGain.
+  // T2 also absorbs the popover's single-bulb fields here (picker direct
+  // send, white temp, WiZ scene/speed, zone, sync inclusion, Identify,
+  // two-step Forget) with the popover's own setters at target=bulb. The
+  // popover survives only as the residual broad-target surface (target
+  // bulb/group/all direct sends + direct dimming), opened from the
+  // bench button below. Model/Firmware/RSSI/watts rows appear only when
+  // the light object carries them; watts tick through a directed setText
+  // so they never remount the bench mid-drag.
   function renderBulbDetail(stageEntry) {
     const host = $("roomsDetailBody");
     if (!host) return;
@@ -2157,6 +2249,20 @@
     const rank = rangeRank(light.ip);
     const total = lights().length;
     const colors = savedColors().slice(0, 8);
+    // T2 absorbed popover fields (bulb target): the reported white
+    // temperature, the WiZ scene choice and the zone list ride the same
+    // signature, with the same fallbacks renderControl uses in the
+    // popover. Speed and the control-derived temperature fallback do
+    // NOT: the sliders themselves write those values on input, so a key
+    // entry would remount the bench under the pointer on the next poll
+    // (micro T2). They update through directed writes below instead.
+    const reportedTemp = light.temp != null && Number.isFinite(Number(light.temp)) ? Number(light.temp) : null;
+    const benchTemp = clamp(Math.round(reportedTemp ?? state.control.temp ?? 3000), 2200, 6500);
+    const wizScenes = state.snapshot?.wiz_scenes || [];
+    const benchSceneId = wizScenes.some((scene) => String(scene.id) === String(state.control.wizScene))
+      ? String(state.control.wizScene)
+      : String(wizScenes[0]?.id ?? "");
+    const benchSpeed = clamp(Math.round(Number(state.control.speed) || 100), 20, 200);
     // Key first, like renderChannels: everything the bench shows except the
     // watts value and RSSI (same directed-update contract as R2).
     const sig = JSON.stringify([
@@ -2169,10 +2275,32 @@
       colorOf(light), rank, total,
       groups().map((g) => g.name),
       colors.map((c) => c.hex),
+      light.temp ?? null, benchSceneId,
+      (state.snapshot?.zones || []).join(","),
+      wizScenes.map((scene) => [scene.id, scene.name]),
     ]);
     if (sameRender(host, sig)) {
       const node = host.querySelector(".rooms-detail-power");
       if (node && hasPower) setText(node, `${round1(watts)} W`);
+      // Directed mirrors for the two slider-owned values (watts pattern):
+      // value/readout/valtext/fill update in place, and never while that
+      // slider holds focus (Shaper S4 guard), so a poll mid-drag neither
+      // remounts the bench nor steps on the slider under the pointer.
+      // Reported temp keeps riding the signature above — server state.
+      const syncDirected = (selector, readoutSelector, value, valuetext) => {
+        const slider = host.querySelector(selector);
+        if (!slider || document.activeElement === slider) return;
+        if (slider.value !== String(value)) slider.value = String(value);
+        setAttr(slider, "aria-valuetext", valuetext);
+        const out = host.querySelector(readoutSelector);
+        if (out) setText(out, valuetext);
+        const min = Number(slider.min);
+        const max = Number(slider.max);
+        const fill = `${clamp(((Number(slider.value) - min) / (max - min)) * 100, 0, 100)}%`;
+        if (slider.style.getPropertyValue("--fill") !== fill) slider.style.setProperty("--fill", fill);
+      };
+      syncDirected("[data-bench-whitetemp]", "[data-bench-whitetemp-out]", benchTemp, `${benchTemp} K`);
+      syncDirected("[data-bench-wizspeed]", "[data-bench-wizspeed-out]", benchSpeed, String(benchSpeed));
       return;
     }
     const rows = [
@@ -2183,6 +2311,7 @@
     if (light.model) rows.push(["Model", light.model]);
     if (light.firmware) rows.push(["Firmware", `FW ${light.firmware}`]);
     if (light.rssi != null && light.rssi !== "" && Number.isFinite(Number(light.rssi))) rows.push(["RSSI", `${light.rssi} dBm`]);
+    else if (light.online && light.rssi == null) rows.push(["RSSI", "online"]);
     if (hasPower) rows.push(["Power", `${round1(watts)} W`]);
     const name = light.name || light.ip;
     const shownHex = colorOf(light);
@@ -2205,6 +2334,12 @@
     const trim = trimGroup
       ? `<div class="rooms-detail-trim"><div class="rooms-detail-trim-head"><span class="t">Group trim · ${esc(trimGroup.name)}</span><span class="gc-val" data-group-val="${esc(trimGroup.name)}">${trimGroup.dim}</span></div><input class="slider gc-slider" type="range" min="0" max="100" value="${trimGroup.dim}" data-group-dim="${esc(trimGroup.name)}" aria-label="Group trim · ${esc(trimGroup.name)}" aria-valuetext="${trimGroup.dim}%"></div>`
       : '<p class="rooms-detail-note">Ungrouped — no group trim applies.</p>';
+    const sceneOptions = wizScenes
+      .map((scene) => `<option value="${esc(scene.id)}"${String(scene.id) === benchSceneId ? " selected" : ""}>${esc(scene.name)} (${esc(scene.id)})</option>`)
+      .join("");
+    const zoneOptions = ["auto", ...(state.snapshot?.zones || [])]
+      .map((item) => `<option value="${esc(item)}"${item === (light.zone || "auto") ? " selected" : ""}>${esc(item === "auto" ? "Auto — from the layout" : item)}</option>`)
+      .join("");
     const html = `<article class="rooms-detail-card bench-card">
       <div class="bench-grid">
         <section class="bench-col">
@@ -2213,6 +2348,7 @@
           <h3 class="bench-h">Colour — ${esc(name)}</h3>
           <div class="bench-swatches">${swatches}</div>
           <p class="bench-note">Selected: <b>${track?.hold ? `Held · #${track.hold.rgb.map((v) => Number(v).toString(16).padStart(2, "0")).join("")} · ${track.hold.dim ?? 100}%` : esc(shownHex)}</b></p>
+          <div class="bench-picker-row"><input type="color" class="bench-picker" data-bench-picker="${esc(light.ip)}" value="${esc(shownHex)}" aria-label="Send a colour directly to ${esc(name)}"><span class="bench-hex" data-bench-hex="${esc(light.ip)}">${esc(shownHex)}</span><span class="bench-note">Picker sends directly — no hold.</span></div>
           ${benchSwitch("Power", Boolean(light.state), `data-bench-power="${esc(light.ip)}"`)}
           ${benchSwitch("Mute", Boolean(track?.mute), `data-bench-flag="mute" data-bench-flag-ip="${esc(light.ip)}"`)}
           ${benchSwitch("Solo", Boolean(track?.solo), `data-bench-flag="solo" data-bench-flag-ip="${esc(light.ip)}"`)}
@@ -2239,6 +2375,16 @@
           </div>
         </section>
       </div>
+      <section class="bench-direct" aria-label="Direct controls for ${esc(name)}">
+        <h3 class="bench-h">Direct — ${esc(name)} only</h3>
+        <div class="bench-direct-grid">
+          <div class="bench-row"><span class="bench-switch-label">White temperature</span><input class="slider gc-slider bench-direct-slider" type="range" min="2200" max="6500" step="100" value="${benchTemp}" data-bench-whitetemp="${esc(light.ip)}" aria-label="White temperature for ${esc(name)}" aria-valuetext="${benchTemp} K"><output class="bench-out" data-bench-whitetemp-out="${esc(light.ip)}">${benchTemp} K</output></div>
+          <div class="bench-row"><span class="bench-switch-label">WiZ scene</span><select class="group-select bench-select" data-bench-wizscene="${esc(light.ip)}" aria-label="WiZ scene for ${esc(name)}">${sceneOptions || '<option value="">No WiZ scenes</option>'}</select><input class="slider gc-slider bench-direct-slider" type="range" min="20" max="200" step="5" value="${benchSpeed}" data-bench-wizspeed="${esc(light.ip)}" aria-label="WiZ scene speed for ${esc(name)}" aria-valuetext="${benchSpeed}"><output class="bench-out" data-bench-wizspeed-out="${esc(light.ip)}">${benchSpeed}</output><button type="button" class="ghost" data-bench-applywiz="${esc(light.ip)}" aria-label="Apply WiZ scene to ${esc(name)}"${benchSceneId ? "" : " disabled"}>Apply</button></div>
+          <div class="bench-row"><span class="bench-switch-label">Zone</span><select class="group-select bench-select" data-bench-zone="${esc(light.ip)}" aria-label="Zone for ${esc(name)}">${zoneOptions}</select></div>
+          <div class="bench-row"><span class="bench-switch-label">Sync inclusion</span><label class="check bench-check"><input type="checkbox" data-bench-enabled="${esc(light.ip)}"${light.enabled ? " checked" : ""}> Included</label><button type="button" class="ghost" data-bench-enable-all aria-label="Include every bulb in the sync">All</button><button type="button" class="ghost" data-bench-enable-none aria-label="Keep every bulb out of the sync">None</button></div>
+          <div class="bench-row"><button type="button" class="ghost" data-bench-identify="${esc(light.ip)}" aria-label="Identify ${esc(name)} (flash)">Identify</button><button type="button" class="ghost danger bench-forget" data-bench-forget="${esc(light.ip)}" aria-label="Forget ${esc(name)}">Forget</button><span class="bench-note">Forget removes ${esc(name)} from the panel; the bulb keeps its colour. Group/all direct sends stay in track controls below.</span></div>
+        </div>
+      </section>
       <button type="button" class="rooms-detail-open" data-track-menu="${esc(light.ip)}" aria-label="Open ${esc(name)} controls in the track popover">Open track controls</button>
     </article>`;
     mountHTML(host, html, sig);
@@ -2248,6 +2394,12 @@
       const fill = `${clamp(level, 0, 200) / 2}%`;
       if (levelSlider.style.getPropertyValue("--fill") !== fill) levelSlider.style.setProperty("--fill", fill);
     }
+    host.querySelectorAll("[data-bench-whitetemp], [data-bench-wizspeed]").forEach((slider) => {
+      const min = Number(slider.min);
+      const max = Number(slider.max);
+      const fill = `${clamp(((Number(slider.value) - min) / (max - min)) * 100, 0, 100)}%`;
+      if (slider.style.getPropertyValue("--fill") !== fill) slider.style.setProperty("--fill", fill);
+    });
   }
 
   function renderStageSummary() {
@@ -2274,7 +2426,16 @@
       stageName = stageEntry ? stageEntry.name : "Ungrouped";
       stageIps = stageEntry ? stageEntry.ips : ungrouped().map((l) => l.ip);
     }
-    setText(titleEl, stageName);
+    // T2: the window title is a sentence derived from the selected bulb
+    // and its real state word/membership — never invented copy.
+    const selWord = selLight ? bulbStateWord(selLight) : null;
+    const selLower = { On: "on", Off: "off", Muted: "muted", Held: "held", Solo: "solo", Standby: "on standby", Offline: "offline" }[selWord] || "off";
+    setText(
+      titleEl,
+      selLight
+        ? `${selLight.name || selLight.ip} is ${selLower}${selGroupName ? ` in ${selGroupName}` : " and has no group"}.`
+        : `${stageName} — ${stageIps.length} bulbs.`,
+    );
     const word = !stageEntry ? "On" : stageEntry.mute ? "Muted" : stageEntry.solo ? "Solo" : groupAudible(stageName) ? "On" : "Off";
     setText(
       $("roomsStageSub"),
@@ -2282,7 +2443,7 @@
         ? `${stageIps.length} bulbs · ${Math.round((stageEntry.gain ?? 1) * 100)}% · ${word}`
         : `${stageIps.length} bulbs · No group trim · ${word}`,
     );
-    setText($("roomsStageBulb"), selLight ? `Selected bulb · ${selLight.name || selLight.ip} · ${selLight.ip}` : "Select a bulb to drive it from the popover");
+    setText($("roomsStageBulb"), selLight ? `Selected bulb · ${selLight.name || selLight.ip} · ${selLight.ip}` : "Select a bulb to drive it from the bench below");
     const dot = $("roomsStageDot");
     if (dot) {
       const color = stageEntry?.color || "#98989f";
@@ -2334,7 +2495,7 @@
         const light = lightByIp(ip);
         if (!light) return "";
         const selected = ip === state.selectedIp;
-        return `<article class="bulb-tile${selected ? " selected" : ""}"><button type="button" class="bulb-tile-main" data-track-menu="${esc(ip)}"${selected ? ' aria-current="true"' : ""} aria-label="Open ${esc(light.name || ip)} controls"><span class="bulb-orb" data-c="${esc(colorOf(light))}"></span><b>${esc(light.name || ip)}</b><span class="bulb-tile-meta">${esc(bulbStateWord(light))} · ${esc(ip)} · ${esc(light.zone || "auto")}</span></button></article>`;
+        return `<article class="bulb-tile${selected ? " selected" : ""}"><button type="button" class="bulb-tile-main" data-bulb-tile="${esc(ip)}"${selected ? ' aria-current="true"' : ""} aria-label="Select ${esc(light.name || ip)} bulb"><span class="bulb-orb" data-c="${esc(colorOf(light))}"></span><b>${esc(light.name || ip)}</b><span class="bulb-tile-meta">${esc(bulbStateWord(light))} · ${esc(ip)} · ${esc(light.zone || "auto")}</span></button></article>`;
       };
       const zonesHtml = zones.length
         ? zones.map((zone) => {
