@@ -2103,7 +2103,14 @@
     const track = trackByIp(light.ip);
     const watts = Number(light.power);
     const hasPower = light.power != null && Number.isFinite(watts);
-    const level = Number.isFinite(Number(track?.gain)) ? Math.round(Number(track.gain) * 100) : 100;
+    // Derived snapshot tracks expose `level` (percent), not mix-entry
+    // `gain` — same fallback as the Shaper (S4 micro), so the bench Level
+    // reads back the persisted write instead of always falling back to 100.
+    const level = Number.isFinite(Number(track?.gain))
+      ? Math.round(Number(track.gain) * 100)
+      : Number.isFinite(Number(track?.level))
+        ? Math.round(Number(track.level))
+        : 100;
     const rank = rangeRank(light.ip);
     const total = lights().length;
     const colors = savedColors().slice(0, 8);
@@ -2549,7 +2556,7 @@
   function channelStrip(light) {
     const group = groupOfIp(light.ip);
     const track = trackByIp(light.ip) || {};
-    const gain = clamp(Math.round(Number(track.gain ?? 1) * 100), 0, 200);
+    const gain = clamp(Math.round(Number.isFinite(Number(track.gain)) ? Number(track.gain) * 100 : Number.isFinite(Number(track.level)) ? Number(track.level) : 100), 0, 200);
     const channel = document.createElement("div");
     channel.className = "channel child" + (light.ip === state.selectedIp ? " selected" : "") + (light.enabled ? "" : " off");
     channel.dataset.ip = light.ip;
@@ -2574,31 +2581,53 @@
     return channel;
   }
 
-  function groupStrip(group) {
+  // S5 shelves: the group strip becomes the shelf header (fold, name,
+  // state word, bus trim vf, power, Solo/Mute, edit swatch — same attrs
+  // and setters as before); bulb strips flow inside the shelf body.
+  function groupStrip(group, word) {
     const ui = group.ui;
-    const strip = document.createElement("div");
-    strip.className = "channel group" + (ui.collapsed ? " collapsed" : "") + (groupAudible(group.name) ? "" : " off");
+    const strip = document.createElement("section");
+    strip.className = "mixer-shelf" + (ui.collapsed ? " collapsed" : "") + (groupAudible(group.name) ? "" : " off");
     strip.dataset.group = group.name;
     strip.style.setProperty("--c", group.color);
     const countText = `${group.ips.length} ${group.ips.length === 1 ? "bulb" : "bulbs"}`;
     strip.innerHTML = `
-      <div class="ch-head">
+      <header class="mixer-shelf-head">
         <button class="collapse" data-group-fold="${esc(group.name)}" aria-expanded="${!ui.collapsed}" title="${ui.collapsed ? "Expand" : "Collapse"} ${esc(group.name)}" aria-label="${ui.collapsed ? "Expand" : "Collapse"} ${esc(group.name)}">${ui.collapsed ? "▸" : "▾"}</button>
         <span class="group-dot"></span>
         <button type="button" class="ch-name" data-group-select="${esc(group.name)}" title="${esc(group.name)}"${state.selectedGroup === group.name ? ' aria-current="true"' : ""}>${esc(group.name)}</button>
-        <button class="power ${ui.on ? "on" : ""}" data-group-power="${esc(group.name)}" aria-label="Power ${esc(group.name)}" aria-pressed="${ui.on}"><i></i></button>
-      </div>
-      <div class="ch-zone"><span class="ch-zone-a" title="group · ${esc(countText)}">group</span><span class="ch-zone-b" title="group · ${esc(countText)}">${esc(countText)}</span></div>
-      <div class="fader-row">
-        <div class="meter"><i data-group-meter="${esc(group.name)}"></i></div>
-        ${vfMarkup({ min: 0, max: 100, step: 1, value: group.dim, reset: 100, label: `${group.name} group brightness`, mix: true, group: group.name })}
-      </div>
-      <div class="ch-val" data-group-val="${esc(group.name)}">${group.dim}</div>
-      <div class="ch-btns">
-        <button class="${group.solo ? "on" : ""}" data-group-solo="${esc(group.name)}" aria-pressed="${Boolean(group.solo)}" aria-label="Solo ${esc(group.name)}">S</button>
-        <button class="${group.mute ? "on" : ""}" data-group-mute="${esc(group.name)}" aria-pressed="${Boolean(group.mute)}" aria-label="Mute ${esc(group.name)}">M</button>
-        <button class="swatch" data-group-edit="${esc(group.name)}" data-c="${group.color}" title="Edit ${esc(group.name)}" aria-label="Edit ${esc(group.name)}"></button>
-      </div>`;
+        <span class="shelf-word">${esc(word)}</span>
+        <span class="shelf-count">${esc(countText)}</span>
+        <div class="shelf-trim">
+          <span class="shelf-trim-lab">Trim</span>
+          <div class="meter shelf-meter"><i data-group-meter="${esc(group.name)}"></i></div>
+          ${vfMarkup({ min: 0, max: 100, step: 1, value: group.dim, reset: 100, label: `${group.name} group brightness`, mix: true, group: group.name })}
+          <output class="ch-val" data-group-val="${esc(group.name)}">${group.dim}</output>
+        </div>
+        <div class="shelf-btns">
+          <button class="power ${ui.on ? "on" : ""}" data-group-power="${esc(group.name)}" aria-label="Power ${esc(group.name)}" aria-pressed="${ui.on}"><i></i></button>
+          <button class="${group.solo ? "on" : ""}" data-group-solo="${esc(group.name)}" aria-pressed="${Boolean(group.solo)}" aria-label="Solo ${esc(group.name)}">S</button>
+          <button class="${group.mute ? "on" : ""}" data-group-mute="${esc(group.name)}" aria-pressed="${Boolean(group.mute)}" aria-label="Mute ${esc(group.name)}">M</button>
+          <button class="swatch" data-group-edit="${esc(group.name)}" data-c="${group.color}" title="Edit ${esc(group.name)}" aria-label="Edit ${esc(group.name)}"></button>
+        </div>
+      </header>
+      <div class="mixer-shelf-strips"></div>`;
+    return strip;
+  }
+
+  function ungroupedShelf(rest, word) {
+    const strip = document.createElement("section");
+    strip.className = "mixer-shelf ungrouped";
+    strip.style.setProperty("--c", "#7d7a74");
+    strip.innerHTML = `
+      <header class="mixer-shelf-head">
+        <span class="group-dot"></span>
+        <span class="ch-name static">Ungrouped</span>
+        <span class="shelf-word">${esc(word)}</span>
+        <span class="shelf-count">${rest.length} ${rest.length === 1 ? "bulb" : "bulbs"}</span>
+        <span class="shelf-trim-lab">No group trim</span>
+      </header>
+      <div class="mixer-shelf-strips"></div>`;
     return strip;
   }
 
@@ -2614,7 +2643,7 @@
       const light = lightByIp(channel.dataset.ip);
       if (!light) return;
       const track = trackByIp(light.ip) || {};
-      const gain = clamp(Math.round(Number(track.gain ?? 1) * 100), 0, 200);
+      const gain = clamp(Math.round(Number.isFinite(Number(track.gain)) ? Number(track.gain) * 100 : Number.isFinite(Number(track.level)) ? Number(track.level) : 100), 0, 200);
       channel.classList.toggle("selected", light.ip === state.selectedIp);
       channel.classList.toggle("off", !light.enabled);
       setColor(channel.querySelector(".ch-dot"), colorOf(light));
@@ -2646,7 +2675,7 @@
         if (swatch.title !== colorOf(light)) swatch.title = colorOf(light);
       }
     });
-    root.querySelectorAll(".channel.group[data-group]").forEach((strip) => {
+    root.querySelectorAll(".mixer-shelf[data-group]").forEach((strip) => {
       const group = groupByName(strip.dataset.group);
       if (!group) return;
       const ui = groupUi(group.name);
@@ -2693,16 +2722,31 @@
     if (vfDrag) return;
     const root = $("channelList");
     const list = uiGroups();
+    // S5 shelves: state word per group from the same bulb states the
+    // Rooms plan uses (mute wins, then inaudible, then on/mixed/off).
+    const wordFor = (ips, entry) => {
+      if (entry?.mute) return "Muted";
+      if (!ips.length) return "Off";
+      if (entry && !groupAudible(entry.name)) return "Off";
+      const onCount = ips.filter((ip) => {
+        const l = lightByIp(ip);
+        const t = trackByIp(ip);
+        return Boolean(l?.online && l.enabled !== false && l.state && !t?.mute);
+      }).length;
+      return onCount === 0 ? "Off" : onCount === ips.length ? "On" : "Mixed";
+    };
+    const rest = ungrouped();
     const entries = [];
     for (const group of list) {
-      entries.push(["group", group.name, group.color, group.ui.collapsed, group.ips]);
+      entries.push(["group", group.name, group.color, group.ui.collapsed, group.ips, wordFor(group.ips, group)]);
       if (group.ui.collapsed) continue;
       for (const ip of group.ips) {
         const light = lightByIp(ip);
         if (light) entries.push(["light", light.ip, light.name || light.ip, light.zone || "auto"]);
       }
     }
-    for (const light of ungrouped()) entries.push(["light", light.ip, light.name || light.ip, light.zone || "auto"]);
+    if (rest.length) entries.push(["ungrouped", rest.map((l) => l.ip), wordFor(rest.map((l) => l.ip), null)]);
+    for (const light of rest) entries.push(["light", light.ip, light.name || light.ip, light.zone || "auto"]);
     const key = JSON.stringify(entries);
     if (!entries.length) {
       if (RENDER_KEYS.get(root) !== "empty") {
@@ -2716,14 +2760,21 @@
     } else if (!sameRender(root, key)) {
       const nodes = [];
       for (const group of list) {
-        nodes.push(groupStrip(group));
+        const shelf = groupStrip(group, wordFor(group.ips, group));
+        nodes.push(shelf);
         if (group.ui.collapsed) continue;
+        const row = shelf.querySelector(".mixer-shelf-strips");
         for (const ip of group.ips) {
           const light = lightByIp(ip);
-          if (light) nodes.push(channelStrip(light));
+          if (light) row.append(channelStrip(light));
         }
       }
-      for (const light of ungrouped()) nodes.push(channelStrip(light));
+      if (rest.length) {
+        const shelf = ungroupedShelf(rest, wordFor(rest.map((l) => l.ip), null));
+        nodes.push(shelf);
+        const row = shelf.querySelector(".mixer-shelf-strips");
+        for (const light of rest) row.append(channelStrip(light));
+      }
       mountNodes(root, nodes, key);
       vfInit(root);
       paintColors(root);
@@ -2810,7 +2861,7 @@
         if (node.style.getPropertyValue("--fill") !== fill) node.style.setProperty("--fill", fill);
       }
     });
-    const fader = document.querySelector(`.channel.group[data-group="${CSS.escape(name)}"] .vf`);
+    const fader = document.querySelector(`.mixer-shelf[data-group="${CSS.escape(name)}"] .vf`);
     if (fader) {
       fader.dataset.value = String(dim);
       vfPaint(fader);
@@ -5606,7 +5657,7 @@
           if (node.style.getPropertyValue("--fill") !== fill) node.style.setProperty("--fill", fill);
         }
       });
-      const fader = document.querySelector(`.channel.group[data-group="${CSS.escape(name)}"] .vf`);
+      const fader = document.querySelector(`.mixer-shelf[data-group="${CSS.escape(name)}"] .vf`);
       if (fader && fader !== vfDrag) {
         fader.dataset.value = String(value);
         vfPaint(fader);
@@ -5665,6 +5716,7 @@
         setSelectedGroup(groupPick.dataset.groupSelect);
         renderGroupList();
         renderGroupBus();
+        renderChannels();
         return undefined;
       }
       const channel = event.target.closest(".channel.child");
@@ -5672,7 +5724,16 @@
       return undefined;
     });
     on("masterPower", "click", toggleMasterPower);
-    on("masterAll", "click", () => updateMix({ master: { gain: 1 } }, "Master reset"));
+    on("masterAll", "click", async () => {
+      const data = await updateMix({ master: { gain: 1 } }, "Master reset");
+      // The snapshot-diff may skip the next render (the reset restores
+      // the snapshot's default master), so repaint the fader right away
+      // with the value just written — vfPaint resyncs aria-valuetext.
+      if (data) {
+        syncFader($("masterFader"), 100);
+        setText($("masterVal"), "100");
+      }
+    });
   }
 
   function bindDevices() {

@@ -516,9 +516,8 @@
         <span class="shortcuts">SPACE start/stop · 1–9 select bulb · ESC close popovers</span>
       </div>
     </div>
-    <div class="channels">
-      <div class="channel-list" id="channelList"></div>
-      <div class="input-block">
+    <div class="mixer-scroll">
+      <section class="mixer-analyser-shelf" aria-label="Input analyser">
         <div class="input-head">
           <span class="label">INPUT ANALYSER</span>
           <div class="input-stats">
@@ -529,22 +528,23 @@
         </div>
         <div class="spec" id="specBars"></div>
         <div class="input-foot"><span id="inRate">—</span><span id="inChannels">—</span><span>input</span></div>
-      </div>
-      <div class="channel master">
-        <div class="ch-head">
+      </section>
+      <div class="channel-list" id="channelList"></div>
+      <section class="mixer-master-shelf" aria-label="Master">
+        <div class="mixer-master-head">
           <span class="ch-name">Master</span>
           <button class="power on" id="masterPower" aria-pressed="true" title="Master power" aria-label="Master power"><i></i></button>
+          <span class="ch-zone">gain · all bulbs</span>
         </div>
-        <div class="ch-zone">gain · all bulbs</div>
-        <div class="fader-row">
-          <div class="meter"><i id="masterMeter"></i></div>
-          <div class="vf mix" id="masterFader" role="slider" aria-orientation="vertical" tabindex="0" aria-label="Master gain" data-min="0" data-max="200" data-step="1" data-value="100" data-reset="100" aria-valuemin="0" aria-valuemax="200" aria-valuenow="100"><div class="vf-body"><div class="vf-track"></div><div class="vf-fill"></div><div class="vf-cap"></div></div></div>
+        <div class="mixer-master-body">
+          <div class="meter master-meter"><i id="masterMeter"></i></div>
+          <div class="vf mix master-vf" id="masterFader" role="slider" aria-orientation="vertical" tabindex="0" aria-label="Master gain" data-min="0" data-max="200" data-step="1" data-value="100" data-reset="100" data-fader-master="1" aria-valuemin="0" aria-valuemax="200" aria-valuenow="100"><div class="vf-body"><div class="vf-track"></div><div class="vf-fill"></div><div class="vf-cap"></div></div></div>
+          <div class="mixer-master-side">
+            <div class="ch-val" id="masterVal">100</div>
+            <button class="wide" id="masterAll" title="Reset master gain">RESET</button>
+          </div>
         </div>
-        <div class="ch-val" id="masterVal">100</div>
-        <div class="ch-btns">
-          <button class="wide" id="masterAll" title="Reset master gain">RESET</button>
-        </div>
-      </div>
+      </section>
     </div>
   </footer>
   </section>

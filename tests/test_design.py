@@ -233,7 +233,7 @@ class ShellTests(unittest.TestCase):
         # S2 bench: switches with words, swatches, membership, range order
         # — each routed to the setter that already owns it.
         bench = JS[JS.index("function renderBulbDetail"):JS.index("function renderStageSummary")]
-        for needle in ('role="switch"', "data-bench-power", "data-bench-flag", "data-bench-color", "data-bench-group", "data-range-move", "Level is track gain only"):
+        for needle in ('role="switch"', "data-bench-power", "data-bench-flag", "data-bench-color", "data-bench-group", "data-range-move", "Level is track gain only", "track?.level"):
             with self.subTest(bench=needle):
                 self.assertIn(needle, bench)
         self.assertIn("toggleBulbPower(benchPower.dataset.benchPower)", JS)
@@ -655,10 +655,14 @@ console.log(JSON.stringify(out));
         self.assertIn('id="inCrest"', HTML)
         spec = JS[JS.index("function updateSpec"):JS.index("function renderLog")]
         self.assertIn("state.meter.bands", spec)
-        self.assertIn('"channel group"', JS)
+        # S5: group strips are shelves; bulb strips keep their class.
+        self.assertIn('"mixer-shelf"', JS)
         self.assertIn('"channel child"', JS)
-        master = CSS[CSS.index("\n.master {"):CSS.index("}", CSS.index("\n.master {"))]
-        self.assertIn("margin-left: auto", master)
+        # Order: analyser shelf, then group shelves, then master shelf.
+        self.assertLess(HTML.index('id="specBars"'), HTML.index('id="channelList"'))
+        self.assertLess(HTML.index('id="channelList"'), HTML.index('id="masterFader"'))
+        master = CSS[CSS.index(".mixer-master-shelf {"):CSS.index("}", CSS.index(".mixer-master-shelf {"))]
+        self.assertIn("border: 1px solid var(--amber)", master)
         # R5: the head carries a display-only master/holds summary, and
         # the strips grow inside the Mixer view with a two-line zone.
         self.assertIn('id="mixerStatus"', HTML)
@@ -667,12 +671,12 @@ console.log(JSON.stringify(out));
         self.assertIn("Master ${gain}%", channels)
         self.assertIn("clipName()", channels)
         for rule in (
-            "#view-mixer .channel { flex: 1 0 104px;",
-            "#view-mixer .channel.group { flex: 1 0 112px;",
+            ".mixer-shelf {",
+            ".channel {\n  flex: 1 0 104px; width: auto; height: 216px;",
             "#view-mixer .ch-zone { font-size: 10px;",
-            "#view-mixer .input-block { flex: 1 1 320px; min-width: 320px; }",
-            "#view-mixer .input-stats { font-size: 11px; }",
-            "#view-mixer .master { flex: 0 0 112px;",
+            ".spec { height: 152px;",
+            ".input-stats { margin-left: auto; display: flex; gap: 12px; font-size: 11px;",
+            ".mixer-master-shelf {",
         ):
             with self.subTest(rule=rule):
                 self.assertIn(rule, CSS)
@@ -4107,7 +4111,7 @@ class ResponsiveTests(unittest.TestCase):
         self.assertIn(".devices-center .device { flex: none; height: auto; margin: 0; }", block)
         self.assertIn(".eq-device .eq-main { grid-template-columns: 56px minmax(0, 1fr) 104px; height: 300px; }", block)
         self.assertIn(".gb-grid { grid-template-columns: minmax(0, 1fr); }", block)
-        self.assertIn(".channel { width: 88px;", block)
+        self.assertIn(".channel { flex: 0 0 96px; width: 96px; min-width: 0; }", block)
         self.assertNotIn(".inspector { display: block; }", block)
 
 

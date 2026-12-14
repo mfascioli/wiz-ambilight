@@ -368,13 +368,15 @@ track popover, which the browser and the session board select.
 
 ### Mixer
 
-The Mixer view is the old footer promoted to a tab: one channel per group,
-then one per bulb child, then the master pinned to the right. A channel has a colour dot, name, power, its
-zone/IP line, a fader beside a level meter, the value and its buttons. Inside
-the Mixer view the strips grow to fill the channel list (floors of `104px`
-per bulb and `112px` per group before horizontal scroll) with the zone on
-two lines, and the panel head carries a display-only summary — master gain
-in words (`Muted` when muted) plus the clips currently holding.
+The Mixer view stacks shelves in one scroller: the **Input analyser** on
+top (fixed-height chart), one shelf per group — bus trim vf, power and
+Mute/Solo in the header, the group's bulb strips inside — then the Master
+on its own elevated shelf last. A bulb strip keeps its colour dot, name
+button, power, two-line zone/IP, vertical fader beside a level meter, the
+value and its Solo/Mute/swatch buttons; strips keep a `104px` floor and the
+shelf's strip row scrolls horizontally inside the shelf. The panel head
+carries a display-only summary — master gain in words (`Muted` when muted)
+plus the clips currently holding.
 Group gain multiplies track output in the running Sync; the panel writes it only
 to `groups[name].gain` in `mix.json`. With Sync stopped the value is stored and
 will apply when Sync resumes; the panel does not send per-lamp brightness
@@ -384,13 +386,18 @@ direct brightness command. Direct bulb dimming remains available in the track
 popover and is a physical, non-mix control.
 The Master fader writes `master.gain` and Master power writes `master.mute`;
 both are applied after the track and group buses. Master mute silences output
-without changing individual tracks, holds or clips.
+without changing individual tracks, holds or clips. Known projection limit
+(pre-existing): the snapshot's `mix` carries only `clip` and `groups`, so
+the Master fader's readback comes from its own just-written value until the
+next changing poll; the write itself persists in the mix server-side.
 Mute, solo and bulb mute gate every direct-control send, including group-dim
 sends. **RESET** returns the Master gain to unity. The read-only **Input analyser**
-sits between the channel list and the master: one bar per EQ band driven by the
-same `state.meter.bands` the Mapper consumes, plus RMS, peak, crest, capture fps
+is the top shelf: one bar per EQ band at real heights from the same
+`state.meter.bands` the Mapper consumes, plus RMS, peak, crest, capture fps
 and resolution. It is a view of the existing meter, never a second audio
-analysis pass.
+analysis pass. Track levels read back from the derived snapshot `level`
+(the projection does not expose mix-entry `gain`; same forward-compatible
+fallback as the Shaper Level).
 
 ### Rendering
 
