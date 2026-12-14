@@ -4,6 +4,63 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
 
 ## Unreleased
 
+## 2.0.0-beta.2 - 2026-12-14
+
+- **Complete redesign from the tournament:** the beta.1 Apple shell is
+  superseded by a from-scratch synthesis. Five designer proposals in
+  `docs/mockups/complete-2026/` were scored by three jurors (hierarchy,
+  visual craft, accessibility); the user approved synthesizing from
+  designer-cinema's "Living Field" — the room's light as the interface —
+  after reviewing the captures. The reaction algorithms and setters are
+  unchanged.
+- **Now as a light field:** the hero gradient is derived from the real
+  scene state, with a dark remote floating over it — a sentence title
+  derived only from real holds (for example "Movie night is playing in
+  Walls."), the Source and Reaction selects only here, one primary Play
+  and a ghost Stop. Scene tiles with derived state words stand to the
+  right, a Light Levels bank (amber-filled group sliders through the
+  existing group-dim setter) closes the field, and below it the EQ
+  summary draws the real curve as an SVG whose scope is a readout that
+  opens Studio instead of a second selector. The topbar transport steps
+  down to ghost; graphite chrome carries one subtle amber glow, in the
+  hero only.
+- **Rooms as a corporeal plan:** group territories in normal flow with
+  bulb tiles wrapping inside their zone (zero overlap measured at
+  1920/1180/390), full group cards under the plan, and the selected
+  bulb's bench below them (colour holds, Power/Mute/Solo word switches,
+  membership, range order, group trim, track-gain Level) reusing the
+  existing setters. The browser is conserved; its fold buttons are gone
+  while the persisted collapse state still drives the Mixer strips.
+- **Scenes as horizons over the board:** one full-width gradient horizon
+  per scene (Play everywhere, Stop this scene through the existing
+  stopClips route, Delete scene with its confirm flow intact) above the
+  canonical clip board, which keeps its per-group/per-bulb granularity,
+  focus retention and R7a labels.
+- **Studio as a signal waterfall:** the six modules stack full-width in
+  signal order under a sticky 00–05 chapter index that replaces the old
+  rail (same jump targets, Alt+0–5 and active-state derivation). Source
+  gains fat sliders and ON/OFF switch words; Dynamics keeps only its
+  real fields (Gate, Punch, Rise, Fall, Preset, Auto — the mockup's
+  Ratio/Knee/Makeup do not exist and were not invented); Group bus power
+  becomes a real switch through the existing setter.
+- **Mixer as shelves:** the input analyser becomes the top shelf with
+  real meter heights, each group a shelf (bus trim vf in the header,
+  bulb faders inside, collapse persisted as before) and the Master on
+  its own elevated shelf last. Wiring fixes found in passing: the
+  static master fader's commit attribute (its writes now land), the
+  RESET repaint, and track-level readbacks from the derived `level`
+  projection (bench, Shaper and strips). The snapshot still does not
+  project master or hue/sat — a pre-existing backend limit, declared in
+  `docs/design.md`.
+- **Responsive close-out and docs:** the full view × width matrix is
+  measured clean (1920×1080, 1600×900, 1440×1000, 1180×900, 900×900,
+  390×844: no page scroll, no clipped or unreachable controls outside
+  each view's own scrollers), and AGENTS/README/design docs are
+  resynchronized to the shipped structures. The performance contracts
+  (snapshot-diff, view gating, signature-guarded renders) and
+  accessibility floors (semantics, keyboard, computed contrast 4.5:1 /
+  3:1, 24px/44px targets) carry over unchanged.
+
 ## 2.0.0-beta.1 - 2026-12-10
 
 - **Apple tab shell:** the panel is rebuilt around five full-screen views —

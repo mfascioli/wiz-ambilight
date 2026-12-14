@@ -4,7 +4,7 @@
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![python: 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 
-![WIZ AMBILIGHT banner: amber title over a charcoal HUD grid, with tags for MPV frames, 18 Hz fade, UDP 38899 and zero dependencies](assets/banner.png?v=2.0.0-beta.1)
+![WIZ AMBILIGHT banner: amber title over a charcoal HUD grid, with tags for MPV frames, 18 Hz fade, UDP 38899 and zero dependencies](assets/banner.png?v=2.0.0-beta.2)
 
 `wiz-ambilight` reads the video frame mpv is already decoding and paints the
 edges of the picture onto WiZ bulbs over your local network. No capture card,
@@ -173,7 +173,7 @@ Shaper; EQ and Dynamics stay visible but are tagged **AUDIO ONLY**.
 Audio reactions use the full chain, with EQ and Dynamics shaping the band levels
 before the bus and shaper.
 
-![The panel in use: a transport bar reading SYNC LIVE, a browser with the Lights, Groups and Devices tabs, the Session clip board with Warm evening playing on the two wall lamps, the six-module Device View and Color Shaper holding that colour, and the Mixer with group and bulb channels](docs/gui.png)
+![The panel in use: the Now light field with a scene gradient, a dark remote card reading Stopped with Source mode and Reaction selects and a big amber Play button, scene tiles for Focus, Movie night and Warm evening on the right, a Light levels bank for the four groups below, and EQ summary, shaping-chain, brightness and mixer summary cards underneath, under a pill transport with a status bar reading v2.0.0-beta.2](docs/gui.png)
 <sub>Demo mode at 1920×1080: the browser drives the Session board, a scene runs as clips on the two wall lamps, the six modules shape the look, and the mixer trims groups and bulbs.</sub>
 
 ### Clips, holds and the live mix

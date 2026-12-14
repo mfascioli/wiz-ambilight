@@ -697,7 +697,7 @@ before treating a failure as a regression.
 
 ```bash
 python3 assets/banner.py            # rewrite the hero and the section strips
-python3 assets/banner.py --version v2.0.0-beta.1
+python3 assets/banner.py --version v2.0.0-beta.2
 ```
 
 `assets/banner.py` needs Pillow and numpy; neither is imported at playback
