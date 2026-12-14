@@ -876,67 +876,60 @@ input[type="range"].slider.now-level-slider::-moz-range-thumb { width: 24px; hei
 }
 .hidden { display: none !important; }
 /* ----------------------------------------------------------------- devices */
-/* Ableton-style Device View: one horizontal chain at the base of the screen. */
+/* S4 Studio waterfall: six full-width terraces in signal order inside one
+   scroller, a sticky chapter index above it (the old rail's jump pills,
+   horizontal). Terraces flow at natural height — no fixed card boxes. */
 .devices-layout {
   flex: 1; min-height: 0; min-width: 0;
-  display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 16px;
+  display: flex; flex-direction: column;
 }
 .chain {
   display: flex; flex-direction: column;
   min-height: 0; min-width: 0;
   flex: 1;
 }
-.devices-rail {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  min-height: 0;
-  padding: 10px 8px;
+.studio-index {
+  flex: 0 0 auto;
+  display: flex; align-items: center; gap: var(--space-2);
+  margin: 0 0 var(--space-1);
+  padding: var(--space-1);
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
+  border-radius: var(--radius-card);
+  overflow-x: auto;
+  scrollbar-width: none;
 }
-.chain-arrow {
-  flex: 0 0 auto;
-  width: 100%; height: 44px;
-  padding: 0;
-  border: 1px solid var(--line-2);
-  border-radius: 12px;
-  background: #101011;
-  color: var(--muted);
-  font: 16px/1 var(--mono);
-}
-.chain-arrow:hover { border-color: #4d4d51; color: var(--text); }
-.chain-jump { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.studio-index::-webkit-scrollbar { display: none; }
+.chain-jump { display: flex; gap: 4px; min-width: 0; flex: 0 0 auto; }
 .chain-jump button {
-  display: flex;
-  flex-direction: column;
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 3px;
-  min-height: 52px;
-  padding: 8px 4px;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 16px;
   border: 1px solid transparent;
-  border-radius: 12px;
+  border-radius: var(--radius-pill);
   background: transparent;
-  color: var(--dim);
-  font: 10px/1 var(--mono);
+  color: var(--muted);
+  font: 600 12px/1 var(--ui);
   letter-spacing: .06em;
   white-space: nowrap;
 }
-.chain-jump button b { color: var(--teal); font-weight: 600; font-size: 11px; }
+.chain-jump button b { color: var(--teal); font-weight: 700; font-size: 12px; font-variant-numeric: tabular-nums; }
 .chain-jump button:hover { border-color: var(--line-2); color: var(--text); }
 .chain-jump button.active,
 .chain-jump button[aria-current="true"] { border-color: rgba(255,255,255,.35); background: rgba(255,255,255,.12); color: var(--text); }
 .chain-jump button.active b,
 .chain-jump button[aria-current="true"] b { color: var(--amber); }
-.chain-hint { display: none; }
+.studio-index-hint {
+  margin-left: auto; flex: 0 0 auto;
+  font: 6.5px/1 var(--mono); color: var(--dim); letter-spacing: .12em; white-space: nowrap;
+}
 .devices-center {
   flex: 1; min-height: 0; min-width: 0;
-  overflow: auto;
-  display: flex; flex-direction: column; gap: 16px;
-  padding: 4px;
+  overflow-y: auto; overflow-x: hidden;
+  display: flex; flex-direction: column; gap: 0;
+  padding: 4px 4px 16px;
   scrollbar-width: thin;
   scrollbar-color: #4a4a4e #121214;
 }
@@ -944,14 +937,38 @@ input[type="range"].slider.now-level-slider::-moz-range-thumb { width: 24px; hei
 .devices-center::-webkit-scrollbar-thumb { background: #4a4a4e; border-radius: 0; }
 .devices-center::-webkit-scrollbar-thumb:hover { background: #5d5d61; }
 .devices-center::-webkit-scrollbar-track { background: #121214; }
-#eqDevice { flex: 0 0 500px; }
-.devices-bottom {
-  flex: 0 0 440px; min-width: 1050px; min-height: 0;
-  display: grid;
-  grid-template-columns: repeat(5, minmax(210px, 1fr));
-  gap: 16px;
+.devices-center .device {
+  flex: none;
+  border-radius: var(--radius-card);
+  min-height: 0;
 }
-.devices-bottom .device { min-height: 0; }
+.devices-center .device > .dev-body { flex: none; overflow: visible; }
+.devices-center .dev-head { min-height: 40px; padding: 8px 16px; row-gap: 6px; column-gap: 8px; }
+.devices-center .dev-title { font-size: 14px; }
+.devices-center .dev-index { font-size: 10px; padding: 4px 8px; }
+.flow-arrow {
+  flex: 0 0 auto;
+  text-align: center;
+  color: var(--amber);
+  font-weight: 900; font-size: 13px; letter-spacing: .14em;
+  padding: var(--space-1) 0;
+}
+/* Terrace bodies with a definite graph height (canvas needs a box);
+   everything else flows at natural height. */
+.eq-device .eq-main { height: 360px; grid-template-columns: 72px minmax(0, 1fr) 150px; }
+.eq-device .eq-knob .dial { width: 40px; height: 40px; }
+.eq-device .eq-knob .needle { top: 6px; height: 16px; transform-origin: 50% 14px; }
+.comp-device .comp-main { height: 300px; grid-template-columns: minmax(0, 1fr) 320px; }
+.mapper .map-main { overflow: visible; padding: 8px; }
+.mapper .map-grid { height: auto; grid-auto-rows: minmax(28px, auto); }
+/* Shared fat range (S2/S3 pattern): 46px hit, 12px amber-filled track,
+   30px thumb with ring. --fill is written per element by the panel. */
+input[type="range"].slider.fat-slider { height: 46px; min-height: 46px; margin: 0; }
+input[type="range"].slider.fat-slider::-webkit-slider-runnable-track { height: 12px; border-radius: var(--radius-pill); border: 1px solid rgba(255,255,255,.30); background: linear-gradient(90deg, var(--amber) var(--fill, 50%), rgba(255,255,255,.22) var(--fill, 50%)); }
+input[type="range"].slider.fat-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 30px; height: 30px; margin-top: -10px; border-radius: 50%; background: #fff; border: 3px solid #171106; box-shadow: 0 0 0 2px var(--amber), 0 2px 8px rgba(0,0,0,.45); }
+input[type="range"].slider.fat-slider::-moz-range-track { height: 12px; border-radius: var(--radius-pill); border: 1px solid rgba(255,255,255,.30); background: rgba(255,255,255,.22); }
+input[type="range"].slider.fat-slider::-moz-range-progress { height: 12px; border-radius: var(--radius-pill); background: var(--amber); }
+input[type="range"].slider.fat-slider::-moz-range-thumb { width: 24px; height: 24px; border-radius: 50%; background: #fff; border: 3px solid #171106; box-shadow: 0 0 0 2px var(--amber), 0 2px 8px rgba(0,0,0,.45); }
 .device {
   position: relative;
   display: flex; flex-direction: column;
@@ -1521,8 +1538,7 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
 @media (max-width: 1320px) {
   .comp-device .dev-sub, .mapper .dev-sub { display: none; }
   .input-block { display: none; }
-  .chain-jump button span { display: none; }
-  .chain-hint { display: none; }
+  .studio-index-hint { display: none; }
 }
 @media (max-width: 1180px) {
   body { overflow: hidden; }
@@ -1547,14 +1563,15 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
   .media { flex: 1; }
   .media .name { font-size: 8px; }
   .session { margin: 0; }
-  /* The bottom row keeps its minimum width and scrolls horizontally
-     inside the centre scroller at every width; the chain never stacks. */
-  .devices-bottom { flex: none; }
-  #eqDevice { flex-basis: 480px; }
-  .device { flex: 0 0 320px; height: auto; margin: 0; }
-  .eq-device { flex-basis: 520px; }
-  .comp-device { flex-basis: 400px; }
-  .mapper { flex-basis: 340px; }
+  /* S4 terraces stack in signal order at every width; only their inner
+     grids collapse. The centre scroller owns the vertical scroll. */
+  .devices-center .device { flex: none; height: auto; margin: 0; }
+  .eq-device .eq-main { grid-template-columns: 56px minmax(0, 1fr) 104px; height: 300px; }
+  .comp-device .comp-main { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .comp-main .scope-body { height: 180px; flex: none; }
+  .source-device .source-body { grid-template-columns: minmax(0, 1fr); }
+  .gb-grid { grid-template-columns: minmax(0, 1fr); }
+  .shp-knob { grid-template-columns: 56px minmax(0, 1fr) 56px; }
   .eq-bands { overflow-x: auto; scrollbar-width: none; }
   .eq-bands::-webkit-scrollbar { height: 0; }
   .dev-head { gap: 5px; padding: 0 6px; }
@@ -1935,17 +1952,13 @@ button.scene-cell.name:hover { color: var(--amber); }
 /* ------------------------------------------------------------- source device */
 .source-device .source-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0 10px;
-  padding: 4px 7px 5px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-2);
   min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: visible;
 }
 .src-col { display: flex; flex-direction: column; justify-content: flex-start; gap: 4px; min-width: 0; min-height: auto; }
-@media (max-width: 1600px) {
-  .source-device .source-body { overflow-y: auto; }
-}
 .src-row {
   display: flex; align-items: center; gap: 5px;
   min-height: 21px;
@@ -2060,10 +2073,13 @@ button.scene-cell.name:hover { color: var(--amber); }
 
 /* ------------------------------------------------------------- group bus */
 .group-device .group-body {
-  display: flex; flex-direction: column; gap: 4px;
-  padding: 5px 7px 6px;
+  padding: var(--space-2);
   min-height: 0;
 }
+.gb-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: var(--space-3); min-width: 0; }
+.gb-main { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.gb-side { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.gb-lab { font: 700 11px/1 var(--ui); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .gb-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .gb-big { display: flex; align-items: baseline; gap: 5px; }
 .gb-big b { font: 700 24px/1 var(--display); color: var(--amber); }
@@ -2086,13 +2102,6 @@ button.scene-cell.name:hover { color: var(--amber); }
 .gb-members button:hover { border-color: #4b4b4e; color: var(--text); }
 .gb-members i { width: 6px; height: 6px; border-radius: 50%; background: var(--c); flex: 0 0 auto; }
 .gb-members b { margin-left: auto; color: var(--amber); font-weight: 500; }
-.gb-btns { display: flex; align-items: center; gap: 8px; }
-.gb-btns button {
-  min-width: 24px; height: 24px; padding: 0 4px;
-  border: 1px solid var(--line-2); background: #101011;
-  color: var(--dim); font: 6px/1 var(--mono);
-}
-.gb-btns button.on { border-color: var(--amber); background: #2a2105; color: var(--amber); }
 .gb-meter { flex: 1; height: 6px; background: #0c0c0d; border: 1px solid #222; display: flex; align-items: flex-end; }
 .gb-meter i { width: 0%; height: 100%; background: linear-gradient(to right, var(--teal), var(--amber)); }
 
@@ -2104,14 +2113,14 @@ button.scene-cell.name:hover { color: var(--amber); }
 }
 .shp-seg { display: flex; gap: 1px; }
 .shp-seg button {
-  flex: 1; min-height: 24px;
+  flex: 1; min-height: 40px;
   border: 1px solid var(--line-2); background: #101011;
   color: var(--dim); font: 6.5px/1 var(--mono);
   text-transform: uppercase; letter-spacing: .08em;
 }
 .shp-seg button.on { border-color: #4a3a08; background: #2a2105; color: var(--amber); }
 .shp-knobs { display: flex; flex-direction: column; justify-content: space-evenly; gap: 6px; flex: 1; min-height: 0; }
-.shp-knob { display: grid; gap: 2px; min-width: 0; font: 6px/1 var(--mono); color: var(--dim); }
+.shp-knob { display: grid; grid-template-columns: 72px minmax(0, 1fr) 64px; align-items: center; gap: var(--space-2); min-width: 0; font: 700 11px/1 var(--ui); letter-spacing: .08em; color: var(--muted); }
 .shp-knob b { color: var(--amber); font-weight: 500; }
 .shp-knob .slider { width: 100%; }
 .shp-hold { display: flex; align-items: center; gap: 6px; font: 7px/1 var(--mono); color: var(--dim); }
@@ -2320,12 +2329,6 @@ button.scene-cell.name:hover { color: var(--amber); }
   .status { gap: 8px; overflow-x: auto; }
   .status .r { margin-left: 0; }
   .devices { display: flex; gap: 6px; overflow-x: auto; padding: 0; }
-  .device { flex: 0 0 320px; }
-  .source-device { flex-basis: 420px; }
-  .eq-device { flex-basis: 520px; }
-  .comp-device { flex-basis: 400px; }
-  .mapper { flex-basis: 340px; }
-  .group-device, .shaper-device { flex-basis: 300px; }
   .track-popover { width: calc(100vw - 16px); }
 }
 

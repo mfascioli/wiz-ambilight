@@ -306,17 +306,19 @@ class ShellTests(unittest.TestCase):
             with self.subTest(critical=critical):
                 self.assertEqual(ids.count(critical), 1)
 
-    def test_devices_layout_is_rail_hero_and_bottom_row(self):
-        # R1c studio layout: vertical rail, EQ hero, bottom card row.
-        self.assertIn('class="devices-rail"', HTML)
+    def test_devices_layout_is_the_signal_waterfall(self):
+        # S4 studio layout: sticky chapter index over six full-width
+        # terraces in signal order inside one scroller.
+        self.assertIn('class="studio-index"', HTML)
         self.assertIn('id="devicesCenter"', HTML)
-        self.assertIn('class="devices-bottom"', HTML)
-        self.assertLess(HTML.index('id="eqDevice"'), HTML.index('class="devices-bottom"'))
-        self.assertLess(HTML.index('class="devices-bottom"'), HTML.index('id="sourceDevice"'))
-        center = CSS[CSS.index(".devices-center {"):CSS.index("#eqDevice {")]
-        self.assertIn("overflow: auto", center)
-        self.assertIn("grid-template-columns: repeat(5, minmax(210px, 1fr))", CSS)
-        self.assertIn("#eqDevice { flex: 0 0 500px; }", CSS)
+        self.assertNotIn('class="devices-rail"', HTML)
+        self.assertNotIn('class="devices-bottom"', HTML)
+        order = [HTML.index(f'id="{device}"') for device in ("sourceDevice", "eqDevice", "compDevice", "mapperDevice", "groupDevice", "shaperDevice")]
+        self.assertEqual(order, sorted(order))
+        center = CSS[CSS.index(".devices-center {"):CSS.index(".devices-center .device {")]
+        self.assertIn("overflow-y: auto", center)
+        self.assertIn(".flow-arrow {", CSS)
+        self.assertIn(".devices-center .device {\n  flex: none;", CSS)
         for device in ("sourceDevice", "eqDevice", "compDevice", "mapperDevice", "groupDevice", "shaperDevice"):
             with self.subTest(device=device):
                 self.assertIn(f'id="{device}"', HTML)
@@ -350,25 +352,30 @@ class ShellTests(unittest.TestCase):
         self.assertIn(".shp-knobs { display: flex; flex-direction: column; justify-content: space-evenly;", CSS)
         # Dynamics preset/auto selects keep a 32px target in their scope.
         self.assertIn(".comp-tools select {\n  height: 32px; min-height: 32px;", CSS)
-        # Rail: arrows are 44px targets and the jump pin survives the
+        # Index pills are 44px targets and the jump pin survives the
         # smooth scroll it starts, so aria-current lands correctly.
-        self.assertIn("width: 100%; height: 44px;", CSS)
+        jump_rule = CSS[CSS.index(".chain-jump button {"):CSS.index(".chain-jump button b")]
+        self.assertIn("min-height: 44px;", jump_rule)
         self.assertIn("let chainJumpTimer = null;", JS)
         self.assertIn("if (chainJumpTimer) {", JS)
         self.assertIn('center.addEventListener("wheel", clearJumpPin', JS)
         self.assertIn('center.addEventListener("touchstart", clearJumpPin', JS)
 
     def test_chain_has_visible_navigation(self):
-        for control in ("chain", "chainPrev", "chainNext", "chainJump"):
+        # S4: the rail arrows are gone; the sticky chapter index (same
+        # chainJump ids/wiring) plus Alt+0–5 carry the jump behaviour.
+        for control in ("chain", "chainJump"):
             with self.subTest(control=control):
                 self.assertIn(f'id="{control}"', HTML)
+        self.assertNotIn('id="chainPrev"', HTML)
+        self.assertNotIn('id="chainNext"', HTML)
         for index, device in enumerate(
             ("sourceDevice", "eqDevice", "compDevice", "mapperDevice", "groupDevice", "shaperDevice")
         ):
             with self.subTest(device=device):
                 self.assertIn(f'data-chain-jump="{device}"', HTML)
                 self.assertIn(f"<b>{index:02d}</b>", HTML)
-        self.assertIn(".devices-rail", CSS)
+        self.assertIn(".studio-index {", CSS)
         self.assertIn("scrollIntoView", JS)
         self.assertIn('setAttr(button, "aria-current"', JS)
         self.assertIn("function jumpDevice", JS)
@@ -691,7 +698,9 @@ console.log(JSON.stringify(out));
         self.assertIn("track?.hue", shaper)
         self.assertIn("track?.sat", shaper)
         self.assertIn("track?.gain", shaper)
-        self.assertNotIn("track?.level", shaper)
+        # S4 micro: derived snapshot tracks expose `level`, not mix-entry
+        # `gain`, so Level reads the persisted derived value as fallback.
+        self.assertIn("track?.level", shaper)
         binding = JS[JS.index('on("shaperHue"'):JS.index("function bindMixer")]
         self.assertIn("tracks: { [lamp.ip]: { hue: value } }", binding)
         self.assertIn("tracks: { [lamp.ip]: { sat: value } }", binding)
@@ -3368,6 +3377,8 @@ function fireEqSave() {}
 function mountHTML() { return false; }
 function paintColors() {}
 function groupAudible() { return true; }
+function groupUi() { return { on: true, collapsed: false, mute: false, solo: false }; }
+function setFill() {}
 function colorOf() { return "#fcbe11"; }
 function lightByIp(ip) {
   return { ip, name: ip, range_order: 0, zone: "auto", enabled: true, state: true, online: true, dimming: 50 };
@@ -3833,7 +3844,7 @@ class KeyboardFocusTests(unittest.TestCase):
         self.assertEqual(JS.count("eqKnobStep(key"), 2)
         self.assertIn("Band ${index + 1} slope ${Number(band.slope) || 24} dB", JS)
         self.assertIn("Set soft colour ${color} (Alt+Enter for loud)", JS)
-        self.assertIn('id="groupBusPower" title="Group bus audible" role="img"', HTML)
+        self.assertIn('id="groupBusPower" role="switch"', HTML)
         self.assertIn("closeTrackPopover(false)", JS)
 
     def test_browser_tabs_follow_the_tablist_pattern(self):
@@ -3867,7 +3878,7 @@ class KeyboardFocusTests(unittest.TestCase):
     def test_switches_are_native_buttons(self):
         for control in ("autoLux", "whiteLeds", "dryRun"):
             with self.subTest(control=control):
-                self.assertIn(f'<button type="button" class="switch" id="{control}" role="switch"', HTML)
+                self.assertIn(f'<button type="button" class="switch bench-switch" id="{control}" role="switch"', HTML)
 
     def test_every_form_control_has_a_name(self):
         for control, label in (
@@ -4019,8 +4030,8 @@ class KeyboardFocusTests(unittest.TestCase):
         small = CSS[small_start:small_start + 1500]
         self.assertIn(".mock-badge { display: none; }", small)
         self.assertNotIn(".quit { display: none; }", small)
-        self.assertNotIn(".devices-bottom { min-width: 0; grid-template-columns: 1fr;", small)
-        self.assertIn(".devices-bottom { flex: none; }", small)
+        self.assertNotIn(".devices-bottom", small)
+        self.assertIn(".gb-grid { grid-template-columns: minmax(0, 1fr); }", small)
         # R8b D1/D4: transport stops squeezing the mid group (play/stop
         # stay hit-testable under the tabs) and .media keeps a floor.
         mid_block = CSS[CSS.index("@media (max-width: 1600px) {"):CSS.index("@media (max-width: 1320px) {")]
@@ -4069,12 +4080,12 @@ class ResponsiveTests(unittest.TestCase):
         # topbar and the status bar give up a few pixels.
         self.assertIn("grid-template-rows: auto minmax(0, 1fr) 28px", CSS)
 
-    def test_bottom_row_of_five_modules_fits_a_1600_viewport(self):
-        # R1c studio layout: the EQ hero spans the centre width; the
-        # other five modules share the bottom row (5 × 210px + 4 × 16px
-        # gaps fits a 1600px viewport with the 14px shell padding).
-        self.assertIn("grid-template-columns: repeat(5, minmax(210px, 1fr))", CSS)
-        self.assertLessEqual(5 * 210 + 16 * 4, 1600 - 28)
+    def test_waterfall_terraces_fit_every_viewport_width(self):
+        # S4 studio layout: terraces stack full-width in the centre
+        # scroller at every width — no minimum-width bottom row to fit.
+        self.assertIn(".devices-center .device {\n  flex: none;", CSS)
+        self.assertNotIn(".devices-bottom", CSS)
+        self.assertNotIn("min-width: 1050px", CSS)
 
     def test_mid_width_tabs_scroll_and_views_scroll_internally(self):
         block = CSS[CSS.index("@media (max-width: 1180px)"):CSS.index("@media (max-width: 720px)")]
@@ -4093,9 +4104,9 @@ class ResponsiveTests(unittest.TestCase):
     def test_mobile_reflows_the_rack_and_mixer(self):
         block = CSS[CSS.index("@media (max-width: 720px)"):]
         self.assertIn(".devices { display: flex;", block)
-        self.assertIn(".device { flex: 0 0 320px;", block)
-        self.assertIn(".eq-device { flex-basis: 520px; }", block)
-        self.assertIn(".group-device, .shaper-device { flex-basis: 300px; }", block)
+        self.assertIn(".devices-center .device { flex: none; height: auto; margin: 0; }", block)
+        self.assertIn(".eq-device .eq-main { grid-template-columns: 56px minmax(0, 1fr) 104px; height: 300px; }", block)
+        self.assertIn(".gb-grid { grid-template-columns: minmax(0, 1fr); }", block)
         self.assertIn(".channel { width: 88px;", block)
         self.assertNotIn(".inspector { display: block; }", block)
 

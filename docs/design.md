@@ -79,23 +79,23 @@ with no page scroll on desktop:
   **Now** is a new summary built from real state (see its section
   below). **Rooms** holds the browser beside the plan: group territories
   with bulb tiles flowing inside them, group cards under the plan and
-  the selected bulb's bench below them (see **Rooms** below). **Scenes** the session board under its scene-card
-  strip, **Devices** the studio interior — a vertical `00–05` rail, the
-  **01 EQ** hero, and **00 Source → 02 Dynamics → 03 Mapper → 04 Group bus →
-  05 Color shaper** in a bottom row — and **Mixer** the channel strips,
-  input analyser and master fader.
+  the selected bulb's bench below them (see **Rooms** below). **Scenes** the
+  horizons over the session board, **Devices** the studio waterfall — a
+  sticky `00–05` chapter index over six full-width terraces in signal order
+  (**00 Source → 01 EQ → 02 Dynamics → 03 Mapper → 04 Group bus → 05 Color
+  shaper**) — and **Mixer** the channel strips, input analyser and master
+  fader.
 - **Row 3 — status** (`28px`): run state, rates, live UDP/CPU/RAM,
   reachable bulbs, **Activity**, **Log** and the version. The three figures
   follow the Activity series and update on every poll. It stays global in
   every view.
 
-All six modules fit a `1600px` Devices view without horizontal scroll; the
-centre always scrolls vertically (EQ hero, then the bottom row), and below
-that width the bottom row keeps its `1050px` minimum and scrolls
-horizontally inside the centre — the chain never stacks vertically. The
-mode and reaction selects live in the Now hero; **00 Source** only shows
-their tags and edits file, style and strength, because the top bar carries
-navigation instead.
+The six terraces stack full-width inside the Devices scroller at every
+width — no minimum-width row, no horizontal scroll of the chain; only their
+inner grids collapse (EQ columns, Dynamics transfer over knobs, Source and
+Group grids). The mode and reaction selects live in the Now hero; **00
+Source** only shows their tags and edits file, style, strength, brightness
+and vibrance, because the top bar carries navigation instead.
 
 ### Transport
 
@@ -216,19 +216,27 @@ counts. Scene launches respect the same mute/solo/dim gating as direct control.
 
 ### Device rack
 
-The chain fills the **Devices** view as a studio interior: a vertical
-`00–05` rail with previous/next chevrons (`Alt+0`–`Alt+5`, wheel scroll),
-the **01 EQ** hero across the top, and **00 Source → 02 Dynamics → 03
-Mapper → 04 Group bus → 05 Color shaper** in a bottom row whose height
-matches it. **01 EQ** and **02 Dynamics** have individual bypass/power
-controls; **00 Source**, **03 Mapper**, **04 Group bus** and **05 Color
-Shaper** do not. The Mapper is read-only. Teal marks the live path, amber
-marks values. The centre scrolls vertically; the bottom row keeps its
-minimum width and scrolls horizontally inside it below ~1600px, so the
-chain never stacks into a column. Each module distributes its full body
-height — EQ graph and band strip, dynamics transfer and knobs, mapper rows,
-group members and shaper rows — instead of packing its controls at the top
-over dead space.
+The chain fills the **Devices** view as a waterfall: six full-width terraces
+in signal order — **00 Source → 01 EQ → 02 Dynamics → 03 Mapper → 04 Group
+bus → 05 Color shaper** — separated by flow arrows, inside one vertical
+scroller. Above the scroller, a sticky chapter index of numbered pills
+(`00–05`) jumps to each terrace (`scrollIntoView`, instant under
+`prefers-reduced-motion`, and `Alt+0`–`Alt+5`); the active pill carries
+`aria-current` and follows the terrace at the top of the scroller. This
+index is the old vertical rail's functional equivalent — same jump targets,
+same pin-then-derive active state, same shortcuts — minus the prev/next
+chevrons, which the pills make redundant. **01 EQ** and **02 Dynamics** have
+individual bypass/power controls; **00 Source**, **03 Mapper** and **05
+Color Shaper** keep their static readouts, and **04 Group bus** power is a
+real switch through the existing group-power setter. The Mapper is
+read-only. Teal marks the live path, amber marks values. Terraces flow at
+natural height (no fixed card boxes): each module body distributes its
+controls — EQ graph and band strip, dynamics transfer and knobs, mapper
+rows, group members and shaper rows — and nothing is clipped by a hidden
+overflow box. Dynamics keeps only its real fields — Gate, Punch, Rise,
+Fall, Preset and Auto — because those are the parameters the setter exposes;
+the mockup's Ratio/Knee/Makeup knobs do not exist in the motor and are not
+invented here.
 
 **01 · EQ** (parametric, 2–16 bands, default 8). The main body is a three-zone
 grid: a knob rail (`FREQ` / `GAIN` / `Q`), the response canvas with the band
@@ -348,7 +356,11 @@ lamps and colours elsewhere.
   mode, Hue, Saturation, Level and Hold, a live fill swatch, Capture/Release
   and the saved palette. Hue, Saturation and Level are `tracks[ip].hue`,
   `tracks[ip].sat` and `tracks[ip].gain` in `mix.json`; Hold is
-  `tracks[ip].hold`. It is the last stage before the lamp.
+  `tracks[ip].hold`. It is the last stage before the lamp. Known backend
+  projection limit (pre-existing): the snapshot's derived tracks expose
+  Level as `level` but do not project `hue`/`sat`, so Hue/Saturation writes
+  persist in the mix while their sliders read back the defaults after a
+  poll or reload; Level reads back correctly from `level`.
 
 Direct bulb control — power, colour, white temperature, WiZ scene and speed,
 group move, sync inclusion, **Forget**, metered watts and RSSI — lives in the
@@ -407,20 +419,22 @@ a row or re-rendering the EQ therefore never drops focus to `body`.
   status bar tightens (`28px` → `24px`, `22px` below `820px`, where the
   transport also gains 2px of padding); the flexible view row gives up
   the pixels, so a view never loses its content to a shorter neighbour.
-- At **≤1320px** the Dynamics and Mapper header subtitles hide, the jump chips
-  drop their names to `00–05` and the wheel hint hides; the input analyser
-  card leaves the Mixer row. A bypassed device also hides
-  its subtitle, because the `BYPASSED` tag takes its place.
+- At **≤1320px** the Dynamics and Mapper header subtitles hide and the
+  studio-index hint hides; the input analyser card leaves the Mixer row. A
+  bypassed device also hides its subtitle, because the `BYPASSED` tag takes
+  its place.
 - At **≤1180px** the top bar scrolls sideways as one row (the segmented
   tabs stay reachable without wrapping), the page still never scrolls,
   and each view scrolls internally. There is no drawer: narrow
   navigation is the **Rooms** tab itself, and the legacy drawer state
   machine never engages.
-- At **≤720px** the device chain stays horizontal too: the bottom row keeps
-  its base minimums and scrolls sideways inside the Devices centre, never
-  stacking into a column. Mixer strips keep their in-view floors and scroll
-  horizontally in their list; the Rooms plan zones stack to one column and
-  the bench under the plan stacks its three columns.
+- At **≤720px** the studio terraces keep stacking full-width in signal
+  order; only their inner grids collapse to one column (EQ knobs/graph/
+  globals keep their three columns at reduced widths, Dynamics transfer
+  over knobs, Source and Group grids single-column). Mixer strips keep
+  their in-view floors and scroll horizontally in their list; the Rooms
+  plan zones stack to one column and the bench under the plan stacks its
+  three columns.
 - `prefers-reduced-motion: reduce` collapses animation and transition
   durations; the panel has no decorative motion of its own.
 

@@ -186,8 +186,7 @@
 
   <section class="view" id="view-devices" role="tabpanel" aria-labelledby="tab-devices" tabindex="0" hidden>
   <div class="devices-layout">
-  <nav class="devices-rail" aria-label="Devices">
-      <button class="chain-arrow" id="chainPrev" type="button" title="Previous device" aria-label="Previous device">↑</button>
+  <nav class="studio-index" aria-label="Studio chapters">
       <div class="chain-jump" id="chainJump" role="group" aria-label="Jump to device">
         <button type="button" data-chain-jump="sourceDevice" title="Source (Alt+0)"><b>00</b><span>SOURCE</span></button>
         <button type="button" data-chain-jump="eqDevice" title="Equalizer (Alt+1)"><b>01</b><span>EQ</span></button>
@@ -196,11 +195,90 @@
         <button type="button" data-chain-jump="groupDevice" title="Group bus (Alt+4)"><b>04</b><span>GROUP</span></button>
         <button type="button" data-chain-jump="shaperDevice" title="Color shaper (Alt+5)"><b>05</b><span>SHAPER</span></button>
       </div>
-      <span class="chain-hint">ALT+0–5 JUMP · WHEEL SCROLLS</span>
-      <button class="chain-arrow" id="chainNext" type="button" title="Next device" aria-label="Next device">↓</button>
+      <span class="studio-index-hint">ALT+0–5 JUMP · WHEEL SCROLLS</span>
     </nav>
   <section class="chain" id="chain" aria-label="Device chain">
     <div class="devices-center" id="devicesCenter">
+    <article class="device source-device" id="sourceDevice">
+      <header class="dev-head">
+        <span class="power static on" title="Global source" role="img" aria-label="Global source, always on"><i></i></span>
+        <span class="dev-index">00</span>
+        <span class="dev-title">SOURCE</span>
+        <span class="dev-sub" id="sourceModeTag">ATTACH</span>
+        <span class="dev-scope glob">GLOBAL</span>
+        <div class="dev-tools">
+          <span class="assign" id="reactTag">VIDEO</span>
+          <button class="ghost" id="setupBtn" title="Layout, sampling, profile and sensor settings">Setup</button>
+        </div>
+      </header>
+      <div class="source-body dev-body">
+        <div class="src-col">
+          <div class="src-row">
+            <span class="label">MEDIA</span>
+            <input class="scene-name-input" id="mediaInput" type="text" placeholder="Video file path" autocomplete="off" aria-label="Video file path">
+            <button class="ghost" id="pickMediaBtn" title="Choose a video file" aria-label="Choose a video file">…</button>
+          </div>
+          <div class="src-row">
+            <span class="label">REACTION</span>
+            <span class="value" id="sourceReactionName">—</span>
+          </div>
+          <div class="src-row">
+            <span class="label">PROFILE</span>
+            <span class="value" id="reactHintShort"></span>
+          </div>
+          <div class="src-row">
+            <span class="label">STRENGTH</span>
+            <span class="value" id="strengthOut">80</span>
+            <input class="slider fat-slider" type="range" id="strength" min="0" max="100" value="80" aria-label="Reaction strength">
+          </div>
+          <div class="src-row">
+            <span class="label">COLOR MODE</span>
+            <span class="value" id="colorModeTag">BANDS</span>
+            <select id="colorMode" aria-label="Color mode"></select>
+          </div>
+          <div class="src-row">
+            <div class="palette look-palette" id="palette"></div>
+          </div>
+        </div>
+        <div class="src-col">
+          <div class="src-row">
+            <span class="label">CAPTURE</span>
+            <span class="value" id="samplingTag">AUTO</span>
+            <select id="sampling" aria-label="Capture and fade preset"></select>
+          </div>
+          <div class="src-row">
+            <span class="label">STYLE</span>
+            <span class="value" id="styleTag"></span>
+            <select id="styleSelect" aria-label="Style"></select>
+          </div>
+          <div class="src-row src-pair">
+            <label class="src-mini"><span>BRIGHT</span><b id="brightnessVal">100</b><input class="slider fat-slider" type="range" id="brightness" min="0" max="100" value="100" aria-label="Brightness"></label>
+            <label class="src-mini"><span>VIBR</span><b id="vibranceVal">1.0×</b><input class="slider fat-slider" type="range" id="vibrance" min="10" max="40" value="10" aria-label="Vibrance"></label>
+          </div>
+          <div class="src-row src-switch">
+            <button type="button" class="switch bench-switch" id="autoLux" role="switch" aria-checked="false" aria-label="Auto Lux"></button>
+            <span class="label">AUTO LUX</span>
+            <span class="bench-switch-state" id="autoLuxWord">OFF</span>
+            <span class="value" id="luxReadout">—</span>
+          </div>
+          <div class="src-row src-switch">
+            <button type="button" class="switch bench-switch" id="whiteLeds" role="switch" aria-checked="false" aria-label="White LEDs"></button>
+            <span class="label">WHITE LEDS</span>
+            <span class="bench-switch-state" id="whiteLedsWord">OFF</span>
+          </div>
+        </div>
+        <div class="src-row src-switch src-lua">
+          <button type="button" class="switch bench-switch" id="dryRun" role="switch" aria-checked="false" aria-label="Dry run"></button>
+          <span class="label">DRY RUN</span>
+          <span class="bench-switch-state" id="dryRunWord">OFF</span>
+          <span class="value" id="luaTag">—</span>
+          <button class="ghost" id="installBtn" title="Install the Lua script">Install Lua</button>
+        </div>
+      </div>
+    </article>
+
+    <div class="flow-arrow" aria-hidden="true">▼</div>
+
     <article class="device eq-device" id="eqDevice">
       <header class="dev-head">
         <button class="power on" id="eqPower" aria-pressed="true" title="EQ enabled" aria-label="EQ enabled"><i></i></button>
@@ -277,81 +355,8 @@
         </div>
       </div>
     </article>
-    <div class="devices-bottom">
-    <article class="device source-device" id="sourceDevice">
-      <header class="dev-head">
-        <span class="power static on" title="Global source" role="img" aria-label="Global source, always on"><i></i></span>
-        <span class="dev-index">00</span>
-        <span class="dev-title">SOURCE</span>
-        <span class="dev-sub" id="sourceModeTag">ATTACH</span>
-        <span class="dev-scope glob">GLOBAL</span>
-        <div class="dev-tools">
-          <span class="assign" id="reactTag">VIDEO</span>
-          <button class="ghost" id="setupBtn" title="Layout, sampling, profile and sensor settings">Setup</button>
-        </div>
-      </header>
-      <div class="source-body dev-body">
-        <div class="src-col">
-          <div class="src-row">
-            <span class="label">MEDIA</span>
-            <input class="scene-name-input" id="mediaInput" type="text" placeholder="Video file path" autocomplete="off" aria-label="Video file path">
-            <button class="ghost" id="pickMediaBtn" title="Choose a video file" aria-label="Choose a video file">…</button>
-          </div>
-          <div class="src-row">
-            <span class="label">REACTION</span>
-            <span class="value" id="sourceReactionName">—</span>
-          </div>
-          <div class="src-row">
-            <span class="label">PROFILE</span>
-            <span class="value" id="reactHintShort"></span>
-          </div>
-          <div class="src-row">
-            <span class="label">STRENGTH</span>
-            <span class="value" id="strengthOut">80</span>
-            <input class="slider" type="range" id="strength" min="0" max="100" value="80" aria-label="Reaction strength">
-          </div>
-          <div class="src-row">
-            <span class="label">COLOR MODE</span>
-            <span class="value" id="colorModeTag">BANDS</span>
-            <select id="colorMode" aria-label="Color mode"></select>
-          </div>
-          <div class="src-row">
-            <div class="palette look-palette" id="palette"></div>
-          </div>
-        </div>
-        <div class="src-col">
-          <div class="src-row">
-            <span class="label">CAPTURE</span>
-            <span class="value" id="samplingTag">AUTO</span>
-            <select id="sampling" aria-label="Capture and fade preset"></select>
-          </div>
-          <div class="src-row">
-            <span class="label">STYLE</span>
-            <span class="value" id="styleTag"></span>
-            <select id="styleSelect" aria-label="Style"></select>
-          </div>
-          <div class="src-row src-pair">
-            <label class="src-mini"><span>BRIGHT</span><b id="brightnessVal">100</b><input class="slider" type="range" id="brightness" min="0" max="100" value="100" aria-label="Brightness"></label>
-            <label class="src-mini"><span>VIBR</span><b id="vibranceVal">1.0×</b><input class="slider" type="range" id="vibrance" min="10" max="40" value="10" aria-label="Vibrance"></label>
-          </div>
-          <div class="src-row src-switch">
-            <button type="button" class="switch" id="autoLux" role="switch" aria-checked="false" aria-label="Auto Lux"></button>
-            <span class="label">AUTO LUX</span>
-            <span class="value" id="luxReadout">—</span>
-          </div>
-          <div class="src-row src-switch">
-            <button type="button" class="switch" id="whiteLeds" role="switch" aria-checked="false" aria-label="White LEDs"></button>
-            <span class="label">WHITE LEDS</span>
-          </div>
-        </div>
-        <div class="src-row src-switch src-lua">
-          <button type="button" class="switch" id="dryRun" role="switch" aria-checked="false" aria-label="Dry run"></button>
-          <span class="label">DRY RUN</span>
-          <span class="value" id="luaTag">—</span>
-          <button class="ghost" id="installBtn" title="Install the Lua script">Install Lua</button>
-        </div>
-      </div>
-    </article>
+
+    <div class="flow-arrow" aria-hidden="true">▼</div>
 
     <article class="device comp-device" id="compDevice">
       <header class="dev-head">
@@ -411,6 +416,8 @@
       </div>
     </article>
 
+    <div class="flow-arrow" aria-hidden="true">▼</div>
+
     <article class="device mapper" id="mapperDevice">
       <header class="dev-head">
         <span class="power static on" title="Read-only readout" role="img" aria-label="Read-only readout"><i></i></span>
@@ -428,9 +435,12 @@
       </div>
     </article>
 
+    <div class="flow-arrow" aria-hidden="true">▼</div>
+
     <article class="device group-device" id="groupDevice">
       <header class="dev-head">
-        <span class="power static on" id="groupBusPower" title="Group bus audible" role="img" aria-label="Group bus audible"><i></i></span>
+        <button type="button" class="switch bench-switch" id="groupBusPower" role="switch" aria-checked="true" title="Group bus power" aria-label="Group bus power"></button>
+        <span class="bench-switch-state" id="groupBusPowerWord">ON</span>
         <span class="dev-index">04</span>
         <span class="dev-title">GROUP</span>
         <span class="dev-sub" id="groupBusName">—</span>
@@ -440,20 +450,28 @@
         </div>
       </header>
       <div class="group-body dev-body">
-        <div class="gb-top">
-          <div class="gb-big"><b id="groupBusGainOut">100</b><small>trim</small></div>
-          <div class="gb-tint"><span>TINT</span><b id="groupBusTintOut">+0°</b></div>
-        </div>
-        <input class="slider" type="range" id="groupBusGain" min="0" max="200" step="1" value="100" aria-label="Group bus trim">
-        <input class="slider" type="range" id="groupBusTint" min="-180" max="180" step="1" value="0" aria-label="Group bus tint">
-        <div class="gb-members" id="groupBusMembers"></div>
-        <div class="gb-btns">
-          <button id="groupBusMute" aria-pressed="false" title="Mute the group" aria-label="Mute group">M</button>
-          <button id="groupBusSolo" aria-pressed="false" title="Solo the group" aria-label="Solo group">S</button>
-          <span class="gb-meter"><i id="groupBusMeter"></i></span>
+        <div class="gb-grid">
+          <div class="gb-main">
+            <div class="gb-top">
+              <div class="gb-big"><b id="groupBusGainOut">100</b><small>trim</small></div>
+              <div class="gb-tint"><span>TINT</span><b id="groupBusTintOut">+0°</b></div>
+            </div>
+            <span class="gb-lab">Trim</span>
+            <input class="slider fat-slider" type="range" id="groupBusGain" min="0" max="200" step="1" value="100" aria-label="Group bus trim">
+            <span class="gb-lab">Tint</span>
+            <input class="slider fat-slider" type="range" id="groupBusTint" min="-180" max="180" step="1" value="0" aria-label="Group bus tint">
+          </div>
+          <div class="gb-side">
+            <div class="gb-members" id="groupBusMembers"></div>
+            <div class="bench-switch-row"><span class="bench-switch-label">Mute</span><button type="button" class="switch bench-switch" id="groupBusMute" role="switch" aria-checked="false" title="Mute the group" aria-label="Mute group"></button><span class="bench-switch-state" id="groupBusMuteWord">OFF</span></div>
+            <div class="bench-switch-row"><span class="bench-switch-label">Solo</span><button type="button" class="switch bench-switch" id="groupBusSolo" role="switch" aria-checked="false" title="Solo the group" aria-label="Solo group"></button><span class="bench-switch-state" id="groupBusSoloWord">OFF</span></div>
+            <span class="gb-meter"><i id="groupBusMeter"></i></span>
+          </div>
         </div>
       </div>
     </article>
+
+    <div class="flow-arrow" aria-hidden="true">▼</div>
 
     <article class="device shaper-device" id="shaperDevice">
       <header class="dev-head">
@@ -469,9 +487,9 @@
           <button type="button" data-shaper-mode="hold">Hold</button>
         </div>
         <div class="shp-knobs">
-          <label class="shp-knob"><span>HUE</span><input class="slider" type="range" id="shaperHue" min="-180" max="180" step="1" value="0" aria-label="Track hue"><b id="shaperHueOut">+0°</b></label>
-          <label class="shp-knob"><span>SAT</span><input class="slider" type="range" id="shaperSat" min="0" max="300" step="5" value="100" aria-label="Track saturation"><b id="shaperSatOut">1.00×</b></label>
-          <label class="shp-knob"><span>LEVEL</span><input class="slider" type="range" id="shaperLevel" min="0" max="200" step="1" value="100" aria-label="Track level"><b id="shaperLevelOut">100%</b></label>
+          <label class="shp-knob"><span>HUE</span><input class="slider fat-slider" type="range" id="shaperHue" min="-180" max="180" step="1" value="0" aria-label="Track hue"><b id="shaperHueOut">+0°</b></label>
+          <label class="shp-knob"><span>SAT</span><input class="slider fat-slider" type="range" id="shaperSat" min="0" max="300" step="5" value="100" aria-label="Track saturation"><b id="shaperSatOut">1.00×</b></label>
+          <label class="shp-knob"><span>LEVEL</span><input class="slider fat-slider" type="range" id="shaperLevel" min="0" max="200" step="1" value="100" aria-label="Track level"><b id="shaperLevelOut">100%</b></label>
         </div>
         <div class="shp-hold">
           <span class="shp-swatch" id="shaperHoldSwatch" data-c="#4a4a4d"></span>
@@ -483,7 +501,6 @@
         <button class="ghost shp-add" id="addColorBtn">+ Save colour</button>
       </div>
     </article>
-    </div>
     </div>
   </section>
   </div>

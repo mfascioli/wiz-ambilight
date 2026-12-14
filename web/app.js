@@ -1519,11 +1519,14 @@
     setText($("reactHintShort"), `${profile ? `${profile.label} · ` : ""}${reaction?.audio ? "audio" : "video"}`);
     if (document.activeElement !== $("strength")) $("strength").value = String(Math.round((Number(cfg.react_amount) || 0) * 100));
     setText($("strengthOut"), String(Math.round((Number(cfg.react_amount) || 0) * 100)));
+    setFill($("strength"), Number($("strength")?.value) || 0);
     setSwitch($("autoLux"), Boolean(cfg.auto_lux));
+    setText($("autoLuxWord"), cfg.auto_lux ? "ON" : "OFF");
     updateLuxReadout();
     fillSelect($("colorMode"), (snapshot.color_modes || []).map((mode) => [mode.id, mode.label]), cfg.react_color_mode);
     setText($("colorModeTag"), String(cfg.react_color_mode || "bands").toUpperCase());
     setSwitch($("whiteLeds"), Boolean(cfg.white_leds));
+    setText($("whiteLedsWord"), cfg.white_leds ? "ON" : "OFF");
     fillSelect($("sampling"), SAMPLING_OPTIONS, cfg.sampling || "auto");
     setText($("samplingTag"), `${String(cfg.sampling || "auto").toUpperCase()} · ${String(cfg.layout || "auto").toUpperCase()}`);
     fillSelect($("styleSelect"), (snapshot.styles || []).map((style) => [style, style]), cfg.style);
@@ -1531,11 +1534,14 @@
     if (document.activeElement !== $("brightness")) $("brightness").value = String(Math.round(Number(cfg.brightness ?? 100)));
     setText($("brightnessVal"), String(Math.round(Number(cfg.brightness ?? 100))));
     setAttr($("brightness"), "aria-valuetext", `${Math.round(Number(cfg.brightness ?? 100))}%`);
+    setFill($("brightness"), Number($("brightness")?.value) || 0);
     const vibrance = Number(cfg.vibrance ?? 1);
     if (document.activeElement !== $("vibrance")) $("vibrance").value = String(Math.round(clamp(vibrance, 0.1, 4) * 10));
     setText($("vibranceVal"), `${vibrance.toFixed(1)}×`);
     setAttr($("vibrance"), "aria-valuetext", `${vibrance.toFixed(1)}×`);
+    setFill($("vibrance"), ((Number($("vibrance")?.value) || 10) - 10) * (100 / 30));
     setSwitch($("dryRun"), Boolean(cfg.dry_run));
+    setText($("dryRunWord"), cfg.dry_run ? "ON" : "OFF");
     const lua = snapshot.lua || {};
     setText($("luaTag"), lua.installed ? (lua.stale ? "stale" : "installed") : "missing");
     renderPalette();
@@ -2333,25 +2339,31 @@
     if ($("groupBusGain") && document.activeElement !== $("groupBusGain")) $("groupBusGain").value = String(gain);
     setText($("groupBusGainOut"), String(gain));
     setAttr($("groupBusGain"), "aria-valuetext", `${gain}%`);
+    setFill($("groupBusGain"), gain / 2);
     const hue = Math.round(Number(bus.hue) || 0);
     if ($("groupBusTint") && document.activeElement !== $("groupBusTint")) $("groupBusTint").value = String(hue);
     setText($("groupBusTintOut"), `${hue > 0 ? "+" : ""}${hue}°`);
     setAttr($("groupBusTint"), "aria-valuetext", `${hue > 0 ? "+" : ""}${hue}°`);
+    setFill($("groupBusTint"), ((hue + 180) / 360) * 100);
     const mute = Boolean(bus.mute);
     const solo = Boolean(bus.solo);
     if ($("groupBusMute")) {
       $("groupBusMute").classList.toggle("on", mute);
-      setAttr($("groupBusMute"), "aria-pressed", String(mute));
+      setAttr($("groupBusMute"), "aria-checked", String(mute));
+      setText($("groupBusMuteWord"), mute ? "ON" : "OFF");
     }
     if ($("groupBusSolo")) {
       $("groupBusSolo").classList.toggle("on", solo);
-      setAttr($("groupBusSolo"), "aria-pressed", String(solo));
+      setAttr($("groupBusSolo"), "aria-checked", String(solo));
+      setText($("groupBusSoloWord"), solo ? "ON" : "OFF");
     }
     const power = $("groupBusPower");
     if (power) {
-      const audible = group ? groupAudible(group.name) : false;
-      power.classList.toggle("on", audible);
-      setAttr(power, "aria-label", group ? (audible ? "Group bus audible" : "Group bus muted") : "Group bus off");
+      const on = group ? groupUi(group.name).on : false;
+      power.classList.toggle("on", Boolean(on));
+      setAttr(power, "aria-checked", String(Boolean(on)));
+      setAttr(power, "aria-label", group ? `Group bus power ${on ? "on" : "off"} for ${group.name}` : "Group bus power off");
+      setText($("groupBusPowerWord"), on ? "ON" : "OFF");
     }
     $("groupBusEdit").disabled = !group;
     const members = $("groupBusMembers");
@@ -2391,16 +2403,32 @@
     });
     const hue = Math.round(Number(track?.hue) || 0);
     const sat = Number.isFinite(Number(track?.sat)) ? Number(track.sat) * 100 : 100;
-    const level = Number.isFinite(Number(track?.gain)) ? Number(track.gain) * 100 : 100;
+    // Derived snapshot tracks expose `level` (percent), not mix-entry
+    // `gain`; read the real persisted level so the readout follows the
+    // write instead of falling back to 100 on every poll.
+    const level = Number.isFinite(Number(track?.gain))
+      ? Number(track.gain) * 100
+      : Number.isFinite(Number(track?.level))
+        ? Number(track.level)
+        : 100;
+    // While a slider is focused, its readout mirrors the just-written
+    // value (the preview path); the poll must not overwrite it with the
+    // pre-write snapshot. Same guard the slider values already use.
+    const hueShown = document.activeElement === $("shaperHue") ? Math.round(Number($("shaperHue").value) || 0) : hue;
+    const satShown = document.activeElement === $("shaperSat") ? clamp(Math.round(Number($("shaperSat").value) || 0), 0, 300) : clamp(Math.round(sat), 0, 300);
+    const levelShown = document.activeElement === $("shaperLevel") ? clamp(Math.round(Number($("shaperLevel").value) || 0), 0, 200) : clamp(Math.round(level), 0, 200);
     if ($("shaperHue") && document.activeElement !== $("shaperHue")) $("shaperHue").value = String(hue);
-    setText($("shaperHueOut"), `${hue > 0 ? "+" : ""}${hue}°`);
-    setAttr($("shaperHue"), "aria-valuetext", `${hue > 0 ? "+" : ""}${hue}°`);
+    setText($("shaperHueOut"), `${hueShown > 0 ? "+" : ""}${hueShown}°`);
+    setAttr($("shaperHue"), "aria-valuetext", `${hueShown > 0 ? "+" : ""}${hueShown}°`);
+    setFill($("shaperHue"), ((hueShown + 180) / 360) * 100);
     if ($("shaperSat") && document.activeElement !== $("shaperSat")) $("shaperSat").value = String(Math.round(clamp(sat, 0, 300)));
-    setText($("shaperSatOut"), `${(clamp(sat, 0, 300) / 100).toFixed(2)}×`);
-    setAttr($("shaperSat"), "aria-valuetext", `${Math.round(clamp(sat, 0, 300))}%`);
+    setText($("shaperSatOut"), `${(satShown / 100).toFixed(2)}×`);
+    setAttr($("shaperSat"), "aria-valuetext", `${satShown}%`);
+    setFill($("shaperSat"), satShown / 3);
     if ($("shaperLevel") && document.activeElement !== $("shaperLevel")) $("shaperLevel").value = String(clamp(Math.round(level), 0, 200));
-    setText($("shaperLevelOut"), `${clamp(Math.round(level), 0, 200)}%`);
-    setAttr($("shaperLevel"), "aria-valuetext", `${clamp(Math.round(level), 0, 200)}%`);
+    setText($("shaperLevelOut"), `${levelShown}%`);
+    setAttr($("shaperLevel"), "aria-valuetext", `${levelShown}%`);
+    setFill($("shaperLevel"), levelShown / 2);
     const hold = track?.hold || null;
     const swatch = $("shaperHoldSwatch");
     const label = $("shaperHoldLabel");
@@ -2440,6 +2468,13 @@
   function setSwitch(node, on) {
     node.classList.toggle("on", Boolean(on));
     setAttr(node, "aria-checked", String(Boolean(on)));
+  }
+
+  // S4: --fill for the fat sliders (guarded, like setAttr).
+  function setFill(node, pct) {
+    if (!node) return;
+    const value = `${clamp(Math.round(pct), 0, 100)}%`;
+    if (node.style.getPropertyValue?.("--fill") !== value) node.style.setProperty("--fill", value);
   }
 
   // ---------------------------------------------------------------- mixer
@@ -5374,16 +5409,16 @@
     });
     on("mediaInput", "change", () => patchConfig({ media: $("mediaInput").value.trim() }));
     on("reactionSelect", "change", () => patchConfig({ react: $("reactionSelect").value }));
-    on("strength", "input", () => { $("strengthOut").textContent = $("strength").value; });
+    on("strength", "input", () => { $("strengthOut").textContent = $("strength").value; setFill($("strength"), Number($("strength").value) || 0); });
     on("strength", "change", () => patchConfig({ react_amount: Number($("strength").value) / 100 }));
     on("autoLux", "click", () => patchConfig({ auto_lux: !config().auto_lux }));
     on("colorMode", "change", () => patchConfig({ react_color_mode: $("colorMode").value }));
     on("whiteLeds", "click", () => patchConfig({ white_leds: !config().white_leds }));
     on("sampling", "change", () => patchConfig({ sampling: $("sampling").value }));
     on("styleSelect", "change", () => patchConfig({ style: $("styleSelect").value }));
-    on("brightness", "input", () => { $("brightnessVal").textContent = $("brightness").value; setAttr($("brightness"), "aria-valuetext", `${$("brightness").value}%`); });
+    on("brightness", "input", () => { $("brightnessVal").textContent = $("brightness").value; setAttr($("brightness"), "aria-valuetext", `${$("brightness").value}%`); setFill($("brightness"), Number($("brightness").value) || 0); });
     on("brightness", "change", () => patchConfig({ brightness: Number($("brightness").value) }));
-    on("vibrance", "input", () => { $("vibranceVal").textContent = `${(Number($("vibrance").value) / 10).toFixed(1)}×`; setAttr($("vibrance"), "aria-valuetext", `${(Number($("vibrance").value) / 10).toFixed(1)}×`); });
+    on("vibrance", "input", () => { $("vibranceVal").textContent = `${(Number($("vibrance").value) / 10).toFixed(1)}×`; setAttr($("vibrance"), "aria-valuetext", `${(Number($("vibrance").value) / 10).toFixed(1)}×`); setFill($("vibrance"), ((Number($("vibrance").value) || 10) - 10) * (100 / 30)); });
     on("vibrance", "change", () => patchConfig({ vibrance: Number($("vibrance").value) / 10 }));
     on("dryRun", "click", () => patchConfig({ dry_run: !config().dry_run }));
   }
@@ -5428,6 +5463,7 @@
     on("groupBusGain", "input", () => {
       setText($("groupBusGainOut"), $("groupBusGain").value);
       setAttr($("groupBusGain"), "aria-valuetext", `${$("groupBusGain").value}%`);
+      setFill($("groupBusGain"), (Number($("groupBusGain").value) || 0) / 2);
     });
     on("groupBusGain", "change", () => {
       const target = group();
@@ -5439,6 +5475,11 @@
       const value = Math.round(Number($("groupBusTint").value) || 0);
       setText($("groupBusTintOut"), `${value > 0 ? "+" : ""}${value}°`);
       setAttr($("groupBusTint"), "aria-valuetext", `${value > 0 ? "+" : ""}${value}°`);
+      setFill($("groupBusTint"), ((value + 180) / 360) * 100);
+    });
+    on("groupBusPower", "click", () => {
+      const target = group();
+      if (target) setGroupPower(target.name, !groupUi(target.name).on);
     });
     on("groupBusTint", "change", () => {
       const target = group();
@@ -6238,25 +6279,14 @@
     chainJumpTimer = window.setTimeout(() => { chainJumpTimer = null; }, 800);
   }
 
-  function scrollChain(direction) {
-    let base = chainActive;
-    if (base === null || base === undefined) {
-      base = chainDevices().findIndex(
-        (id) => document.querySelector(`#chainJump [data-chain-jump="${id}"]`)?.getAttribute("aria-current") === "true",
-      );
-    }
-    if (base === null || base === undefined || base < 0) base = 1;
-    jumpDevice((((base + direction) % 6) + 6) % 6);
-  }
-
   function syncChainArrows() {
     const center = $("devicesCenter");
     let active = chainActive;
     if ((active === null || active === undefined) && center) {
       // The module at the top of the centre scroller is the current one;
-      // the EQ hero is the default landing module.
+      // Source is the default landing terrace.
       const top = center.scrollTop + 24;
-      active = 1;
+      active = 0;
       chainDevices().forEach((id, index) => {
         const device = document.getElementById(id);
         if (device && device.offsetTop <= top) active = index;
@@ -6273,8 +6303,6 @@
     document.querySelectorAll(".dev-title").forEach((title) => {
       title.tabIndex = -1;
     });
-    on("chainPrev", "click", () => scrollChain(-1));
-    on("chainNext", "click", () => scrollChain(1));
     on("chainJump", "click", (event) => {
       const button = event.target.closest("[data-chain-jump]");
       if (button) jumpDevice(chainDevices().indexOf(button.dataset.chainJump));
