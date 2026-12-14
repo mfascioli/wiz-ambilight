@@ -205,6 +205,7 @@
 
   <section class="view" id="view-devices" role="tabpanel" aria-labelledby="tab-devices" tabindex="0" hidden>
   <div class="devices-layout">
+  <h2 class="studio-sentence" id="studioSentence">The whole room shares one EQ plan.</h2>
   <nav class="studio-index" aria-label="Studio chapters">
       <div class="chain-jump" id="chainJump" role="group" aria-label="Jump to device">
         <button type="button" data-chain-jump="sourceDevice" title="Source (Alt+0)"><b>00</b><span>SOURCE</span></button>
@@ -299,6 +300,12 @@
     <div class="flow-arrow" aria-hidden="true">▼</div>
 
     <article class="device eq-device" id="eqDevice">
+      <div class="eq-scopebar" role="group" aria-label="EQ scope">
+        <button type="button" id="eqScopeGlobal" class="ghost on" aria-pressed="true">GLOBAL</button>
+        <button type="button" id="eqScopeGroup" class="ghost" aria-pressed="false" disabled>GROUP</button>
+        <span class="eq-scope-state" id="eqScopeState">GLOBAL</span>
+      </div>
+      <p class="eq-scope-consequence" id="eqScopeConsequence">Editing the shared band plan — every group follows.</p>
       <header class="dev-head">
         <button class="power on" id="eqPower" aria-pressed="true" title="EQ enabled" aria-label="EQ enabled"><i></i></button>
         <span class="dev-index">01</span>
@@ -307,11 +314,6 @@
         <span class="dev-scope audio">AUDIO ONLY</span>
         <span class="bypass-tag">BYPASSED</span>
         <div class="dev-tools">
-          <span class="eq-scope" role="group" aria-label="EQ scope">
-            <button type="button" id="eqScopeGlobal" class="ghost on" aria-pressed="true">GLOBAL</button>
-            <button type="button" id="eqScopeGroup" class="ghost" aria-pressed="false" disabled>GROUP</button>
-          </span>
-          <span class="dev-scope" id="eqScopeState">GLOBAL</span>
           <button class="ghost edit-global" data-edit-global="1" title="Open the global source settings">edit global</button>
           <span class="tool">Bands
             <button class="ghost" data-count="2" title="2 bands" aria-label="Use 2 bands">2</button>

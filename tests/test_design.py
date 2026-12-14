@@ -373,10 +373,15 @@ class ShellTests(unittest.TestCase):
         self.assertIn(".shp-knobs { display: flex; flex-direction: column; justify-content: space-evenly;", CSS)
         # Dynamics preset/auto selects keep a 32px target in their scope.
         self.assertIn(".comp-tools select {\n  height: 32px; min-height: 32px;", CSS)
-        # Index pills are 44px targets and the jump pin survives the
-        # smooth scroll it starts, so aria-current lands correctly.
+        # T4: the path nodes are 56px targets across the full bar width,
+        # and the jump pin survives the smooth scroll it starts, so
+        # aria-current lands correctly.
         jump_rule = CSS[CSS.index(".chain-jump button {"):CSS.index(".chain-jump button b")]
-        self.assertIn("min-height: 44px;", jump_rule)
+        self.assertIn("min-height: 56px;", jump_rule)
+        self.assertIn('id="studioSentence"', HTML)
+        self.assertIn('class="eq-scopebar"', HTML)
+        self.assertIn('id="eqScopeConsequence"', HTML)
+        self.assertNotIn('class="eq-scope"', HTML)
         self.assertIn("let chainJumpTimer = null;", JS)
         self.assertIn("if (chainJumpTimer) {", JS)
         self.assertIn('center.addEventListener("wheel", clearJumpPin', JS)
@@ -1110,9 +1115,12 @@ class EqTests(unittest.TestCase):
             with self.subTest(count=count):
                 self.assertIn(f'data-count="{count}"', HTML)
         self.assertEqual(HTML.count('data-eqknob="'), 3)
-        eq_main = CSS[CSS.index(".eq-main {"):CSS.index(".eq-controls {")]
-        self.assertIn("grid-template-columns: 56px minmax(0, 1fr) 104px", eq_main)
-        self.assertNotIn("42px", eq_main)
+        # T4: the EQ terrace flows — graph full width, knobs/global below,
+        # no side rails and no fixed-height box clipping the graph.
+        eq_main = CSS[CSS.index(".eq-device .eq-main {"):CSS.index(".eq-controls {")]
+        self.assertIn('grid-template-areas: "graph graph graph" "knobs knobs global"', eq_main)
+        self.assertNotIn("72px minmax(0, 1fr) 150px", eq_main)
+        self.assertNotIn("height: 360px", eq_main)
         controls = CSS[CSS.index(".eq-controls {"):CSS.index(".eq-knob {")]
         self.assertIn("padding: 2px 1px", controls)
         knob = CSS[CSS.index(".eq-knob {"):CSS.index(".eq-knob:focus-visible")]
@@ -4150,7 +4158,7 @@ class ResponsiveTests(unittest.TestCase):
         block = CSS[CSS.index("@media (max-width: 720px)"):]
         self.assertIn(".devices { display: flex;", block)
         self.assertIn(".devices-center .device { flex: none; height: auto; margin: 0; }", block)
-        self.assertIn(".eq-device .eq-main { grid-template-columns: 56px minmax(0, 1fr) 104px; height: 300px; }", block)
+        self.assertIn('.eq-device .eq-main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "graph" "knobs" "global"; height: auto; }', block)
         self.assertIn(".gb-grid { grid-template-columns: minmax(0, 1fr); }", block)
         self.assertIn(".channel { flex: 0 0 96px; width: 96px; min-width: 0; }", block)
         self.assertNotIn(".inspector { display: block; }", block)

@@ -254,13 +254,15 @@ counts. Scene launches respect the same mute/solo/dim gating as direct control.
 The chain fills the **Devices** view as a waterfall: six full-width terraces
 in signal order — **00 Source → 01 EQ → 02 Dynamics → 03 Mapper → 04 Group
 bus → 05 Color shaper** — separated by flow arrows, inside one vertical
-scroller. Above the scroller, a sticky chapter index of numbered pills
-(`00–05`) jumps to each terrace (`scrollIntoView`, instant under
-`prefers-reduced-motion`, and `Alt+0`–`Alt+5`); the active pill carries
-`aria-current` and follows the terrace at the top of the scroller. This
-index is the old vertical rail's functional equivalent — same jump targets,
-same pin-then-derive active state, same shortcuts — minus the prev/next
-chevrons, which the pills make redundant. **01 EQ** and **02 Dynamics** have
+scroller. Above the scroller, a sentence derived from the EQ scope
+(«The whole room shares one EQ plan.» / «`<group>` has its own EQ plan.»)
+heads a sticky path of six large numbered nodes (`00–05`) that jump to each
+terrace (`scrollIntoView`, instant under `prefers-reduced-motion`, and
+`Alt+0`–`Alt+5`); the active node carries `aria-current` and follows the
+terrace at the top of the scroller. This path is the old vertical rail's
+functional equivalent — same jump targets, same pin-then-derive active
+state, same shortcuts — minus the prev/next chevrons, which the nodes make
+redundant. **01 EQ** and **02 Dynamics** have
 individual bypass/power controls; **00 Source**, **03 Mapper** and **05
 Color Shaper** keep their static readouts, and **04 Group bus** power is a
 real switch through the existing group-power setter. The Mapper is
@@ -273,10 +275,11 @@ Fall, Preset and Auto — because those are the parameters the setter exposes;
 the mockup's Ratio/Knee/Makeup knobs do not exist in the motor and are not
 invented here.
 
-**01 · EQ** (parametric, 2–16 bands, default 8). The main body is a three-zone
-grid: a knob rail (`FREQ` / `GAIN` / `Q`), the response canvas with the band
-fader strip under it, and a global rail with **Scale**, **Adapt Q** and
-**Solo**. The header holds the band-count buttons, **Detect active bands** and
+**01 · EQ** (parametric, 2–16 bands, default 8). The terrace body flows:
+the response canvas spans the full width with the band fader strip under
+it, and the `FREQ` / `GAIN` / `Q` knobs and the **Scale** / **A/B** /
+**Adapt Q** / **Solo** blocks sit in a row beneath — no side rails. The
+header holds the band-count buttons, **Detect active bands** and
 an assignment summary. Each band node carries its number; the selected band is
 amber and its shape, slope, frequency, Q, gain and lamp sit in a compact
 **BAND** readout directly under the header.
@@ -314,7 +317,12 @@ Low cut is the `highpass` shape and high cut is the `lowpass` shape; the ids and
 the CLI stay backward compatible, only the labels changed.
 
 The module is **scope-aware** (Stage 6.2c), following the Dynamics
-pattern. The header carries a `GLOBAL | GROUP` selector. GLOBAL edits
+pattern. A full-width scope bar at the terrace's top edge replaces the old
+header segmented pill (declared): the active segment is filled amber, the
+other outlined, and a consequence phrase under the bar states what the
+choice affects («Editing the shared band plan — every group follows.» /
+«`<group>` band gains + scale only — the shared plan stays untouched.»),
+through the same `setEqScope` setter. GLOBAL edits
 the shared band plan above. With a group selected, GROUP edits only
 that group's sparse gain overrides and EQ scale (`groups[name].eq`
 in the mix bus): the first edit materializes the object seeded with

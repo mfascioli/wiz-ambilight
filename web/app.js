@@ -3707,11 +3707,19 @@
       setAttr(groupButton, "aria-pressed", String(groupMode));
       const groupTitle = name ? `Group ${name} — gains and scale only` : "Select a group first";
       if (groupButton.title !== groupTitle) groupButton.title = groupTitle;
+      setText(groupButton, name ? `GROUP · ${name}` : "GROUP");
     }
     const label = $("eqScopeState");
     if (label) {
       setText(label, groupMode ? `GROUP · GAINS + SCALE` : "GLOBAL");
     }
+    // T4: the consequence phrase under the scope bar and the window
+    // sentence both derive from the same scope state (directed writes).
+    setText(
+      $("eqScopeConsequence"),
+      groupMode ? `${name} band gains + scale only — the shared plan stays untouched.` : "Editing the shared band plan — every group follows.",
+    );
+    setText($("studioSentence"), groupMode ? `${name} has its own EQ plan.` : "The whole room shares one EQ plan.");
     $("eqDevice")?.classList.toggle("group-scope", groupMode);
     // Global-only controls stay disabled in GROUP; the scale slider
     // and the gain knob remain enabled (6.2c.4).

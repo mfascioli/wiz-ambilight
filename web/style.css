@@ -979,6 +979,12 @@ input[type="range"].slider.now-level-slider::-moz-range-thumb { width: 24px; hei
   flex: 1; min-height: 0; min-width: 0;
   display: flex; flex-direction: column;
 }
+/* T4: the window sentence derives from the EQ scope (syncEqScopeUi). */
+.studio-sentence {
+  margin: 0; padding: var(--space-1) var(--space-2) var(--space-1);
+  font: 800 clamp(22px, 2vw, 30px)/1.12 var(--ui); letter-spacing: -.02em; color: var(--text);
+  text-wrap: balance; flex: 0 0 auto;
+}
 .chain {
   display: flex; flex-direction: column;
   min-height: 0; min-width: 0;
@@ -996,27 +1002,30 @@ input[type="range"].slider.now-level-slider::-moz-range-thumb { width: 24px; hei
   scrollbar-width: none;
 }
 .studio-index::-webkit-scrollbar { display: none; }
-.chain-jump { display: flex; gap: 4px; min-width: 0; flex: 0 0 auto; }
+/* T4 path-jump chain: six large numbered nodes across the top bar. */
+.chain-jump { display: flex; gap: 4px; min-width: 0; flex: 1 1 auto; }
 .chain-jump button {
+  flex: 1 1 0;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  min-height: 44px;
-  padding: 6px 16px;
+  min-height: 56px;
+  padding: 8px 14px;
   border: 1px solid transparent;
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
-  font: 600 12px/1 var(--ui);
+  font: 700 13px/1 var(--ui);
   letter-spacing: .06em;
   white-space: nowrap;
 }
-.chain-jump button b { color: var(--teal); font-weight: 700; font-size: 12px; font-variant-numeric: tabular-nums; }
+.chain-jump button b { color: var(--teal); font-weight: 800; font-size: 16px; font-variant-numeric: tabular-nums; }
 .chain-jump button:hover { border-color: var(--line-2); color: var(--text); }
 .chain-jump button.active,
-.chain-jump button[aria-current="true"] { border-color: rgba(255,255,255,.35); background: rgba(255,255,255,.12); color: var(--text); }
+.chain-jump button[aria-current="true"] { border-color: var(--amber); background: var(--amber); color: #171106; }
 .chain-jump button.active b,
-.chain-jump button[aria-current="true"] b { color: var(--amber); }
+.chain-jump button[aria-current="true"] b { color: #171106; }
 .studio-index-hint {
   margin-left: auto; flex: 0 0 auto;
   font: 6.5px/1 var(--mono); color: var(--dim); letter-spacing: .12em; white-space: nowrap;
@@ -1040,18 +1049,37 @@ input[type="range"].slider.now-level-slider::-moz-range-thumb { width: 24px; hei
 }
 .devices-center .device > .dev-body { flex: none; overflow: visible; }
 .devices-center .dev-head { min-height: 40px; padding: 8px 16px; row-gap: 6px; column-gap: 8px; }
-.devices-center .dev-title { font-size: 14px; }
+.devices-center .dev-title { font-size: 17px; }
 .devices-center .dev-index { font-size: 10px; padding: 4px 8px; }
 .flow-arrow {
   flex: 0 0 auto;
   text-align: center;
   color: var(--amber);
-  font-weight: 900; font-size: 13px; letter-spacing: .14em;
-  padding: var(--space-1) 0;
+  font-weight: 900; font-size: 16px; letter-spacing: .14em;
+  padding: var(--space-2) 0;
 }
 /* Terrace bodies with a definite graph height (canvas needs a box);
    everything else flows at natural height. */
-.eq-device .eq-main { height: 360px; grid-template-columns: 72px minmax(0, 1fr) 150px; }
+/* T4: the EQ terrace drops its side rails — the graph spans the full
+   width, knobs and the scale/A-B/options blocks flow below it. */
+.eq-device .eq-main { height: auto; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-areas: "graph graph graph" "knobs knobs global"; }
+.eq-device .eq-right { grid-area: graph; }
+.eq-device .eq-graph { height: 280px; }
+.eq-device .eq-controls { grid-area: knobs; grid-template-rows: none; grid-template-columns: repeat(3, minmax(0, 1fr)); border-right: 0; border-top: 1px solid var(--line); }
+.eq-device .eq-global { grid-area: global; border-left: 1px solid var(--line); border-top: 1px solid var(--line); overflow: visible; }
+/* T4 scope bar: full-width at the EQ terrace top edge, replacing the
+   header segmented pill. Active segment filled amber, inactive outlined. */
+.eq-scopebar { display: flex; gap: var(--space-1); padding: var(--space-2) var(--space-2) 0; align-items: stretch; }
+.eq-scopebar button {
+  flex: 1 1 0; min-height: 52px;
+  border-radius: var(--radius-pill); border: 1px solid var(--line-2);
+  background: transparent; color: var(--muted);
+  font: 800 15px/1 var(--ui); letter-spacing: .04em; white-space: nowrap;
+}
+.eq-scopebar button.on { background: var(--amber); border-color: var(--amber); color: #171106; }
+.eq-scopebar button:disabled { opacity: .45; }
+.eq-scope-state { align-self: center; font: 700 11px/1 var(--mono); color: var(--dim); letter-spacing: .08em; white-space: nowrap; }
+.eq-scope-consequence { margin: 0; padding: var(--space-1) var(--space-2) 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
 .eq-device .eq-knob .dial { width: 40px; height: 40px; }
 .eq-device .eq-knob .needle { top: 6px; height: 16px; transform-origin: 50% 14px; }
 .comp-device .comp-main { height: 300px; grid-template-columns: minmax(0, 1fr) 320px; }
@@ -1718,7 +1746,9 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
   /* S4 terraces stack in signal order at every width; only their inner
      grids collapse. The centre scroller owns the vertical scroll. */
   .devices-center .device { flex: none; height: auto; margin: 0; }
-  .eq-device .eq-main { grid-template-columns: 56px minmax(0, 1fr) 104px; height: 300px; }
+  .eq-device .eq-main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "graph" "knobs" "global"; height: auto; }
+  .eq-device .eq-graph { height: 220px; }
+  .eq-device .eq-global { border-left: 0; }
   .comp-device .comp-main { grid-template-columns: minmax(0, 1fr); height: auto; }
   .comp-main .scope-body { height: 180px; flex: none; }
   .eq-bands { overflow-x: auto; scrollbar-width: none; }
