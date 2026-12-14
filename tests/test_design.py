@@ -171,7 +171,7 @@ class ShellTests(unittest.TestCase):
                 self.assertIn(f'id="view-{view}" role="tabpanel" aria-labelledby="tab-{view}" tabindex="0" hidden', HTML)
         self.assertNotIn('id="view-now" role="tabpanel" aria-labelledby="tab-now" tabindex="0" hidden', HTML)
         # Now summary sections and their real controls.
-        for node in ("nowState", "nowHeroSub", "nowScene", "nowHero", "nowHeroChipText", "nowHeroRate", "nowPlayPause", "nowStop", "nowOnline", "nowRooms", "nowRoomsCount", "nowScenes", "nowScenesNote", "nowBrightness", "nowVibrance", "nowLightFoot", "nowEqCanvas", "nowEqGlobal", "nowEqGroup", "nowEqNote", "nowChain", "nowMixer", "roomsStageTitle", "modeSelect", "reactionSelect"):
+        for node in ("nowState", "nowHeroSub", "nowScene", "nowHero", "nowHeroChipText", "nowHeroRate", "nowPlayPause", "nowStop", "nowOnline", "nowRooms", "nowRoomsCount", "nowScenes", "nowScenesNote", "nowBrightness", "nowVibrance", "nowLightFoot", "nowEqCurve", "nowEqScope", "nowEqScopeWord", "nowEqNote", "nowChain", "nowMixer", "roomsStageTitle", "modeSelect", "reactionSelect"):
             with self.subTest(node=node):
                 self.assertIn(f'id="{node}"', HTML)
         for function in ("openShellTab", "bindShellTabs", "setEqScope", "renderNow", "renderNowRooms", "renderNowScenes", "renderNowEq", "drawNowEqCurve", "renderNowChain", "renderNowMixer", "renderStageSummary"):
@@ -183,6 +183,20 @@ class ShellTests(unittest.TestCase):
         self.assertIn("stopClips(stop.dataset.nowSceneStop)", JS)
         self.assertIn('patchConfig({ brightness: Number($("nowBrightness").value) })', JS)
         self.assertIn('patchConfig({ vibrance: Number($("nowVibrance").value) / 10 })', JS)
+        # S1 Living Field: the Light Levels bank writes through the same
+        # group-trim wiring as Rooms/Mixer; scene words derive through
+        # deriveSceneCardState; EQ scope is a readout, not a selector.
+        now_rooms = JS[JS.index("function renderNowRooms"):JS.index("function renderNowScenes")]
+        self.assertIn('data-group-dim="${esc(g.name)}"', now_rooms)
+        self.assertIn('data-group-val="${esc(g.name)}"', now_rooms)
+        now_scenes = JS[JS.index("function renderNowScenes"):JS.index("function renderNowSliders")]
+        self.assertIn("deriveSceneCardState(scene, states, trackPlayingFor(scene))", now_scenes)
+        self.assertNotIn('id="nowEqGlobal"', HTML)
+        self.assertNotIn('id="nowEqGroup"', HTML)
+        self.assertIn('id="nowEqScope" class="now-eqscope" data-now-goto="devices"', HTML)
+        self.assertIn("--radius-field", TOKENS)
+        self.assertIn("--radius-tile", TOKENS)
+        self.assertIn("--space-2", TOKENS)
         self.assertIn(".shell-tabs", CSS)
         self.assertIn(".view[hidden]", CSS)
         self.assertIn("-apple-system", TOKENS["--ui"])

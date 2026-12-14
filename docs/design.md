@@ -35,7 +35,8 @@ the shipped shell, this file wins.
 | App | `#08080A` | the outer frame |
 | Panel | `rgba(255,255,255,.065)` / `.10` | frost fills over the page (no backdrop blur in production) |
 | Well | `rgba(255,255,255,.08)` | canvas wells, inputs, the browser list |
-| Radius | `24px` cards · `12px` panels · `999px` pills/segmented | graded radii from the Apple mockup; hero `32px` |
+| Radius | `24px` cards · `32px` hero field · `16px` nested tiles · `12px` panels · `999px` pills/segmented | graded radii from the Apple mockup; hero `32px` |
+| Glow | one subtle amber radial, inside the Now hero field only | chrome stays plain graphite `#08080A`; colour lives in the scene field, never as chrome decoration |
 | Focus | `#64D2FF`, 3px | focus ring; double ring (dark + light) over the hero gradient |
 
 Type is **Inter Variable** (100–900, served from `web/fonts/` under the SIL
@@ -111,21 +112,27 @@ closes the panel and stops the sync it started.
 
 ### Now
 
-**Now** is a summary over real state, not a second control surface. The
-hero reads the running state, the active reaction and any playing scene
-hold (`clipName()` over the mix bus); the Source and Reaction selects that
-used to sit in the transport live here beside it. **Rooms** lists the
-real groups with bulb counts, levels and on/mute/solo words, and
-selecting one drives the same `setSelectedGroup` funnel as the browser.
-**Scenes** offers the library's real scenes with per-group Play
-(`applyScene(name, "group:…")`) and release (`stopClips`) buttons, the
-same setters the session board uses. **Brightness** and **Vibrance**
-sliders write the same `patchConfig` fields as the Source module's
-sliders and sync back from the snapshot in both directions without
-stepping on the focused slider. The device strip (00–05 with scope,
-power and selection words) and the mixer strip (group levels) are doors:
-they switch to the **Devices** / **Mixer** tabs and invent no controls
-of their own. Anything in a mockup with no real field behind it stays
+**Now** is the room's light field over real state. A dark remote floats
+left inside the hero field — a sentence title derived only from real
+holds (``Movie night` is playing in Walls.`, or the bare `Stopped` /
+`Sync is running.`), the Source and Reaction selects that used to sit in
+the transport, the one primary Play and a ghost Stop — with the real
+scenes as tiles to its right, their state in words (Playing / Partial /
+Not playing) derived by `deriveSceneCardState`. At the foot of the field,
+the **Light levels** bank gives each real group a filled amber slider
+writing the same `data-group-dim` / `setGroupDim` trim as the Rooms
+detail and the Mixer fader; selecting a group name drives the same
+`setSelectedGroup` funnel as the browser. Below the field, the EQ summary
+draws the real curve as an SVG with numbered nodes and the selected band
+highlighted, its scope shown as a readout word (Global or the group) that
+opens Devices — scope itself is set in the EQ device, never duplicated
+here — and the shaping-chain card restates `00 Source → 05 Color Shaper`
+with the real state in words. **Brightness** and **Vibrance** sliders
+write the same `patchConfig` fields as the Source module's sliders and
+sync back from the snapshot in both directions without stepping on the
+focused slider, and the mixer strip stays a door to the **Mixer** tab.
+The topbar transport is ghost-quiet (44px targets kept): Now's Play is
+the only primary. Anything in a mockup with no real field behind it stays
 out of the summary rather than faking a control.
 
 ### Browser

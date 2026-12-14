@@ -45,64 +45,57 @@
   <main class="views">
   <section class="view now-view" id="view-now" role="tabpanel" aria-labelledby="tab-now" tabindex="0">
     <div class="now-scroll">
-      <div class="now-main">
-        <div class="now-left">
-          <div class="now-hero" id="nowHero">
+      <div class="now-hero" id="nowHero">
+        <div class="now-field-grid">
+          <div class="now-remote">
             <div class="now-hero-top">
               <span class="now-hero-chip"><i class="live-dot"></i><span id="nowHeroChipText">Stopped</span></span>
               <span class="now-hero-chip" id="nowHeroRate">—</span>
             </div>
-            <div class="now-hero-mid">
-              <span class="now-state" id="nowState">Stopped</span>
-              <p class="now-scene-now" id="nowScene">No scene playing</p>
-            </div>
+            <h2 class="now-state" id="nowState">Stopped</h2>
+            <p class="now-scene-now" id="nowScene">No scene playing</p>
             <div class="now-hero-source">
-              <label class="tfield"><span class="k">Source</span><select id="modeSelect" aria-label="Source mode"><option value="attach">Attach</option><option value="launch">Launch</option></select></label>
+              <label class="tfield"><span class="k">Source mode</span><select id="modeSelect" aria-label="Source mode"><option value="attach">Attach</option><option value="launch">Launch</option></select></label>
               <label class="tfield"><span class="k">Reaction</span><select id="reactionSelect" aria-label="Reaction"></select></label>
             </div>
             <div class="now-playrow">
               <button type="button" id="nowPlayPause" class="now-play" aria-label="Play sync" aria-pressed="false">▶</button>
-              <button type="button" id="nowStop" class="now-stop" aria-label="Stop sync" title="Stop sync">■</button>
+              <button type="button" id="nowStop" class="now-stop" aria-label="Stop sync" title="Stop sync">■ Stop</button>
               <div class="now-playrow-labels">
                 <b id="nowHeroSub" aria-live="polite">Sync is stopped</b>
                 <span id="nowOnline">—</span>
               </div>
             </div>
           </div>
-          <div class="now-scenes-block">
-            <div class="now-scenes-head"><h2 class="now-h2">Scenes</h2><span id="nowScenesNote">saved looks</span></div>
+          <div class="now-field-scenes">
+            <div class="now-scenes-head"><h2 class="now-h2 now-field-h2">Scenes</h2><span id="nowScenesNote">saved looks</span></div>
             <div id="nowScenes" class="now-scenes"></div>
           </div>
         </div>
-        <div class="now-right">
-          <section class="now-card now-light">
-            <header><h2 class="now-h2">Light right now</h2><span class="sub">Master</span></header>
-            <label class="now-slider"><span>Brightness</span><input class="slider" type="range" id="nowBrightness" min="0" max="100" step="1" value="100" aria-label="Brightness"><b id="nowBrightnessVal">100</b></label>
-            <label class="now-slider"><span>Vibrance</span><input class="slider" type="range" id="nowVibrance" min="1" max="40" step="1" value="10" aria-label="Vibrance"><b id="nowVibranceVal">1.0×</b></label>
-            <p class="now-light-foot" id="nowLightFoot">—</p>
-          </section>
-          <section class="now-card now-rooms-card">
-            <header><h2 class="now-h2">Rooms</h2><span class="sub" id="nowRoomsCount">—</span></header>
-            <div id="nowRooms" class="now-room-grid"></div>
-          </section>
+        <div class="now-levels">
+          <div class="now-levels-head"><h2 class="now-h2 now-field-h2">Light levels</h2><span id="nowRoomsCount">—</span></div>
+          <div id="nowRooms" class="now-level-grid"></div>
         </div>
       </div>
-      <div class="now-adv">
-        <section class="now-card now-adv-card">
+      <div class="now-below">
+        <section class="now-card now-below-card">
           <header><h2 class="now-h2">EQ · Audio reaction</h2>
-            <span class="now-eqseg" role="group" aria-label="EQ scope">
-              <button type="button" id="nowEqGlobal" aria-pressed="true">Global</button>
-              <button type="button" id="nowEqGroup" aria-pressed="false">Group</button>
-            </span>
+            <button type="button" id="nowEqScope" class="now-eqscope" data-now-goto="devices" aria-label="EQ scope Global. Open Devices."><span>Scope</span><b id="nowEqScopeWord">Global</b></button>
           </header>
-          <canvas id="nowEqCanvas" width="560" height="58" aria-hidden="true"></canvas>
+          <div id="nowEqCurve" class="now-eq-curve" role="img" aria-label="EQ summary"></div>
           <p class="now-note" id="nowEqNote">—</p>
         </section>
-        <section class="now-card now-adv-card">
+        <section class="now-card now-below-card">
           <header><h2 class="now-h2">Shaping chain</h2><button type="button" class="now-open" data-now-goto="devices">Open devices ›</button></header>
           <div id="nowChain" class="now-chain"></div>
         </section>
-        <section class="now-card now-adv-card">
+        <section class="now-card now-below-card">
+          <header><h2 class="now-h2">Light right now</h2></header>
+          <label class="now-slider"><span>Brightness</span><input class="slider" type="range" id="nowBrightness" min="0" max="100" step="1" value="100" aria-label="Brightness"><b id="nowBrightnessVal">100</b></label>
+          <label class="now-slider"><span>Vibrance</span><input class="slider" type="range" id="nowVibrance" min="1" max="40" step="1" value="10" aria-label="Vibrance"><b id="nowVibranceVal">1.0×</b></label>
+          <p class="now-light-foot" id="nowLightFoot">—</p>
+        </section>
+        <section class="now-card now-below-card">
           <header><h2 class="now-h2">Mixer</h2><button type="button" class="now-open" data-now-goto="mixer">Open mixer ›</button></header>
           <div id="nowMixer" class="now-mixer"></div>
         </section>

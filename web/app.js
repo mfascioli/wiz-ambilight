@@ -1620,8 +1620,8 @@
     });
     on("nowPlayPause", "click", () => (state.snapshot?.session?.running ? $("stopBtn") : $("playBtn"))?.click());
     on("nowStop", "click", () => $("stopBtn")?.click());
-    on("nowEqGlobal", "click", () => setEqScope("global"));
-    on("nowEqGroup", "click", () => setEqScope("group"));
+    // S1: EQ scope in Now is a readout that opens Devices (data-now-goto);
+    // the scope switch itself stays in the EQ device, never duplicated here.
     on("nowBrightness", "input", () => {
       setText($("nowBrightnessVal"), $("nowBrightness").value);
       setAttr($("nowBrightness"), "aria-valuetext", `${$("nowBrightness").value}%`);
@@ -1747,16 +1747,40 @@
     }
     setText($("nowHeroChipText"), !running ? "Stopped" : names.length ? "Now playing · Scene" : "Now playing");
     setText($("nowHeroRate"), `${reaction?.audio ? "Audio" : "Video"} · ${cfg.mode || "attach"}`);
-    setText($("nowState"), running ? (names.length ? names[0] : reaction ? reaction.label : "Live") : "Stopped");
+    // S1 sentence title, derived only from real holds: a scene name is
+    // "playing" only while sync runs and a group fully holds it.
+    const leadStates = names.length === 1 ? groups().map((g) => [g.name, groupClipState(g, { name: names[0] })]) : [];
+    const inGroups = leadStates.filter(([, s]) => s === "all").map(([n]) => n);
+    const partialGroups = leadStates.filter(([, s]) => s === "some").map(([n]) => n);
+    setText(
+      $("nowState"),
+      !running
+        ? names.length
+          ? `${names.join(", ")} loaded — sync stopped.`
+          : "Stopped"
+        : names.length === 1
+          ? inGroups.length
+            ? `${names[0]} is playing in ${inGroups.join(", ")}.`
+            : partialGroups.length
+              ? `${names[0]} is playing in part of the room.`
+              : `${names[0]} is playing.`
+          : names.length > 1
+            ? `${names.join(", ")} are playing.`
+            : "Sync is running.",
+    );
     setText(
       $("nowScene"),
       !names.length
         ? running
           ? "Live reaction — no scene hold"
           : "No scene playing"
-        : names.length === 1
-          ? `“${names[0]}” ${running ? "playing" : "loaded — sync stopped"}`
-          : `${names.join(", ")} ${running ? "playing" : "loaded — sync stopped"}`,
+        : running
+          ? partialGroups.length
+            ? `Partial in ${partialGroups.join(", ")}`
+            : inGroups.length
+              ? `Playing in ${inGroups.join(", ")}`
+              : "Playing"
+          : "Loaded — sync stopped",
     );
     const playPause = $("nowPlayPause");
     if (playPause) {
@@ -1777,31 +1801,30 @@
     renderNowMixer();
   }
 
+  // S1 Light Levels bank: one card per real group at the foot of the field.
+  // The slider is the existing group-trim control — data-group-dim /
+  // data-group-val, previewed on input and committed by setGroupDim on
+  // change (the same wiring as the Rooms detail trim and the browser
+  // group rows) — so a level written here is the same value everywhere.
   function renderNowRooms() {
     const host = $("nowRooms");
     if (!host) return;
     const list = groups();
     setText($("nowRoomsCount"), `${list.length} groups · ${list.reduce((n, g) => n + g.ips.length, 0)} bulbs`);
     const anySolo = list.some((g) => g.solo);
-    const key = JSON.stringify(list.map((g) => [g.name, g.ips, Math.round(g.gain * 100), g.mute, g.solo, anySolo, groupUi(g.name).on, state.selectedGroup === g.name]));
+    const key = JSON.stringify(list.map((g) => [g.name, g.ips, g.dim, g.mute, g.solo, anySolo, groupUi(g.name).on, state.selectedGroup === g.name]));
     if (sameRender(host, key)) return;
     const html = list.length
       ? list.map((g) => {
-          const level = Math.round(g.gain * 100);
           const names = g.ips.map((ip) => lightByIp(ip)?.name || ip).join(" · ");
           const word = g.mute ? "Muted" : g.solo ? "Solo" : groupAudible(g.name) ? "On" : "Off";
-          return `<button type="button" class="now-room${state.selectedGroup === g.name ? " on" : ""}" data-now-group="${esc(g.name)}" aria-pressed="${state.selectedGroup === g.name}" aria-label="${esc(g.name)}, ${level}%, ${word}"><span class="r1"><span class="dot"></span><b>${esc(g.name)}</b><span class="pct">${level}%</span></span><span class="bulbs">${word} · ${esc(names)}</span><span class="bar"><i data-now-roomlevel="${level}"></i></span></button>`;
+          return `<article class="now-level${state.selectedGroup === g.name ? " selected" : ""}"><div class="now-level-head"><button type="button" class="now-level-name" data-now-group="${esc(g.name)}" aria-pressed="${state.selectedGroup === g.name}" aria-label="Select ${esc(g.name)} group">${esc(g.name)}</button><span class="now-level-val"><b data-group-val="${esc(g.name)}">${g.dim}</b>%</span></div><p class="now-level-bulbs" title="${esc(word)} · ${esc(names)}">${word} · ${esc(names)}</p><input class="slider now-level-slider" type="range" min="0" max="100" step="1" value="${g.dim}" data-group-dim="${esc(g.name)}" aria-label="Light level ${esc(g.name)}" aria-valuetext="${g.dim}%"></article>`;
         }).join("")
       : '<div class="empty">No groups yet. Create one in Rooms.</div>';
     if (mountHTML(host, html, key)) {
-      host.querySelectorAll("[data-now-roomlevel]").forEach((fill) => {
-        const room = fill.closest(".now-room");
-        if (!room) return;
-        const pair = nowPairFor(room.dataset.nowGroup, NOW_ROOM_PAIRS);
-        room.style.setProperty("--c1", pair[0]);
-        room.style.setProperty("--c2", pair[1]);
-        const width = `${clamp(Number(fill.dataset.nowRoomlevel) || 0, 0, 200) / 2}%`;
-        if (fill.style.getPropertyValue("--lvl") !== width) fill.style.setProperty("--lvl", width);
+      host.querySelectorAll("[data-group-dim]").forEach((slider) => {
+        const fill = `${slider.value}%`;
+        if (slider.style.getPropertyValue("--fill") !== fill) slider.style.setProperty("--fill", fill);
       });
     }
   }
@@ -1810,22 +1833,20 @@
     const host = $("nowScenes");
     if (!host) return;
     const scenes = sceneEntries();
-    const list = groups();
-    setText($("nowScenesNote"), scenes.length ? `${scenes.length} saved ${scenes.length === 1 ? "look" : "looks"} · tap to play per group` : "saved looks");
-    const key = JSON.stringify([scenes.map((s) => s.name), list.map((g) => [g.name, g.ips, g.ips.map(trackClip)])]);
+    const list = boardGroups();
+    setText($("nowScenesNote"), scenes.length ? `${scenes.length} saved ${scenes.length === 1 ? "look" : "looks"}` : "saved looks");
+    // S1: the word comes from deriveSceneCardState (R3), untouched — the
+    // same derivation the Scenes cards use, over the same group states.
+    const derived = scenes.map((scene) => {
+      const states = list.map((group) => groupClipState(group, scene));
+      return { scene, ...deriveSceneCardState(scene, states, trackPlayingFor(scene)) };
+    });
+    const key = JSON.stringify([scenes.map((s) => s.name), derived.map((d) => [d.word, d.playing])]);
     if (sameRender(host, key)) return;
     const html = scenes.length && list.length
-      ? scenes.map((scene) => {
-          let anyPlaying = false;
-          let anyPartial = false;
-          for (const g of list) {
-            const clipState = groupClipState(g, scene);
-            if (clipState === "all") anyPlaying = true;
-            if (clipState === "some") anyPartial = true;
-          }
-          const stateWord = anyPlaying ? "Playing" : anyPartial ? "Partially playing" : "Not playing";
-          const buttons = `<button type="button" class="now-scene-play${anyPlaying ? " playing" : ""}" data-now-scene-playall="${esc(scene.name)}" aria-label="Play ${esc(scene.name)} everywhere" aria-pressed="${anyPlaying}" title="${esc(scene.name)} → every group">▶ Play</button><button type="button" class="now-scene-stop${anyPlaying || anyPartial ? " on" : ""}" data-now-scene-stopall="${esc(scene.name)}" aria-label="Stop ${esc(scene.name)} everywhere" title="Stop ${esc(scene.name)} everywhere">■ Stop</button>`;
-          return `<article class="now-scene-tile${anyPlaying ? " playing" : ""}"><span class="now-scene-orb" data-scene-orb="${esc(scene.name)}" aria-hidden="true"></span><b>${esc(scene.name)}</b><span class="now-scene-state">${stateWord}</span><div class="now-scene-groups">${buttons}</div></article>`;
+      ? derived.map(({ scene, word, playing }) => {
+          const buttons = `<button type="button" class="now-scene-play" data-now-scene-playall="${esc(scene.name)}" aria-label="Play ${esc(scene.name)} everywhere" aria-pressed="${playing}" title="${esc(scene.name)} → every group">▶ Play</button><button type="button" class="now-scene-stop" data-now-scene-stopall="${esc(scene.name)}" aria-label="Stop ${esc(scene.name)} everywhere" title="Stop ${esc(scene.name)} everywhere">■ Stop</button>`;
+          return `<article class="now-scene-tile${playing ? " playing" : ""}"><span class="now-scene-orb" data-scene-orb="${esc(scene.name)}" aria-hidden="true"></span><span class="now-scene-meta"><b>${esc(scene.name)}</b><span class="now-scene-state">${word}</span></span><span class="now-scene-actions">${buttons}</span></article>`;
         }).join("")
       : `<div class="empty">${scenes.length ? "No groups yet. Create one in Rooms." : "No scenes yet. Capture one in Scenes."}</div>`;
     if (mountHTML(host, html, key)) {
@@ -1859,67 +1880,70 @@
 
   let nowEqCurveSig = "";
 
+  // S1: the EQ summary curve is an SVG with shape — a sampled path from
+  // curveGain over a log axis, numbered nodes, and the selected band
+  // filled amber with a white ring. Rebuilt only when its signature
+  // changes (mountHTML key), never on a poll write.
   function drawNowEqCurve() {
-    const canvas = $("nowEqCanvas");
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const w = canvas.width || 560;
-    const h = canvas.height || 58;
-    const sig = [state.eqScope, state.selectedGroup, state.eq.signature, state.eq.selected, w, h].join("|");
+    const host = $("nowEqCurve");
+    if (!host) return;
+    const bands = eqBands();
+    const sig = JSON.stringify([
+      state.eqScope,
+      state.selectedGroup,
+      state.eq.signature,
+      state.eq.selected,
+      state.eq.scale,
+      state.eq.adaptive,
+      bands.map((band) => [band.freq, band.gain, band.q, band.slope, band.enabled, band.type, band.color]),
+    ]);
     if (sig === nowEqCurveSig) return;
     nowEqCurveSig = sig;
-    ctx.clearRect(0, 0, w, h);
-    const bands = eqBands();
-    if (!bands.length) return;
-    const yFor = (gain) => h - 6 - ((clamp(gain, -18, 18) + 18) / 36) * (h - 14);
-    ctx.beginPath();
-    for (let i = 0; i <= 120; i += 1) {
-      const f = 20 * Math.pow(1000, i / 120);
-      const x = (i / 120) * w;
-      const y = yFor(curveGain(f, bands));
-      if (i) ctx.lineTo(x, y);
-      else ctx.moveTo(x, y);
+    if (!bands.length) {
+      mountHTML(host, '<p class="now-note">No EQ bands in the current plan.</p>', sig);
+      return;
     }
-    ctx.strokeStyle = "#f5f5f7";
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, yFor(0));
-    ctx.lineTo(w, yFor(0));
-    ctx.strokeStyle = "#fcbe11";
-    ctx.lineWidth = 2;
-    ctx.globalAlpha = 0.85;
-    ctx.stroke();
-    ctx.globalAlpha = 1;
-    bands.forEach((band, index) => {
-      const freq = clamp(Number(band.freq) || 20, 20, 20000);
-      const x = (Math.log(freq / 20) / Math.log(1000)) * w;
-      const y = yFor(curveGain(freq, bands));
-      ctx.beginPath();
-      ctx.arc(x, y, index === state.eq.selected ? 6 : 5, 0, Math.PI * 2);
-      ctx.fillStyle = "#0b0b0f";
-      ctx.fill();
-      ctx.strokeStyle = "#f5f5f7";
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
-    });
+    const W = 640;
+    const H = 120;
+    const padX = 16;
+    const padTop = 14;
+    const padBot = 14;
+    const xFor = (freq) => padX + (Math.log(clamp(Number(freq) || 20, 20, 20000) / 20) / Math.log(1000)) * (W - padX * 2);
+    const yFor = (gain) => padTop + ((18 - clamp(gain, -18, 18)) / 36) * (H - padTop - padBot);
+    const points = [];
+    for (let i = 0; i <= 60; i += 1) {
+      const f = 20 * Math.pow(1000, i / 60);
+      points.push(`${xFor(f).toFixed(1)},${yFor(curveGain(f, bands)).toFixed(1)}`);
+    }
+    const nodes = bands
+      .map((band, index) => {
+        const selected = index === state.eq.selected;
+        const off = band.enabled === false;
+        const x = xFor(band.freq).toFixed(1);
+        const y = yFor(curveGain(band.freq, bands));
+        const fill = selected ? "#fcbe11" : off ? "#2b2b30" : "#101013";
+        const stroke = selected ? "#ffffff" : off ? "#98989f" : "rgba(255,255,255,.65)";
+        const ink = selected ? "#171106" : off ? "#a8a8ad" : "#f5f5f7";
+        return `<circle cx="${x}" cy="${y.toFixed(1)}" r="${selected ? 11 : 8}" fill="${fill}" stroke="${stroke}" stroke-width="${selected ? 3 : 2}"/><text x="${x}" y="${(y + 4).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="800" fill="${ink}">${index + 1}</text>`;
+      })
+      .join("");
+    const svg = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true"><line x1="${padX}" x2="${W - padX}" y1="${yFor(0).toFixed(1)}" y2="${yFor(0).toFixed(1)}" stroke="rgba(255,255,255,.35)" stroke-width="1" stroke-dasharray="5 5"/><path d="M ${points.join(" L ")}" fill="none" stroke="#fcbe11" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>${nodes}</svg>`;
+    mountHTML(host, svg, sig);
   }
 
   function renderNowEq() {
-    const globalBtn = $("nowEqGlobal");
-    const groupBtn = $("nowEqGroup");
-    if (globalBtn) setAttr(globalBtn, "aria-pressed", String(state.eqScope !== "group"));
-    if (groupBtn) {
-      setAttr(groupBtn, "aria-pressed", String(state.eqScope === "group"));
-      const groupDisabled = !compGroupName();
-      if (groupBtn.disabled !== groupDisabled) groupBtn.disabled = groupDisabled;
-    }
+    // S1: scope is a readout with a word (GLOBAL or the group), never a
+    // second selector — clicking it opens Devices, where scope is set.
+    const scopeWord = state.eqScope === "group" ? `Group ${state.selectedGroup || "—"}` : "Global";
+    setText($("nowEqScopeWord"), scopeWord);
+    const scopeBtn = $("nowEqScope");
+    if (scopeBtn) setAttr(scopeBtn, "aria-label", `EQ scope ${scopeWord}. Open Devices.`);
     const band = currentBand();
-    const sel = band ? `Band ${state.eq.selected + 1} · ${Math.round(Number(band.freq) || 0)} Hz · ${eqBandGainText(band)}` : "no band";
+    const sel = band ? `Band ${state.eq.selected + 1} · ${Math.round(Number(band.freq) || 0)} Hz · ${eqBandGainText(band)} · ${band.enabled === false ? "Off" : "On"}` : "no band";
+    setAttr($("nowEqCurve"), "aria-label", `EQ summary: ${(state.snapshot?.bands || []).length} bands, ${sel}, scope ${scopeWord}`);
     setText(
       $("nowEqNote"),
-      `${(state.snapshot?.bands || []).length} bands · ${sel} · ${state.eqScope === "group" ? `Group ${state.selectedGroup || "—"}` : "Global"} · Audio only in Video`,
+      `${(state.snapshot?.bands || []).length} bands · ${sel} · ${scopeWord} · Audio only in Video`,
     );
     drawNowEqCurve();
   }
@@ -1941,7 +1965,7 @@
     ].join(" · ");
     const key = JSON.stringify([note, state.selectedGroup, cfg.mode, comp.enabled]);
     if (sameRender(host, key)) return;
-    const html = `<p><b>00 Source → 01 EQ → 02 Dynamics</b><br>03 Mapper → 04 Group bus → 05 Color Shaper</p><p class="now-note">${esc(note)}</p>`;
+    const html = `<p class="now-chain-line"><b>00</b> Source → <b>01</b> EQ → <b>02</b> Dynamics → <b>03</b> Mapper → <b>04</b> Group bus → <b>05</b> Color Shaper</p><p class="now-note">${esc(note)}</p>`;
     mountHTML(host, html, key);
   }
 
@@ -2583,7 +2607,11 @@
     document.querySelectorAll(`[data-group-val="${CSS.escape(name)}"]`).forEach((node) => { node.textContent = String(dim); });
     document.querySelectorAll(`[data-group-dim="${CSS.escape(name)}"]`).forEach((node) => {
       if (node !== document.activeElement) node.value = String(dim);
-      if (node.type === "range") node.setAttribute("aria-valuetext", `${dim}%`);
+      if (node.type === "range") {
+        node.setAttribute("aria-valuetext", `${dim}%`);
+        const fill = `${dim}%`;
+        if (node.style.getPropertyValue("--fill") !== fill) node.style.setProperty("--fill", fill);
+      }
     });
     const fader = document.querySelector(`.channel.group[data-group="${CSS.escape(name)}"] .vf`);
     if (fader) {
@@ -5363,7 +5391,11 @@
       document.querySelectorAll(`[data-group-val="${CSS.escape(name)}"]`).forEach((node) => { node.textContent = String(value); });
       document.querySelectorAll(`[data-group-dim="${CSS.escape(name)}"]`).forEach((node) => {
         if (node !== document.activeElement && node.type === "range") node.value = String(value);
-        if (node.type === "range") node.setAttribute("aria-valuetext", `${value}%`);
+        if (node.type === "range") {
+          node.setAttribute("aria-valuetext", `${value}%`);
+          const fill = `${value}%`;
+          if (node.style.getPropertyValue("--fill") !== fill) node.style.setProperty("--fill", fill);
+        }
       });
       const fader = document.querySelector(`.channel.group[data-group="${CSS.escape(name)}"] .vf`);
       if (fader && fader !== vfDrag) {
