@@ -128,13 +128,15 @@ class TypographyTests(unittest.TestCase):
 
 
 class ShellTests(unittest.TestCase):
-    def test_app_is_a_topbar_tab_views_status_shell(self):
-        # R1: topbar + five tab views + global status bar, full height.
-        self.assertIn("grid-template-rows: auto minmax(0, 1fr) 28px", CSS)
-        self.assertIn("height: 100dvh", CSS)
+    def test_app_is_a_spine_tab_views_shell(self):
+        # T1: left spine index + five tab views, full height, no topbar
+        # or status footer surfaces.
+        app_rule = CSS[CSS.index(".app {"):CSS.index("}", CSS.index(".app {"))]
+        self.assertIn("grid-template-columns: 232px minmax(0, 1fr)", app_rule)
+        self.assertIn("height: 100dvh", app_rule)
         for node in (
-            'class="transport"',
-            'class="shell-tabs"',
+            'class="spine"',
+            'class="shell-tabs spine-tabs"',
             'id="view-now"',
             'id="view-rooms"',
             'id="view-scenes"',
@@ -142,16 +144,23 @@ class ShellTests(unittest.TestCase):
             'id="view-mixer"',
             'class="devices-center"',
             'class="mixer panel"',
-            'class="status"',
+            'id="statusBar"',
         ):
             with self.subTest(node=node):
                 self.assertIn(node, HTML)
-        self.assertLess(HTML.index('class="transport"'), HTML.index('id="view-now"'))
+        self.assertNotIn('class="transport"', HTML)
+        self.assertNotIn('class="status"', HTML)
+        # T1: the orb is the only transport toggle; views reserve its
+        # footprint and the perimeter lights while sync runs.
+        self.assertIn('class="orb" id="playBtn"', HTML)
+        self.assertIn("--orb-reserve", TOKENS)
+        self.assertIn(".app.live { box-shadow: inset 0 0 0 2px var(--amber); }", CSS)
+        self.assertIn("spinePreviewMixer", HTML)
+        self.assertLess(HTML.index('class="spine"'), HTML.index('id="view-now"'))
         self.assertLess(HTML.index('id="view-now"'), HTML.index('id="browser"'))
         self.assertLess(HTML.index('id="browser"'), HTML.index('id="view-scenes"'))
         self.assertLess(HTML.index('id="view-scenes"'), HTML.index('class="devices-center"'))
         self.assertLess(HTML.index('class="devices-center"'), HTML.index('class="mixer panel"'))
-        self.assertLess(HTML.index('class="mixer panel"'), HTML.index('class="status"'))
 
     def test_shell_tabs_and_now_view_are_wired(self):
         for tab in ("now", "rooms", "scenes", "mixer", "devices"):
@@ -162,8 +171,11 @@ class ShellTests(unittest.TestCase):
                 self.assertIn(f'id="view-{tab}"', HTML)
                 self.assertIn(f'aria-labelledby="tab-{tab}"', HTML)
         self.assertIn('aria-label="Views"', HTML)
-        # Tab order follows the Apple mockup: Mixer before Devices.
-        self.assertLess(HTML.index('id="tab-mixer"'), HTML.index('id="tab-devices"'))
+        # T1 spine order is the book order: Studio (Devices) before Mixer.
+        self.assertLess(HTML.index('id="tab-devices"'), HTML.index('id="tab-mixer"'))
+        # The orb is the only transport toggle; stopBtn is retired.
+        self.assertIn('class="orb" id="playBtn"', HTML)
+        self.assertNotIn('id="stopBtn"', HTML)
         self.assertIn("nowEqCurveSig", JS)
         # Only Now starts visible; the other views carry hidden.
         for view in ("rooms", "scenes", "devices", "mixer"):
@@ -387,7 +399,6 @@ class ShellTests(unittest.TestCase):
             "syncLabel",
             "syncMeta",
             "playBtn",
-            "stopBtn",
             "mediaName",
             "cpuVal",
             "ramVal",
@@ -398,9 +409,9 @@ class ShellTests(unittest.TestCase):
         ):
             with self.subTest(control=control):
                 self.assertIn(f'id="{control}"', HTML)
-        self.assertIn('title="Stop sync"', HTML)
-        self.assertIn('title="Start sync"', HTML)
-        self.assertLess(HTML.index('id="stopBtn"'), HTML.index('id="playBtn"'))
+        self.assertIn('aria-label="Play sync"', HTML)
+        self.assertIn('id="orbLabel"', HTML)
+        self.assertNotIn('id="stopBtn"', HTML)
 
     def test_browser_has_three_tabs_and_a_search_field(self):
         for tab in ("lights", "groups", "devices"):
@@ -3923,7 +3934,7 @@ class KeyboardFocusTests(unittest.TestCase):
         self.assertNotIn('id="browseBtn"', HTML)
         self.assertNotIn('id="browserClose"', HTML)
         block = CSS[CSS.index("@media (max-width: 1180px)"):CSS.index("@media (max-width: 720px)")]
-        self.assertIn(".shell-tabs { flex: 0 0 auto; }", block)
+        self.assertIn(".spine-index { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }", block)
         self.assertIn(".view { overflow-y: auto; }", block)
         self.assertNotIn("position: fixed", block)
         self.assertNotIn(".browser.open", block)
@@ -3997,8 +4008,8 @@ class KeyboardFocusTests(unittest.TestCase):
         for snippet in (
             ".power {\n  width: 24px; height: 24px;",
             "#masterPower, #manualPower { width: 44px; height: 44px; }",
-            ".tbtn {\n  flex: 0 0 auto;\n  width: 44px; height: 44px;",
-            ".logo {\n  width: 44px; height: 44px;",
+            ".orb {\n  position: fixed;",
+            ".logo {\n  width: 52px; height: 52px; flex: 0 0 auto;",
             ".ghost {\n  min-height: 24px;",
             ".range-order button { width: 24px; height: 24px;",
             ".switch { width: 44px; height: 24px;",
@@ -4016,7 +4027,7 @@ class KeyboardFocusTests(unittest.TestCase):
             ".insp-row .color-input { width: 20px; min-height: 24px; }",
             ".range-stop input[type=\"color\"] {\n  width: 100%;\n  min-height: 24px;",
             ".range-order { display: inline-flex; align-items: center; gap: 8px;",
-            ".transport-mid { display: flex; align-items: center; gap: 8px;",
+            ".spine-media { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 4px 0; }",
             ".group-editor .swatches button:focus-visible { outline: 2px solid #fff;",
         ):
             with self.subTest(snippet=snippet):
@@ -4026,25 +4037,24 @@ class KeyboardFocusTests(unittest.TestCase):
         # R8: the brand/sync-state never collapse inside the scrolling
         # transport, Quit stays reachable at small widths, the Devices
         # bottom row never stacks, and the popover is solid + clamped.
-        self.assertIn(".brand { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 0 0 auto; }", CSS)
+        self.assertIn(".spine-brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 0 auto; margin-bottom: 22px; }", CSS)
         self.assertIn("flex: 0 0 auto;", CSS.split(".sync-state {")[1].split("}")[0])
         # Negatives scoped to the small-width block that owns them, not
         # to the whole stylesheet.
         small_start = CSS.index("@media (max-width: 720px) {")
         small = CSS[small_start:small_start + 1500]
-        self.assertIn(".mock-badge { display: none; }", small)
+        self.assertNotIn(".mock-badge", CSS)
         self.assertNotIn(".quit { display: none; }", small)
         self.assertNotIn(".devices-bottom", small)
         # S6 micro: the single-column gb-grid/sources rules live in the
         # late 720 block so they win the cascade over the base rules.
         self.assertIn(".gb-grid { grid-template-columns: minmax(0, 1fr); }", CSS)
         self.assertIn(".plan-zone-pick {\n  display: inline-flex; align-items: center; gap: var(--space-1); flex: 1 1 160px;", CSS)
-        # R8b D1/D4: transport stops squeezing the mid group (play/stop
-        # stay hit-testable under the tabs) and .media keeps a floor.
+        # T1: the old transport bar is gone at every width; the spine
+        # stays fixed until the 1180 collapse block owns it.
         mid_block = CSS[CSS.index("@media (max-width: 1600px) {"):CSS.index("@media (max-width: 1320px) {")]
-        self.assertIn(".transport-mid { flex: 0 0 auto; }", mid_block)
-        self.assertIn(".media { flex: 0 0 180px; }", mid_block)
-        self.assertIn(".transport { overflow-x: auto;", mid_block)
+        self.assertNotIn(".transport", mid_block)
+        self.assertIn(".now-field-grid { grid-template-columns: minmax(0, 1fr); }", mid_block)
         # R8b D2: Rooms stacks at <=1180 instead of squeezing the stage.
         self.assertIn("#view-rooms { flex-direction: column; }", CSS)
         self.assertIn("#view-rooms .workspace { flex: 0 0 auto; width: 100%; height: auto; min-height: 0; max-height: 42%;", CSS)
@@ -4079,13 +4089,12 @@ class ResponsiveTests(unittest.TestCase):
         self.assertIn("@media (min-width: 1181px) and (max-height: 1000px)", CSS)
 
     def test_short_desktop_compacts_the_shell_rows(self):
+        # T1: the spine shell has no topbar/status rows to give up; short
+        # desktops only tighten the Now hero and the spine padding.
         self.assertIn("@media (min-width: 1181px) and (max-height: 1000px)", CSS)
-        self.assertIn("grid-template-rows: auto minmax(0, 1fr) 24px", CSS)
         self.assertIn("@media (min-width: 1181px) and (max-height: 820px)", CSS)
-        self.assertIn("grid-template-rows: auto minmax(0, 1fr) 22px", CSS)
-        # The flexible view row survives every desktop band; only the
-        # topbar and the status bar give up a few pixels.
-        self.assertIn("grid-template-rows: auto minmax(0, 1fr) 28px", CSS)
+        self.assertIn(".spine { padding-top: 12px; padding-bottom: 12px; }", CSS)
+        self.assertIn("grid-template-columns: 232px minmax(0, 1fr)", CSS)
 
     def test_waterfall_terraces_fit_every_viewport_width(self):
         # S4 studio layout: terraces stack full-width in the centre
@@ -4096,8 +4105,8 @@ class ResponsiveTests(unittest.TestCase):
 
     def test_mid_width_tabs_scroll_and_views_scroll_internally(self):
         block = CSS[CSS.index("@media (max-width: 1180px)"):CSS.index("@media (max-width: 720px)")]
-        self.assertIn(".transport { overflow-x: auto;", block)
-        self.assertIn(".shell-tabs { flex: 0 0 auto; }", block)
+        self.assertIn(".spine-index { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }", block)
+        self.assertIn(".transport-bands { display: none; }", block)
         self.assertIn(".view { overflow-y: auto; }", block)
         self.assertIn("body { overflow: hidden; }", block)
         self.assertNotIn("position: fixed", block)

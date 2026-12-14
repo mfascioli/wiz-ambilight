@@ -51,6 +51,10 @@
   --scrim: rgba(6,6,10,.84);
   --glow-amber: rgba(252,190,17,.14);
   --fill: 0%;
+  /* T1 transport orb: fixed bottom-right in every view; views reserve
+     its footprint (size + margin) in their scroll padding. */
+  --orb: 118px;
+  --orb-reserve: 134px;
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
@@ -85,57 +89,74 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
   height: 100dvh;
   min-height: 0;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) 28px;
-  gap: 10px;
-  padding: 10px 14px 0;
+  grid-template-columns: 232px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+  /* T1 luminous perimeter: a static inset register line; amber while the
+     sync runs (class toggled only on state change, no animation). */
+  box-shadow: inset 0 0 0 1px var(--line-2);
 }
+.app.live { box-shadow: inset 0 0 0 2px var(--amber); }
 
-/* ---------------------------------------------------------------- transport */
-.transport {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 0 14px;
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-card);
-  min-width: 0;
+/* ---------------------------------------------------------------- spine */
+/* T1 "The Stage": a book-spine contents index at the left edge — no
+   header, no footer bar. Transport lives in the fixed orb (below);
+   figures and Quit sit at the spine foot. */
+.spine {
+  display: flex; flex-direction: column;
+  min-height: 0; min-width: 0;
+  padding: 24px 18px 20px;
+  background: rgba(255,255,255,.045);
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+  scrollbar-width: none;
 }
-.brand { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 0 0 auto; }
+.spine::-webkit-scrollbar { display: none; }
+.app.live .spine { border-right-color: var(--amber); }
+.spine-brand { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 0 0 auto; margin-bottom: 22px; }
 .logo {
-  width: 44px; height: 44px;
+  width: 52px; height: 52px; flex: 0 0 auto;
   display: grid; place-items: center;
   padding: 0; cursor: pointer;
-  border: 1px solid var(--line-2);
-  background: #101011;
-  color: var(--amber);
-  font: 700 14px/1 var(--display);
+  border: 0; border-radius: 16px;
+  background: var(--amber);
+  color: #171106;
+  font: 900 24px/1 var(--display);
 }
 .logo:focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
 .brand-name { display: block; margin: 0; font: 700 13px/1.1 var(--display); letter-spacing: .01em; }
-.brand small { display: block; margin-top: 2px; font: 7.5px/1 var(--mono); letter-spacing: .12em; color: var(--dim); text-transform: uppercase; }
+.spine-brand small { display: block; margin-top: 2px; font: 11px/1.3 var(--ui); letter-spacing: .1em; color: var(--dim); text-transform: uppercase; }
 .sync-state { display: flex; align-items: center; gap: 7px; padding: 4px 8px; border: 1px solid var(--line); background: #101011; flex: 0 0 auto; }
 .sync-state i { width: 7px; height: 7px; background: var(--dim); }
 .sync-state.live i { background: var(--teal); box-shadow: 0 0 6px rgba(45,212,191,.65); }
 .sync-state b { font: 600 8.5px/1 var(--mono); letter-spacing: .12em; color: var(--muted); }
 .sync-state.live b { color: var(--text); }
 .sync-state small { font: 7.5px/1 var(--mono); color: var(--dim); }
-.transport-mid { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
-.tbtn {
-  flex: 0 0 auto;
-  width: 44px; height: 44px;
-  display: grid; place-items: center;
-  border: 1px solid var(--line-2);
-  background: #171719;
-  color: var(--muted);
-  font: 10px/1 var(--mono);
+/* T1 transport orb: the only primary in the app, fixed bottom-right in
+   every view. Amber while stopped (Play), paper-white while running
+   (Stop) — state is always the word + glyph, never colour alone. */
+.orb {
+  position: fixed;
+  right: 36px; bottom: 32px;
+  width: var(--orb); height: var(--orb);
+  border-radius: 50%;
+  background: var(--amber);
+  color: #171106;
+  border: 2px solid #ffe27a;
+  box-shadow: 0 18px 44px rgba(0,0,0,.55), 0 0 0 6px rgba(252,190,17,.18);
+  z-index: 60;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font-weight: 800;
 }
-.tbtn:hover { border-color: #4a4a4d; color: var(--text); }
-/* S1: the topbar transport steps down to ghost — the field's Play in Now
-   is the only primary. The active cue stays as a quiet fill, never amber. */
-.tbtn.play.active { background: rgba(255,255,255,.08); border-color: var(--line-2); color: var(--text); }
-#stopBtn.active { background: rgba(255,255,255,.08); border-color: var(--line-2); color: var(--text); }
+.orb.run {
+  background: #f5f5f7;
+  border-color: #fff;
+  box-shadow: 0 18px 44px rgba(0,0,0,.55), 0 0 0 6px rgba(45,212,191,.25);
+}
+.orb:active { transform: scale(.97); }
+.orb-ic { font-size: 32px; line-height: 1; }
+.orb-lb { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
 .media {
   display: flex; align-items: baseline; gap: 8px;
   min-width: 0; margin-left: 4px;
@@ -155,9 +176,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
   padding: 2px 0;
 }
 .transport-bands i { flex: 1; min-width: 0; height: 4%; background: var(--c); opacity: .85; }
-.perf { display: flex; gap: 12px; }
-.perf div { display: grid; gap: 2px; min-width: 42px; }
-.perf b { font: 9px/1 var(--mono); color: var(--text); font-weight: 500; }
 .quit {
   min-height: 44px;
   border: 1px solid var(--line-2);
@@ -168,14 +186,35 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
   letter-spacing: .12em;
 }
 .quit:hover { border-color: var(--red); color: var(--red); }
-.mock-badge {
-  padding: 3px 6px;
-  border: 1px solid #3a2f0a;
-  background: #1d1805;
-  color: var(--amber);
-  font: 7px/1 var(--mono);
-  letter-spacing: .14em;
+/* Spine foot: state + live figures + chips + links, quiet small type. */
+.spine-foot {
+  margin-top: auto;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 6px;
+  font-size: 12px; color: var(--muted);
 }
+.spine-foot .sync-state { border: 0; background: transparent; padding: 0; }
+.spine-media { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 4px 0; }
+.spine-media .name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12px; color: var(--muted);
+}
+.spine-media .transport-bands { margin-left: 0; flex: 0 0 auto; width: 100%; }
+.spine-fig { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.spine-fig > span:first-child { color: var(--dim); letter-spacing: .06em; text-transform: uppercase; font-size: 11px; }
+.spine-fig b { color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.spine-fig.wide { justify-content: flex-start; }
+.spine-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding-top: 4px; }
+.spine-links { display: flex; gap: 16px; }
+.spine-links .link {
+  border: 0; padding: 0 0 1px; min-height: 44px;
+  background: transparent; color: var(--muted);
+  border-bottom: 1px dotted #4a4744;
+  font: inherit;
+}
+.spine-links .link:hover { color: var(--text); border-bottom-color: var(--text); }
+.spine-foot .quit { width: 100%; margin-top: var(--space-1); }
 /* ----------------------------------------------------------------- layout */
 .workspace {
   display: block;
@@ -202,29 +241,47 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .panel-head .right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 
 /* ---------------------------------------------------------- shell tabs */
+/* T1 spine index: numbered word entries like a contents page — the
+   current window is reversed to a pale block with an amber edge bar.
+   The tablist semantics (roving tabindex, arrows, aria-selected) are
+   unchanged; only the surface is new. */
+.spine-index { flex: 0 0 auto; min-width: 0; }
 .shell-tabs {
-  display: flex; gap: 8px; flex: 0 0 auto;
-  padding: 4px;
-  background: var(--seg-track);
-  border-radius: var(--radius-pill);
+  display: flex; flex-direction: column; gap: 4px;
 }
 .shell-tabs button {
-  display: inline-flex; align-items: center;
-  min-height: 44px;
-  border: 0; border-radius: var(--radius-pill);
-  padding: 7px 16px;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  align-items: baseline; column-gap: 10px;
+  width: 100%;
+  min-height: 58px;
+  padding: 10px 14px;
+  border: 0; border-radius: 16px;
   background: transparent;
-  color: var(--muted);
+  color: var(--dim);
   font: 600 13px/1 var(--ui);
-  letter-spacing: .01em;
+  text-align: left;
+}
+.spine-preview { grid-column: 2; }
+.shell-tabs button:hover { background: rgba(255,255,255,.07); color: var(--text); }
+.shell-tabs button[aria-selected="true"] {
+  background: var(--panel-2);
+  color: var(--text);
+  box-shadow: inset 4px 0 0 var(--amber);
+}
+.spine-num { font: 400 12px/1 var(--ui); color: var(--muted); font-variant-numeric: tabular-nums; }
+.shell-tabs button[aria-selected="true"] .spine-num { color: var(--muted); }
+.spine-name { font-size: 24px; font-weight: 700; letter-spacing: -.02em; white-space: nowrap; }
+.spine-preview {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--muted);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.shell-tabs button:hover { color: var(--text); }
-.shell-tabs button[aria-selected="true"] {
-  background: #f5f5f7;
-  color: var(--seg-on-text);
-  font-weight: 700;
-}
+.shell-tabs button[aria-selected="true"] .spine-preview { color: var(--dim); }
+.spine-dots { display: inline-flex; gap: 3px; }
+.spine-dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--c, #6b6b70); flex: none; }
+.spine-dots i.off { opacity: .35; }
 .views { display: grid; min-height: 0; min-width: 0; }
 .view {
   display: flex; flex-direction: column;
@@ -239,7 +296,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .rooms-stage {
   flex: 1; min-width: 0; min-height: 0;
   display: flex; flex-direction: column; gap: var(--space-2);
-  padding: var(--space-3);
+  padding: var(--space-3) var(--orb-reserve) var(--orb-reserve) var(--space-3);
   overflow-y: auto;
 }
 .rooms-stage-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
@@ -438,14 +495,14 @@ input[type="range"].slider.bench-level-slider::-moz-range-thumb { width: 24px; h
   flex: 1; min-height: 0;
   overflow-y: auto;
   display: flex; flex-direction: column; gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2) calc(var(--space-3) + var(--orb-reserve)) var(--orb-reserve) var(--space-3);
 }
 .now-hero {
   position: relative; overflow: hidden; flex: none;
   border-radius: var(--radius-field); padding: var(--space-3);
   display: flex; flex-direction: column; gap: var(--space-3);
   background: radial-gradient(120% 140% at 18% 0%, #ffb340 0%, #ff6b35 42%, #8e2a5c 74%, #4a1e5c 100%);
-  box-shadow: var(--shadow-card);
+  box-shadow: none;
 }
 .now-hero.hero-dim::after { background: linear-gradient(to top, rgba(0,0,0,.78), rgba(0,0,0,.45) 55%, rgba(0,0,0,.25)); }
 .now-hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top, rgba(0,0,0,.58), rgba(0,0,0,.08) 52%, transparent); pointer-events: none; }
@@ -472,18 +529,42 @@ input[type="range"].slider.bench-level-slider::-moz-range-thumb { width: 24px; h
   white-space: nowrap;
 }
 .now-hero-chip .live-dot { width: 10px; height: 10px; border-radius: 50%; background: #30d158; flex: none; }
-.now-hero .now-state { display: block; margin: var(--space-2) 0 0; font: 800 clamp(32px, 2.6vw, 44px)/1.05 var(--ui); letter-spacing: -.02em; color: #fff; }
+.now-hero .now-state { display: block; margin: var(--space-2) 0 0; font: 800 clamp(28px, 4vw, 54px)/1.04 var(--ui); letter-spacing: -.03em; color: #fff; text-wrap: balance; }
 .now-hero .now-scene-now { display: inline-block; margin: var(--space-2) 0 0; padding: var(--space-1) var(--space-2); border-radius: var(--radius-pill); background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.28); color: #fff; font-size: 15px; }
+/* T1 vignette: the current image/file flowing into the room's bulbs —
+   film chip from the real media name, one dot per group filled to its
+   real level. Data only; the words live in the ledger below. */
+.now-vignette {
+  display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap;
+  margin-top: var(--space-2); padding: var(--space-1) var(--space-2);
+  background: rgba(6,6,10,.55); border: 1px solid rgba(255,255,255,.28);
+  max-width: 100%;
+}
+.now-film-chip {
+  padding: 6px 12px; border-radius: var(--radius-pill);
+  border: 1px solid rgba(255,255,255,.40); background: rgba(6,6,10,.72);
+  color: #fff; font-size: 13px; font-weight: 700;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.now-vignette-arrow { color: var(--amber); font-weight: 800; }
+.now-vignette-dots { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.now-vdot {
+  width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid rgba(255,255,255,.75);
+  background: linear-gradient(to top, var(--c, #fcbe11) var(--lvl, 0%), rgba(255,255,255,.15) var(--lvl, 0%));
+  flex: none;
+}
 .now-hero-source { display: grid; grid-template-columns: 1fr 1.4fr; gap: var(--space-2); margin-top: var(--space-2); }
 .now-hero-source .tfield .k { font: 700 12px/1 var(--ui); letter-spacing: .08em; color: #ededf0; text-transform: uppercase; }
 .now-hero-source .tfield select { height: 48px; width: 100%; min-width: 0; max-width: none; border: 1px solid var(--line-2); border-radius: var(--radius-tile); background: #101014; color: #fff; padding: 0 var(--space-2); font-size: 15px; }
 .now-playrow { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); flex-wrap: wrap; }
+/* T1: the remote Play is a quiet mirror of the orb — ghost, never a
+   second primary. Clicking it only moves focus to the orb (see JS). */
 .now-play {
-  width: 64px; height: 64px; min-height: 64px; flex: none;
-  border-radius: 50%; border: 2px solid #ffe27a;
-  background: var(--amber); color: #171106; font-size: 24px;
+  min-width: 56px; height: 48px; min-height: 48px; padding: 0 var(--space-2); flex: none;
+  border-radius: var(--radius-pill); border: 1px solid rgba(255,255,255,.45);
+  background: rgba(255,255,255,.10); color: #fff; font-size: 17px; font-weight: 700;
   display: grid; place-items: center;
-  box-shadow: 0 8px 32px rgba(0,0,0,.40);
 }
 .now-stop {
   min-height: 48px; padding: 0 var(--space-3); flex: none;
@@ -533,14 +614,15 @@ input[type="range"].slider.bench-level-slider::-moz-range-thumb { width: 24px; h
 }
 .now-levels { min-width: 0; }
 .now-levels-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); flex-wrap: wrap; }
-.now-level-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2); }
+.now-level-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
 .now-level {
-  border-radius: var(--radius-tile);
-  background: rgba(6,6,10,.72);
-  border: 1px solid rgba(255,255,255,.28);
-  padding: var(--space-2);
+  border: 0; border-top: 1px solid rgba(255,255,255,.35);
+  border-radius: 0;
+  background: rgba(6,6,10,.55);
+  padding: var(--space-2) 0;
   min-width: 0;
 }
+.now-level:first-child { border-top: 0; }
 .now-level.selected { border-color: #fff; }
 .now-level-head { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .now-level-name {
@@ -548,7 +630,7 @@ input[type="range"].slider.bench-level-slider::-moz-range-thumb { width: 24px; h
   color: #fff; font: 700 19px/1.2 var(--ui); letter-spacing: -.01em; text-align: left;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.now-level-val { margin-left: auto; flex: none; font-size: 24px; font-weight: 800; color: var(--amber); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.now-level-val { margin-left: auto; flex: none; font-size: 28px; font-weight: 800; color: var(--amber); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .now-level-bulbs { margin: 4px 0 0; font-size: 13px; line-height: 1.45; color: #e4e4e9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 input[type="range"].slider.now-level-slider { height: 46px; min-height: 46px; margin: var(--space-1) 0 0; width: 100%; }
 input[type="range"].slider.now-level-slider::-webkit-slider-runnable-track { height: 12px; border-radius: var(--radius-pill); border: 1px solid rgba(255,255,255,.35); background: linear-gradient(90deg, var(--amber) var(--fill, 0%), rgba(255,255,255,.22) var(--fill, 0%)); }
@@ -557,6 +639,7 @@ input[type="range"].slider.now-level-slider::-moz-range-track { height: 12px; bo
 input[type="range"].slider.now-level-slider::-moz-range-progress { height: 12px; border-radius: var(--radius-pill); background: var(--amber); }
 input[type="range"].slider.now-level-slider::-moz-range-thumb { width: 24px; height: 24px; border-radius: 50%; background: #fff; border: 3px solid #171106; box-shadow: 0 0 0 2px var(--amber), 0 2px 8px rgba(0,0,0,.45); }
 .now-below { display: grid; grid-template-columns: 1.25fr 1fr .85fr .85fr; gap: var(--space-3); align-items: start; }
+.now-below .now-card { border-top: 2px solid rgba(255,255,255,.85); }
 .now-card {
   background: var(--panel);
   border: 1px solid var(--line);
@@ -794,7 +877,7 @@ input[type="range"].slider.now-level-slider::-moz-range-thumb { width: 24px; hei
 
 /* ---------------------------------------------------------------- session */
 .center { display: grid; grid-template-rows: minmax(0, 1fr); gap: 4px; min-height: 0; flex: 1; height: 100%; }
-.session { min-width: 0; }
+.session { min-width: 0; padding-right: var(--orb-reserve); padding-bottom: var(--orb-reserve); }
 .scene-board {
   position: relative;
   flex: 1;
@@ -929,7 +1012,7 @@ input[type="range"].slider.now-level-slider::-moz-range-thumb { width: 24px; hei
   flex: 1; min-height: 0; min-width: 0;
   overflow-y: auto; overflow-x: hidden;
   display: flex; flex-direction: column; gap: 0;
-  padding: 4px 4px 16px;
+  padding: 4px var(--orb-reserve) var(--orb-reserve) 4px;
   scrollbar-width: thin;
   scrollbar-color: #4a4a4e #121214;
 }
@@ -1448,7 +1531,7 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
   flex: 1; min-height: 0; min-width: 0;
   overflow-y: auto; overflow-x: hidden;
   display: flex; flex-direction: column; gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-2) calc(var(--space-3) + var(--orb-reserve)) var(--orb-reserve) var(--space-3);
 }
 .mixer-analyser-shelf {
   flex: 0 0 auto;
@@ -1576,14 +1659,6 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
 @media (max-width: 1600px) {
   .now-field-grid { grid-template-columns: minmax(0, 1fr); }
   .now-below { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  /* The transport absorbs overflow by scrolling (from 1600 down, not
-     only <=1180): the mid group keeps its natural width so play/stop
-     never slide under the tabs pill, and .media keeps a legible floor
-     instead of being strangled to a sliver. */
-  .transport { overflow-x: auto; scrollbar-width: none; }
-  .transport::-webkit-scrollbar { display: none; }
-  .transport-mid { flex: 0 0 auto; }
-  .media { flex: 0 0 180px; }
 }
 @media (max-width: 1320px) {
   .comp-device .dev-sub, .mapper .dev-sub { display: none; }
@@ -1592,11 +1667,29 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
 }
 @media (max-width: 1180px) {
   body { overflow: hidden; }
-  .app { grid-template-rows: auto minmax(0, 1fr) 28px; }
-  .transport { overflow-x: auto; scrollbar-width: none; }
-  .transport::-webkit-scrollbar { display: none; }
+  /* T1: the spine collapses to a horizontal index on top; the orb stays
+     fixed bottom-right and every view reserves its footprint. */
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .spine {
+    flex-direction: row; flex-wrap: wrap; align-items: center;
+    border-right: 0; border-bottom: 1px solid var(--line);
+    padding: 10px 12px; overflow: visible;
+  }
+  .app.live .spine { border-bottom-color: var(--amber); }
+  .spine-brand { margin-bottom: 0; }
+  .spine-index { flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .spine-index::-webkit-scrollbar { display: none; }
+  .shell-tabs { flex-direction: row; width: max-content; }
+  .shell-tabs button { min-height: 44px; width: auto; }
+  .spine-foot {
+    flex: 1 1 100%; order: 5;
+    margin-top: 8px; padding-top: 8px;
+    flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 16px;
+    border-top: 1px solid var(--line);
+  }
+  .spine-foot .quit { width: auto; margin-top: 0; margin-left: auto; }
   .transport-bands { display: none; }
-  .shell-tabs { flex: 0 0 auto; }
+  :root { --orb: 96px; --orb-reserve: 112px; }
   .workspace, .center { height: 100%; }
   .view { overflow-y: auto; }
   .now-field-grid { grid-template-columns: minmax(0, 1fr); }
@@ -1604,14 +1697,10 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
   .now-below { grid-template-columns: 1fr; }
 }
 @media (max-width: 720px) {
-  .transport { flex-wrap: nowrap; overflow-x: auto; height: auto; padding: 7px 8px; gap: 7px; }
-  .brand small { display: none; }
-  .perf { display: none; }
-  .mock-badge { display: none; }
-  .sync-state { margin-left: auto; order: 2; }
-  .transport-mid { order: 3; flex-basis: 100%; }
-  .media { flex: 1; }
-  .media .name { font-size: 8px; }
+  .spine-preview, .spine-brand small, .sync-state small { display: none; }
+  .shell-tabs button { min-height: 44px; padding: 6px 10px; }
+  .spine-name { font-size: 17px; }
+  .spine-media { display: none; }
   .session { margin: 0; }
   /* S4 terraces stack in signal order at every width; only their inner
      grids collapse. The centre scroller owns the vertical scroll. */
@@ -1652,7 +1741,6 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
 #driveVal { color: var(--teal); }
 #driveVal.warm { color: var(--amber); }
 #driveVal.hot { color: var(--red); }
-.tbtn.active { background: rgba(255,255,255,.08); border-color: var(--line-2); color: var(--text); }
 .legend span { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
 
 /* ------------------------------------------------------------------ panel
@@ -1872,35 +1960,12 @@ button.scene-cell.name:hover { color: var(--amber); }
 .grow { flex: 1; }
 .badge.demo.hidden { display: none; }
 
-/* ------------------------------------------------------------------ status */
-.status {
-  display: flex; align-items: center; gap: 14px;
-  min-width: 0; padding: 0 10px;
-  background: #0a0a0b;
-  border: 1px solid var(--line);
-  font: 11px/1 var(--mono);
-  letter-spacing: .06em;
-  text-transform: uppercase;
-  color: var(--dim);
-  overflow: hidden;
-  white-space: nowrap;
-}
-.status b { color: var(--text); font-weight: 500; }
-.status .st-run { display: inline-flex; align-items: center; gap: 6px; }
-.status .st-run i { width: 5px; height: 5px; border-radius: 50%; background: var(--dim); }
-.status .st-run.live i { background: var(--teal); box-shadow: 0 0 5px rgba(45,212,191,.6); }
-.status .st-run.live b { color: var(--teal); }
-.status .r { margin-left: auto; display: flex; align-items: center; gap: 12px; }
-.status .link {
-  border: 0; padding: 0 0 1px;
-  background: transparent;
-  color: var(--muted);
-  border-bottom: 1px dotted #4a4744;
-  font: inherit;
-  letter-spacing: inherit;
-  text-transform: inherit;
-}
-.status .link:hover { color: var(--text); border-bottom-color: var(--text); }
+/* Status figures live at the spine foot (T1); the old footer bar is gone.
+   The run dot keeps its teal live signal from the previous status bar. */
+.spine-foot .st-run { display: inline-flex; align-items: center; gap: 6px; }
+.spine-foot .st-run i { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
+.spine-foot .st-run.live i { background: var(--teal); box-shadow: 0 0 5px rgba(45,212,191,.6); }
+.spine-foot .st-run.live b { color: var(--teal); }
 
 /* ----------------------------------------------------------- activity drawer */
 .activity-drawer {
@@ -2330,24 +2395,19 @@ button.scene-cell.name:hover { color: var(--amber); }
 /* Short desktop viewports: keep the same five bands but compact the mixer
    first, then the chain, so the Session never loses height. */
 @media (min-width: 1181px) and (max-height: 1000px) {
-  .app { grid-template-rows: auto minmax(0, 1fr) 24px; }
   .now-hero { padding: var(--space-3); }
   .now-hero .now-state { font-size: 40px; }
-  .now-play { width: 64px; height: 64px; min-height: 64px; }
+  .now-play { min-height: 48px; }
   .now-stop { min-height: 48px; }
 }
 @media (min-width: 1181px) and (max-height: 820px) {
-  .app { grid-template-rows: auto minmax(0, 1fr) 22px; }
-  .transport { padding-top: 2px; padding-bottom: 2px; }
-  .shell-tabs { padding: 2px; }
-  .status { font-size: 11px; gap: 9px; }
+  .spine { padding-top: 12px; padding-bottom: 12px; }
 }
 
-/* Below the desktop breakpoint the top bar scrolls sideways and each
-   view scrolls internally; the status bar stays pinned to the bottom. */
+/* Below the desktop breakpoint the spine collapses to a top index and
+   each view scrolls internally. */
 @media (max-width: 1180px) {
   .center { grid-template-rows: minmax(0, 1fr); }
-  .status { position: sticky; bottom: 0; z-index: 20; }
   .track-popover { top: 8px; right: 8px; max-height: calc(100vh - 16px); }
   /* R2/R8b + S2: Rooms stacks browser over the stage (plan, group cards,
      bench) in one column at full width; the stage keeps the internal
@@ -2360,9 +2420,8 @@ button.scene-cell.name:hover { color: var(--amber); }
   .bench-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 720px) {
-  .app { grid-template-rows: auto minmax(0, 1fr) 28px; }
   .plan-zones { grid-template-columns: minmax(0, 1fr); }
-  .rooms-stage { padding: var(--space-2); }
+  .rooms-stage { padding: var(--space-2) var(--orb-reserve) var(--orb-reserve) var(--space-2); }
   .now-hero { padding: var(--space-2); }
   .now-remote { padding: var(--space-2); }
   .now-hero-source { grid-template-columns: 1fr; }
@@ -2382,8 +2441,6 @@ button.scene-cell.name:hover { color: var(--amber); }
   .src-row select, .src-row input[type="text"] { height: 28px; }
   .gb-grid { grid-template-columns: minmax(0, 1fr); }
   .shp-knob { grid-template-columns: 56px minmax(0, 1fr) 56px; }
-  .status { gap: 8px; overflow-x: auto; }
-  .status .r { margin-left: 0; }
   .devices { display: flex; gap: 6px; overflow-x: auto; padding: 0; }
   .track-popover { width: calc(100vw - 16px); }
 }

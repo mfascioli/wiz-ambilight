@@ -61,67 +61,77 @@ answer one question each: what is happening now (Now: live state, rooms,
 scenes, look, device and mixer summaries as doors to their tabs), what is
 available (Rooms, the browser), what is assigned (Scenes, the session
 board), how it is shaped (Devices, the six-module chain), and what is
-actually lit (Mixer and meters). The status bar stays global in every view.
+actually lit (Mixer and meters). The spine stays fixed in every view.
 
 ## Layout
 
-The app is a three-row grid — top bar, views, status bar — at `100dvh`
-with no page scroll on desktop:
+The app is a two-column grid — spine, views — at `100dvh` with no page
+scroll on desktop:
 
-- **Row 1 — top bar** (pill, ~54px derived from its 44px controls): brand and status square, sync state,
-  stop/start, the media name, the segmented `Now | Rooms | Scenes |
-  Mixer | Devices` tablist, and the mode/online chips, demo and version
-  badges and **Quit** on the right.
-- **Row 2 — views**: five full-screen tab panels. Only the active view
+- **Spine** (`232px`): the brand mark (the status-square button, crazy
+  trigger included), the contents index `01–05` — **Now | Rooms | Scenes |
+  Studio | Mixer** as a real tablist whose entries carry live previews
+  (state word, online count with bulb dots, holds, scope word, master %) —
+  and at its foot the quiet facts: sync state, media name, CPU/RAM/UDP/
+  reachability figures, mode/online/demo/version chips, **Activity**,
+  **Log** and **Quit**. While sync runs, the app frame lights amber
+  (a static inset border; no animation or blur cost).
+- **Transport orb**: one fixed amber orb at the bottom-right in every view
+  is the only primary transport control — a single toggle whose word and
+  glyph read **Play sync** while stopped and **Stop sync** while running
+  (`aria-pressed` follows). It writes through the same start/stop actions
+  the old pill buttons used; the Now remote's Play is only a ghost mirror
+  that focuses the orb. Every view's scroller reserves the orb's footprint
+  (`--orb-reserve` bottom/right padding) so no control sits under it.
+- **Views**: five full-screen tab panels. Only the active view
   is visible (`hidden` on the rest); switching tabs never re-mounts a
   panel — the existing browser, session board, six-device chain and
   mixer panels were **moved** into their views with every id intact.
-  **Now** is a new summary built from real state (see its section
+  **Now** is the light field over real state (see its section
   below). **Rooms** holds the browser beside the plan: group territories
   with bulb tiles flowing inside them, group cards under the plan and
   the selected bulb's bench below them (see **Rooms** below). **Scenes** the
   horizons over the session board, **Devices** the studio waterfall — a
   sticky `00–05` chapter index over six full-width terraces in signal order
   (**00 Source → 01 EQ → 02 Dynamics → 03 Mapper → 04 Group bus → 05 Color
-  shaper**) — and **Mixer** the channel strips, input analyser and master
-  fader.
-- **Row 3 — status** (`28px`): run state, rates, live UDP/CPU/RAM,
-  reachable bulbs, **Activity**, **Log** and the version. The three figures
-  follow the Activity series and update on every poll. It stays global in
-  every view.
+  shaper**) — and **Mixer** the shelves, input analyser and master shelf.
 
 The six terraces stack full-width inside the Devices scroller at every
 width — no minimum-width row, no horizontal scroll of the chain; only their
 inner grids collapse (EQ columns, Dynamics transfer over knobs, Source and
-Group grids). The mode and reaction selects live in the Now hero; **00
-Source** only shows their tags and edits file, style, strength, brightness
-and vibrance, because the top bar carries navigation instead.
+Group grids). The mode and reaction selects live only in the Now remote;
+**00 Source** only shows their tags and edits file, style, strength,
+brightness and vibrance, because navigation lives in the spine instead.
 
 ### Transport
 
-The status square is a real button carrying the brand logo. It doubles as
-the hidden crazy trigger: three taps inside three seconds toggle the
-five-second burst, and the square turns red while it runs; the gesture is
-suppressed under `prefers-reduced-motion` and deliberately undocumented in
-the panel copy.
+The status square is a real button carrying the brand logo at the head of
+the spine. It doubles as the hidden crazy trigger: three taps inside three
+seconds toggle the five-second burst, and the square turns red while it
+runs; the gesture is suppressed under `prefers-reduced-motion` and
+deliberately undocumented in the panel copy.
 
-Narrow navigation is the **Rooms** tab (there is no drawer anymore). The centre shows stop before
-play, the current mode (`ATTACH` / `LAUNCH`) and the media name. **Quit**
+At ≤1180px the spine collapses to a horizontal index on top (the index
+scrolls sideways inside itself; previews go compact at ≤720px) and the orb
+stays fixed bottom-right, always reachable. There is no drawer. **Quit**
 closes the panel and stops the sync it started.
 
 ### Now
 
 **Now** is the room's light field over real state. A dark remote floats
-left inside the hero field — a sentence title derived only from real
-holds (``Movie night` is playing in Walls.`, or the bare `Stopped` /
-`Sync is running.`), the Source and Reaction selects that used to sit in
-the transport, the one primary Play and a ghost Stop — with the real
-scenes as tiles to its right, their state in words (Playing / Partial /
-Not playing) derived by `deriveSceneCardState`. At the foot of the field,
-the **Light levels** bank gives each real group a filled amber slider
-writing the same `data-group-dim` / `setGroupDim` trim as the Rooms
-detail and the Mixer fader; selecting a group name drives the same
-`setSelectedGroup` funnel as the browser. Below the field, the EQ summary
+left inside the hero field — a sentence title at display size derived only
+from real holds (``Movie night` is playing in Walls.`, or the bare `Stopped` /
+`Sync is running.`), a vignette row under it (the real media name flowing
+into one dot per group filled to its real level), the Source and Reaction
+selects that live only here, and a ghost Play mirror that merely focuses
+the orb — never a second primary — with the real scenes as tiles to its
+right, their state in words (Playing / Partial / Not playing) derived by
+`deriveSceneCardState` and their buttons worded **Play everywhere** /
+**Stop this scene** so they never share the orb's bare Play/Stop. At the
+foot of the field, the **Light levels** ledger gives each real group a
+filled amber slider writing the same `data-group-dim` / `setGroupDim` trim
+as the Rooms bench and the Mixer fader; selecting a group name drives the
+same `setSelectedGroup` funnel as the browser. Below the field, the EQ summary
 draws the real curve as an SVG with numbered nodes and the selected band
 highlighted, its scope shown as a readout word (Global or the group) that
 opens Devices — scope itself is set in the EQ device, never duplicated
@@ -130,9 +140,8 @@ with the real state in words. **Brightness** and **Vibrance** sliders
 write the same `patchConfig` fields as the Source module's sliders and
 sync back from the snapshot in both directions without stepping on the
 focused slider, and the mixer strip stays a door to the **Mixer** tab.
-The topbar transport is ghost-quiet (44px targets kept): Now's Play is
-the only primary. Anything in a mockup with no real field behind it stays
-out of the summary rather than faking a control.
+Anything in a mockup with no real field behind it stays out of the summary
+rather than faking a control.
 
 ### Browser
 
@@ -423,21 +432,21 @@ a row or re-rendering the EQ therefore never drops focus to `body`.
   own internal scroll. Measured clean (no page scroll, no horizontal page
   overflow, no clipped control outside those scrollers) at 1920×1080,
   1600×900, 1440×1000, 1180×900, 900×900 and 390×844 across all five views.
-- The pill transport derives its height from its 44px controls (~54px
-  measured at 1920 and at 900 wide) at every width and height: no cut
-  derives a smaller top bar. Below `1000px` of viewport height only the
-  status bar tightens (`28px` → `24px`, `22px` below `820px`, where the
-  transport also gains 2px of padding); the flexible view row gives up
-  the pixels, so a view never loses its content to a shorter neighbour.
+- The spine is `232px` wide at desktop widths and its entries are 58px
+  rows; the transport orb is `118px` (96px at ≤1180px) fixed bottom-right,
+  with every view reserving its footprint (`--orb-reserve` padding), so no
+  control ever sits under it. Below `1000px` of viewport height only the
+  Now hero compacts; the flexible view column gives up the pixels, so a
+  view never loses its content to a shorter neighbour.
 - At **≤1320px** the Dynamics and Mapper header subtitles hide and the
   studio-index hint hides; the analyser chart shrinks to `120px` (110px at
   ≤720px). A bypassed device also hides its subtitle, because the
   `BYPASSED` tag takes its place.
-- At **≤1180px** the top bar scrolls sideways as one row (the segmented
-  tabs stay reachable without wrapping), the page still never scrolls,
-  and each view scrolls internally. There is no drawer: narrow
-  navigation is the **Rooms** tab itself, and the legacy drawer state
-  machine never engages.
+- At **≤1180px** the spine collapses to a horizontal index on top (it
+  scrolls sideways inside itself; the orb stays fixed and reachable), the
+  page still never scrolls, and each view scrolls internally. There is no
+  drawer: narrow navigation is the spine index itself, and the legacy
+  drawer state machine never engages.
 - At **≤720px** the studio terraces keep stacking full-width in signal
   order; only their inner grids collapse to one column (EQ knobs/graph/
   globals keep their three columns at reduced widths, Dynamics transfer

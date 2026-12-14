@@ -11,36 +11,49 @@
 </head>
 <body>
 <div class="app" id="app">
-  <header class="transport">
-    <div class="brand">
+  <aside class="spine" id="spine" aria-label="Panel index">
+    <div class="spine-brand">
       <button type="button" class="logo" id="statusDot" aria-label="Panel status">W</button>
       <div><h1 class="brand-name">WIZ AMBILIGHT</h1><small id="subtitle">local control panel · v—</small></div>
     </div>
-    <div class="sync-state" id="syncState">
-      <i></i><b id="syncLabel">STOPPED</b><small id="syncMeta">attach · 0 bulbs</small>
-    </div>
-    <div class="transport-mid">
-      <button class="tbtn" id="stopBtn" title="Stop sync" aria-label="Stop sync">■</button>
-      <button class="tbtn play" id="playBtn" title="Start sync" aria-label="Start sync">▶</button>
-      <div class="media">
+    <nav class="spine-index" aria-label="Views">
+      <div class="shell-tabs spine-tabs" role="tablist" aria-label="Views">
+        <button type="button" role="tab" id="tab-now" data-shell-tab="now" aria-selected="true" aria-controls="view-now" tabindex="0"><span class="spine-num">01</span><span class="spine-name">Now</span><span class="spine-preview" id="spinePreviewNow">Stopped</span></button>
+        <button type="button" role="tab" id="tab-rooms" data-shell-tab="rooms" aria-selected="false" aria-controls="view-rooms" tabindex="-1"><span class="spine-num">02</span><span class="spine-name">Rooms</span><span class="spine-preview"><span id="spinePreviewRooms">0 / 0 online</span><span class="spine-dots" id="spineRoomDots" aria-hidden="true"></span></span></button>
+        <button type="button" role="tab" id="tab-scenes" data-shell-tab="scenes" aria-selected="false" aria-controls="view-scenes" tabindex="-1"><span class="spine-num">03</span><span class="spine-name">Scenes</span><span class="spine-preview" id="spinePreviewScenes">None playing</span></button>
+        <button type="button" role="tab" id="tab-devices" data-shell-tab="devices" aria-selected="false" aria-controls="view-devices" tabindex="-1"><span class="spine-num">04</span><span class="spine-name">Studio</span><span class="spine-preview" id="spinePreviewStudio">GLOBAL</span></button>
+        <button type="button" role="tab" id="tab-mixer" data-shell-tab="mixer" aria-selected="false" aria-controls="view-mixer" tabindex="-1"><span class="spine-num">05</span><span class="spine-name">Mixer</span><span class="spine-preview" id="spinePreviewMixer">Master 100%</span></button>
+      </div>
+    </nav>
+    <div class="spine-foot" id="statusBar">
+      <div class="sync-state" id="syncState">
+        <i></i><b id="syncLabel">STOPPED</b><small id="syncMeta">attach · 0 bulbs</small>
+      </div>
+      <div class="spine-media">
         <span class="name" id="mediaName">No media · attach mode</span>
         <div class="transport-bands" id="transportBands" aria-hidden="true"></div>
       </div>
+      <div class="spine-fig"><span>State</span><span class="st-run"><i></i><b id="statusRun">STOPPED</b></span></div>
+      <div class="spine-fig"><span>CPU</span><b id="cpuVal">—</b></div>
+      <div class="spine-fig"><span>RAM</span><b id="ramVal">—</b></div>
+      <div class="spine-fig"><span>UDP</span><b id="udpVal">—</b></div>
+      <div class="spine-fig wide"><span id="statusRate">— Hz out · — fps in</span></div>
+      <div class="spine-fig"><span>Reach</span><b id="statusReach">0 / 0 reachable</b></div>
+      <div class="spine-chips">
+        <span class="chip mode" id="modeChip">VIDEO</span>
+        <span class="chip live" id="onlineChip">0 / 0 online</span>
+        <span class="badge demo hidden" id="demoBadge">demo</span>
+        <span class="badge" id="versionBadge">v—</span>
+        <span id="statusVersion">v—</span>
+      </div>
+      <div class="spine-links">
+        <button class="link" id="activityBtn" title="Show the activity chart">Activity</button>
+        <button class="link" id="logBtn" title="Show the session log">Log</button>
+      </div>
+      <button class="quit" id="quitBtn" title="Close the panel and stop the sync">QUIT</button>
     </div>
-    <div class="shell-tabs" role="tablist" aria-label="Views">
-      <button type="button" role="tab" id="tab-now" data-shell-tab="now" aria-selected="true" aria-controls="view-now" tabindex="0">Now</button>
-      <button type="button" role="tab" id="tab-rooms" data-shell-tab="rooms" aria-selected="false" aria-controls="view-rooms" tabindex="-1">Rooms</button>
-      <button type="button" role="tab" id="tab-scenes" data-shell-tab="scenes" aria-selected="false" aria-controls="view-scenes" tabindex="-1">Scenes</button>
-      <button type="button" role="tab" id="tab-mixer" data-shell-tab="mixer" aria-selected="false" aria-controls="view-mixer" tabindex="-1">Mixer</button>
-      <button type="button" role="tab" id="tab-devices" data-shell-tab="devices" aria-selected="false" aria-controls="view-devices" tabindex="-1">Devices</button>
-    </div>
-    <span class="grow"></span>
-    <span class="chip mode" id="modeChip">VIDEO</span>
-    <span class="chip live" id="onlineChip">0 / 0 online</span>
-    <span class="badge demo hidden" id="demoBadge">demo</span>
-    <span class="badge" id="versionBadge">v—</span>
-    <button class="quit" id="quitBtn" title="Close the panel and stop the sync">QUIT</button>
-  </header>
+  </aside>
+  <button type="button" class="orb" id="playBtn" aria-pressed="false" aria-label="Play sync"><span class="orb-ic" aria-hidden="true">▶</span><span class="orb-lb" id="orbLabel">Play sync</span></button>
 
   <main class="views">
   <section class="view now-view" id="view-now" role="tabpanel" aria-labelledby="tab-now" tabindex="0">
@@ -54,6 +67,11 @@
             </div>
             <h2 class="now-state" id="nowState">Stopped</h2>
             <p class="now-scene-now" id="nowScene">No scene playing</p>
+            <div class="now-vignette">
+              <span class="now-film-chip" id="nowFilmChip">—</span>
+              <span class="now-vignette-arrow" aria-hidden="true">→</span>
+              <span class="now-vignette-dots" id="nowVignetteDots" aria-hidden="true"></span>
+            </div>
             <div class="now-hero-source">
               <label class="tfield"><span class="k">Source mode</span><select id="modeSelect" aria-label="Source mode"><option value="attach">Attach</option><option value="launch">Launch</option></select></label>
               <label class="tfield"><span class="k">Reaction</span><select id="reactionSelect" aria-label="Reaction"></select></label>
@@ -549,20 +567,6 @@
   </footer>
   </section>
   </main>
-
-  <footer class="status" id="statusBar">
-    <span class="st-run"><i></i><b id="statusRun">STOPPED</b></span>
-    <span id="statusRate">— Hz out · — fps in</span>
-    <span>UDP <b id="udpVal">—</b></span>
-    <span>CPU <b id="cpuVal">—</b></span>
-    <span>RAM <b id="ramVal">—</b></span>
-    <span class="r">
-      <span id="statusReach">0 / 0 reachable</span>
-      <button class="link" id="activityBtn" title="Show the activity chart">Activity</button>
-      <button class="link" id="logBtn" title="Show the session log">Log</button>
-      <span id="statusVersion">v—</span>
-    </span>
-  </footer>
 </div>
 
 <div class="activity-drawer hidden" id="activityDrawer" role="dialog" aria-label="Activity">

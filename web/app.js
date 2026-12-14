@@ -635,14 +635,44 @@
     setText($("syncLabel"), running ? "SYNC LIVE" : "STOPPED");
     const enabled = lights().filter((light) => light.enabled).length;
     setText($("syncMeta"), `${cfg.mode || "attach"} · ${enabled} ${enabled === 1 ? "bulb" : "bulbs"}`);
-    // Play is the primary action while stopped; Stop stays neutral
-    // until there is something running to stop.
-    $("playBtn").classList.toggle("active", !running);
-    $("stopBtn").classList.toggle("active", running);
+    // T1: the orb is the only transport toggle in the app. Its word,
+    // glyph and pressed state all derive from the same running flag;
+    // the perimeter (.app.live) follows it statically.
+    app.classList.toggle("live", running);
+    const orb = $("playBtn");
+    if (orb) {
+      orb.classList.toggle("run", running);
+      setAttr(orb, "aria-pressed", String(running));
+      setAttr(orb, "aria-label", running ? "Stop sync" : "Play sync");
+      setText($("orbLabel"), running ? "Stop sync" : "Play sync");
+      const ic = orb.querySelector(".orb-ic");
+      if (ic) {
+        const glyph = running ? "❚❚" : "▶";
+        if (ic.textContent !== glyph) ic.textContent = glyph;
+      }
+    }
     $("statusDot").classList.toggle("crazy", Boolean(snapshot.crazy?.active));
     setText($("modeChip"), isVideo ? "VIDEO" : "AUDIO");
     const online = lights().filter((light) => light.online).length;
     setText($("onlineChip"), `${online} / ${lights().length} online`);
+    // T1 spine previews: real snapshot figures through the same guarded
+    // directed writes as the rest of the transport — nothing new per poll.
+    const heldCount = tracks().filter((t) => t.hold).length;
+    const clipNow = clipName();
+    setText($("spinePreviewNow"), running ? (clipNow ? `${clipNow} playing` : "Sync running") : "Stopped");
+    setText($("spinePreviewRooms"), `${online} / ${lights().length} online`);
+    const dotsHost = $("spineRoomDots");
+    if (dotsHost) {
+      const sig = lights().map((l) => `${l.ip}:${l.state ? 1 : 0}:${colorOf(l)}`).join("|");
+      if (dotsHost.dataset.sig !== sig) {
+        dotsHost.dataset.sig = sig;
+        dotsHost.innerHTML = lights().map((l) => `<i data-c="${colorOf(l)}" class="${l.state ? "" : "off"}"></i>`).join("");
+        paintColors(dotsHost);
+      }
+    }
+    setText($("spinePreviewScenes"), heldCount ? `${heldCount} holding` : "None playing");
+    setText($("spinePreviewStudio"), state.eqScope === "group" ? `Group · ${state.selectedGroup || "—"}` : "GLOBAL");
+    setText($("spinePreviewMixer"), `Master ${$("masterFader")?.dataset.value ?? 100}%`);
     fillSelect(
       $("reactionSelect"),
       (snapshot.reactions || []).map((item) => [item.id, item.label]),
@@ -1610,8 +1640,8 @@
       button.addEventListener("click", () => openShellTab(button.dataset.shellTab));
       button.addEventListener("keydown", (event) => {
         let next = null;
-        if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
-        else if (event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+        if (event.key === "ArrowRight" || event.key === "ArrowDown") next = (index + 1) % tabs.length;
+        else if (event.key === "ArrowLeft" || event.key === "ArrowUp") next = (index - 1 + tabs.length) % tabs.length;
         else if (event.key === "Home") next = 0;
         else if (event.key === "End") next = tabs.length - 1;
         else return;
@@ -1641,8 +1671,10 @@
       if (goto) openShellTab(goto.dataset.nowGoto);
       return undefined;
     });
-    on("nowPlayPause", "click", () => (state.snapshot?.session?.running ? $("stopBtn") : $("playBtn"))?.click());
-    on("nowStop", "click", () => $("stopBtn")?.click());
+    // T1: the remote Play is only a mirror — it moves focus to the orb,
+    // the one real transport toggle. Remote Stop routes through the orb.
+    on("nowPlayPause", "click", () => $("playBtn")?.focus());
+    on("nowStop", "click", () => { if (state.snapshot?.session?.running) $("playBtn")?.click(); });
     // S1: EQ scope in Now is a readout that opens Devices (data-now-goto);
     // the scope switch itself stays in the EQ device, never duplicated here.
     on("nowBrightness", "input", () => {
@@ -1865,6 +1897,7 @@
     setText($("nowHeroSub"), running ? $("mediaName")?.textContent || "Live" : "Sync is stopped — press play");
     const enabledCount = lights().filter((light) => light.enabled).length;
     setText($("nowOnline"), `Dry run ${cfg.dry_run ? "on" : "off"} · ${enabledCount} / ${lights().length} lights online`);
+    setText($("nowFilmChip"), $("mediaName")?.textContent || "—");
     renderNowRooms();
     renderNowScenes();
     renderNowSliders();
@@ -1898,6 +1931,16 @@
         const fill = `${slider.value}%`;
         if (slider.style.getPropertyValue("--fill") !== fill) slider.style.setProperty("--fill", fill);
       });
+      // T1 vignette dots rebuild with the same signature as the bank:
+      // one dot per group filled to its real dim level.
+      const vHost = $("nowVignetteDots");
+      if (vHost) {
+        vHost.innerHTML = list.map((g) => `<span class="now-vdot" title="${esc(g.name)} ${g.dim}%"></span>`).join("");
+        vHost.querySelectorAll(".now-vdot").forEach((dot, index) => {
+          dot.style.setProperty("--lvl", `${list[index].dim}%`);
+          dot.style.setProperty("--c", nowPairFor(list[index].name, NOW_ROOM_PAIRS)[0]);
+        });
+      }
     }
   }
 
@@ -1917,7 +1960,7 @@
     if (sameRender(host, key)) return;
     const html = scenes.length && list.length
       ? derived.map(({ scene, word, playing }) => {
-          const buttons = `<button type="button" class="now-scene-play" data-now-scene-playall="${esc(scene.name)}" aria-label="Play ${esc(scene.name)} everywhere" aria-pressed="${playing}" title="${esc(scene.name)} → every group">▶ Play</button><button type="button" class="now-scene-stop" data-now-scene-stopall="${esc(scene.name)}" aria-label="Stop ${esc(scene.name)} everywhere" title="Stop ${esc(scene.name)} everywhere">■ Stop</button>`;
+          const buttons = `<button type="button" class="now-scene-play" data-now-scene-playall="${esc(scene.name)}" aria-label="Play ${esc(scene.name)} everywhere" aria-pressed="${playing}" title="${esc(scene.name)} → every group">▶ Play everywhere</button><button type="button" class="now-scene-stop" data-now-scene-stopall="${esc(scene.name)}" aria-label="Stop this scene ${esc(scene.name)}" title="Stop this scene ${esc(scene.name)}">■ Stop this scene</button>`;
           return `<article class="now-scene-tile${playing ? " playing" : ""}"><span class="now-scene-orb" data-scene-orb="${esc(scene.name)}" aria-hidden="true"></span><span class="now-scene-meta"><b>${esc(scene.name)}</b><span class="now-scene-state">${word}</span></span><span class="now-scene-actions">${buttons}</span></article>`;
         }).join("")
       : `<div class="empty">${scenes.length ? "No groups yet. Create one in Rooms." : "No scenes yet. Capture one in Scenes."}</div>`;
@@ -2789,6 +2832,10 @@
       const out = $("masterVal");
       if (out.textContent !== String(gain)) out.textContent = String(gain);
     }
+    // The spine preview mirrors the fader just synced (or the live
+    // drag value while the master itself is moving), so it lands in
+    // this same pass instead of one render behind.
+    setText($("spinePreviewMixer"), `Master ${master?.dataset.value ?? 100}%`);
     const power = $("masterPower");
     if (power) {
       power.classList.toggle("on", !muted);
@@ -2949,6 +2996,9 @@
       return;
     }
     if (vf.dataset.faderMaster) {
+      // The write itself carries the spine preview in the same cycle;
+      // the snapshot does not expose master, so no render pass would.
+      setText($("spinePreviewMixer"), `Master ${value}%`);
       updateMix(
         { master: { gain: clamp(value, 0, 200) / 100 } },
         `Master gain ${value}`,
@@ -5417,8 +5467,13 @@
   }
 
   function bindTransport() {
-    on("playBtn", "click", () => action("/api/start", {}, "Ambilight started", $("playBtn")));
-    on("stopBtn", "click", () => action("/api/stop", {}, "Ambilight stopped", $("stopBtn")));
+    // T1: one orb toggle drives the same start/stop endpoints the old
+    // pill buttons used. No button arg: action() would replace the
+    // orb's inner markup while in flight.
+    on("playBtn", "click", () => {
+      const running = Boolean(state.snapshot?.session?.running);
+      return action(running ? "/api/stop" : "/api/start", {}, running ? "Ambilight stopped" : "Ambilight started");
+    });
     on("installBtn", "click", async () => {
       const data = await action("/api/install-script", {}, null, $("installBtn"));
       if (data) toast(data.message || "Lua script installed — restart mpv");
@@ -5732,6 +5787,7 @@
       if (data) {
         syncFader($("masterFader"), 100);
         setText($("masterVal"), "100");
+        setText($("spinePreviewMixer"), "Master 100%");
       }
     });
   }
