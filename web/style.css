@@ -238,69 +238,119 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 #view-rooms .browser { height: 100%; }
 .rooms-stage {
   flex: 1; min-width: 0; min-height: 0;
-  display: flex; flex-direction: column; gap: 16px;
-  padding: 24px;
+  display: flex; flex-direction: column; gap: var(--space-2);
+  padding: var(--space-3);
   overflow-y: auto;
 }
-.rooms-stage-head { display: flex; align-items: center; gap: 14px; }
+.rooms-stage-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .rooms-stage-head .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--c, #98989f); flex: none; }
 .rooms-stage-head b { display: block; font: 700 26px/1.15 var(--ui); letter-spacing: -.01em; color: var(--text); }
 .rooms-stage-head span { display: block; font: 400 15px/1.4 var(--ui); color: var(--muted); }
-#roomsStageBulb { font: 400 13px/1.4 var(--ui); color: var(--dim); }
-.rooms-stage-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
-.bulb-tile {
-  border-radius: 24px;
-  background: rgba(255,255,255,.06);
-  border: 1px solid rgba(255,255,255,.08);
-  padding: 18px;
-  display: flex; flex-direction: column; gap: 12px;
-  min-height: 150px; min-width: 0;
+#roomsStageBulb { font: 400 13px/1.4 var(--ui); color: var(--dim); margin-left: auto; }
+/* S2 plan: group territories are cells in normal flow and bulb tiles wrap
+   inside their own zone — never absolute positioning, so no two tiles can
+   overlap at any width. */
+.rooms-plan {
+  border: 1px solid rgba(255,255,255,.18);
+  border-radius: var(--radius-field);
+  background:
+    linear-gradient(rgba(255,255,255,.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,.05) 1px, transparent 1px),
+    #101116;
+  background-size: 64px 64px, 64px 64px, auto;
+  padding: var(--space-2);
+  display: flex; flex-direction: column; gap: var(--space-2);
+  min-width: 0;
 }
-.bulb-tile-main { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; background: transparent; border: 0; color: var(--text); text-align: left; padding: 0; min-height: 44px; }
-.bulb-orb { width: 56px; height: 56px; border-radius: 50%; background: radial-gradient(circle at 32% 28%, var(--c, #98989f), color-mix(in srgb, var(--c, #98989f) 35%, transparent)); flex: none; }
-.bulb-tile-main b { font-size: 19px; letter-spacing: -.01em; }
-.bulb-tile-main span { font-size: 11px; color: var(--muted); }
-.bulb-tile-controls { display: flex; align-items: center; gap: 12px; margin-top: auto; }
-.bulb-power {
-  min-height: 44px; padding: 0 16px; flex: 0 0 auto;
-  border-radius: 980px;
-  border: 1px solid var(--line-2);
-  background: rgba(255,255,255,.10);
-  color: var(--text);
-  font: 700 12px/1 var(--ui);
+.plan-marker { display: flex; justify-content: center; }
+.plan-marker span {
+  padding: 8px 16px; border-radius: var(--radius-tile);
+  background: #050507; border: 1px solid rgba(255,255,255,.35);
+  color: var(--text); font: 700 12px/1 var(--ui); letter-spacing: .08em; text-transform: uppercase;
 }
-.bulb-power.on { background: var(--switch-on); border-color: var(--switch-on); color: #052e12; }
-.bulb-level-wrap { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; font-size: 11px; color: var(--muted); }
-.bulb-level { flex: 1; min-width: 0; min-height: 44px; accent-color: var(--amber); }
+.plan-zones { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.plan-zone {
+  border: 1px solid rgba(255,255,255,.22);
+  border-radius: var(--radius-card);
+  background: rgba(255,255,255,.04);
+  padding: var(--space-2);
+  min-width: 0;
+}
+.plan-zone.selected { box-shadow: inset 0 0 0 2px #fff; }
+.plan-zone-head { display: flex; align-items: center; gap: var(--space-1); flex-wrap: wrap; }
+.plan-zone-pick {
+  display: inline-flex; align-items: center; gap: var(--space-1); flex: 1;
+  min-height: 44px; padding: 0 var(--space-1);
+  background: none; border: 0; color: var(--text);
+  font: 800 17px/1.2 var(--ui); letter-spacing: .04em; text-transform: uppercase;
+  text-align: left; min-width: 0;
+}
+.plan-zone-pick .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c, #98989f); flex: none; }
+.plan-zone-word {
+  padding: 6px 12px; border-radius: var(--radius-pill);
+  border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08);
+  font: 700 12px/1 var(--ui); color: var(--text); white-space: nowrap;
+}
+.plan-zone-count { margin-left: auto; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.plan-zone-tiles { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
+.bulb-tile { flex: 1 1 150px; min-width: 0; }
+.bulb-tile-main {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+  width: 100%; min-height: 44px; padding: var(--space-2);
+  border-radius: var(--radius-tile);
+  background: rgba(6,6,10,.82);
+  border: 1px solid rgba(255,255,255,.30);
+  color: var(--text); text-align: left;
+}
+.bulb-tile.selected .bulb-tile-main { box-shadow: inset 0 0 0 2px var(--amber); }
+.bulb-orb { width: 40px; height: 40px; border-radius: 50%; background: radial-gradient(circle at 32% 28%, var(--c, #98989f), color-mix(in srgb, var(--c, #98989f) 35%, transparent)); flex: none; }
+.bulb-tile-main b { font-size: 17px; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.bulb-tile-meta { font-size: 12px; line-height: 1.45; color: #e4e4e9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .rooms-stage-groups-title { margin: 6px 0 0; font: 700 21px/1.2 var(--ui); letter-spacing: -.01em; color: var(--text); }
-.rooms-stage-groups { display: flex; flex-wrap: wrap; gap: 10px; }
-.stage-group-card {
-  min-height: 44px; padding: 10px 16px;
-  border-radius: 16px;
+.rooms-group-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: var(--space-2); }
+.room-group-card {
+  min-height: 44px; padding: var(--space-2);
+  border-radius: var(--radius-card);
   border: 1px solid rgba(255,255,255,.12);
   background: rgba(255,255,255,.055);
   color: var(--text); text-align: left;
-  display: flex; flex-direction: column; gap: 2px;
+  display: flex; flex-direction: column; gap: 8px;
+  min-width: 0;
 }
-.stage-group-card.on { box-shadow: inset 0 0 0 2px #fff; }
-.stage-group-card b { font-size: 15px; }
-.stage-group-card span { font-size: 12px; color: var(--muted); }
+.room-group-card.on { box-shadow: inset 0 0 0 2px #fff; }
+.room-group-card .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c, #98989f); flex: none; }
+.rgc-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rgc-head b { font-size: 17px; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rgc-word {
+  margin-left: auto; flex: none;
+  padding: 6px 12px; border-radius: var(--radius-pill);
+  border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08);
+  font: 700 12px/1 var(--ui);
+}
+.rgc-members { font-size: 13px; line-height: 1.45; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rgc-trim { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rgc-trim b { font-size: 20px; font-weight: 800; color: var(--amber); }
 #view-rooms .light-row .meta { font-size: 11px; }
 #view-rooms .light-row .name { font-size: 12px; }
 #view-rooms .group-row { font-size: 11px; }
 #view-rooms .group-row .gcount { font-size: 11px; }
 #view-rooms .group-row .gval { font-size: 11px; }
-.rooms-stage-tiles { flex: 1; min-height: 0; align-content: stretch; grid-auto-rows: minmax(0, 1fr); }
-.rooms-main { display: flex; gap: 20px; flex: 1; min-height: 0; }
-.rooms-stage-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 16px; }
-.rooms-detail { flex: 0 0 320px; width: 320px; position: sticky; top: 0; align-self: flex-start; min-width: 0; }
+/* S2 bench: the selected-bulb editor sits under the plan and the group
+   cards (never a side panel). Classes keep the rooms-detail-* names. */
+.rooms-detail { width: 100%; min-width: 0; }
 .rooms-detail-card {
-  border-radius: 24px;
+  border-radius: var(--radius-card);
   background: rgba(255,255,255,.06);
   border: 1px solid rgba(255,255,255,.08);
-  padding: 20px;
-  display: flex; flex-direction: column; gap: 14px;
+  padding: var(--space-3);
+  display: flex; flex-direction: column; gap: var(--space-2);
+  min-width: 0;
 }
+.bench-grid { display: grid; grid-template-columns: 1.1fr 1fr 1.2fr; gap: var(--space-3); min-width: 0; }
+.bench-col { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.bench-h { margin: var(--space-1) 0 0; font: 700 16px/1.25 var(--ui); color: var(--text); }
+.bench-note { margin: 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.bench-note b { color: var(--text); }
 .rooms-detail-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .rooms-detail-orb { width: 44px; height: 44px; }
 .rooms-detail-head .rooms-detail-name { min-width: 0; }
@@ -320,11 +370,51 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .rooms-detail-row:first-child { border-top: 0; }
 .rooms-detail-row .k { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); flex: none; }
 .rooms-detail-row .v { font-size: 13px; color: var(--text); text-align: right; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bench-swatches { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.bench-swatch {
+  width: 44px; height: 44px; padding: 0; flex: none;
+  border-radius: 50%; border: 1px solid rgba(255,255,255,.35);
+  background: var(--c, #888888);
+}
+.bench-swatch.on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--amber); }
+.bench-switch-row { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+.bench-switch-label { flex: 1; font-size: 14px; font-weight: 600; color: var(--text); }
+.bench-switch-state { font: 700 12px/1 var(--ui); letter-spacing: .06em; color: var(--muted); min-width: 32px; }
+.bench-switch { width: 56px; height: 32px; flex: none; }
+.bench-switch::after { width: 24px; height: 24px; top: 3px; }
+.bench-switch.on::after { transform: translateX(24px); }
+.bench-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.bench-chip {
+  min-height: 44px; padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-2);
+  background: rgba(255,255,255,.08);
+  color: var(--text); font: 600 13px/1 var(--ui);
+}
+.bench-chip.on { background: #f5f5f7; color: #0b0b0f; border-color: #f5f5f7; font-weight: 700; }
+.bench-stepper { display: flex; align-items: center; gap: var(--space-2); }
+.bench-stepper button {
+  width: 44px; height: 44px; flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--line-2);
+  background: rgba(255,255,255,.10);
+  color: var(--text); font: 800 20px/1 var(--ui);
+}
+.bench-stepper button:disabled { opacity: .35; }
+.bench-stepper b { font-size: 16px; font-variant-numeric: tabular-nums; }
 .rooms-detail-trim { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid rgba(255,255,255,.08); padding-top: 14px; }
 .rooms-detail-trim-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .rooms-detail-trim-head .t { font-size: 12px; font-weight: 700; color: var(--text); }
 .rooms-detail-trim-head .gc-val { font-size: 13px; }
 .rooms-detail-note { margin: 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.bench-level { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid rgba(255,255,255,.08); padding-top: 14px; }
+.bench-level-val { font-size: 18px; font-weight: 800; color: var(--amber); font-variant-numeric: tabular-nums; white-space: nowrap; }
+input[type="range"].slider.bench-level-slider { height: 46px; min-height: 46px; margin: 0; }
+input[type="range"].slider.bench-level-slider::-webkit-slider-runnable-track { height: 12px; border-radius: var(--radius-pill); border: 1px solid rgba(255,255,255,.30); background: linear-gradient(90deg, var(--amber) var(--fill, 0%), rgba(255,255,255,.22) var(--fill, 0%)); }
+input[type="range"].slider.bench-level-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 30px; height: 30px; margin-top: -10px; border-radius: 50%; background: #fff; border: 3px solid #171106; box-shadow: 0 0 0 2px var(--amber), 0 2px 8px rgba(0,0,0,.45); }
+input[type="range"].slider.bench-level-slider::-moz-range-track { height: 12px; border-radius: var(--radius-pill); border: 1px solid rgba(255,255,255,.30); background: rgba(255,255,255,.22); }
+input[type="range"].slider.bench-level-slider::-moz-range-progress { height: 12px; border-radius: var(--radius-pill); background: var(--amber); }
+input[type="range"].slider.bench-level-slider::-moz-range-thumb { width: 24px; height: 24px; border-radius: 50%; background: #fff; border: 3px solid #171106; box-shadow: 0 0 0 2px var(--amber), 0 2px 8px rgba(0,0,0,.45); }
 .rooms-detail-open {
   min-height: 44px; padding: 0 18px; width: 100%;
   border-radius: 980px;
@@ -334,9 +424,10 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
   font: 700 13px/1 var(--ui);
 }
 .rooms-detail-open:hover { background: rgba(255,255,255,.16); }
-/* The detail trim keeps the shared slider look at a 44px hit height,
+/* The bench trim keeps the shared slider look at a 44px hit height,
    scoped here so the group cards keep their compact rows. */
 .rooms-detail input[type="range"].gc-slider { height: 44px; min-height: 44px; margin: 0; }
+.rooms-detail-card input[type="range"].slider.bench-level-slider { height: 46px; min-height: 46px; }
 
 /* ------------------------------------------------------------------ now */
 /* S1 Living Field: the hero is the room's light field (scene gradient from
@@ -641,18 +732,13 @@ input[type="range"].slider.now-level-slider::-moz-range-thumb { width: 24px; hei
 }
 .group-row:hover { background: #1a1a1d; }
 .group-row.selected { background: #211d10; box-shadow: inset 2px 0 0 var(--c), inset 0 0 0 1px #3a2f0a; }
-.group-row .fold {
-  flex: 0 0 auto; min-width: 24px; min-height: 24px; padding: 0;
-  background: none; border: 0; cursor: pointer;
-  color: var(--dim); font-size: 7px;
-}
 .group-row .group-pick {
   flex: 1; min-width: 0; min-height: 24px;
   display: flex; align-items: center; gap: 6px;
   background: none; border: 0; padding: 0;
   color: inherit; font: inherit; text-align: left; cursor: pointer;
 }
-.group-row .fold:focus-visible, .group-row .group-pick:focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
+.group-row .group-pick:focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
 .group-row .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
 .group-row .gname { color: var(--text); letter-spacing: .04em; }
 .group-row .gcount { color: var(--dim); font-size: 6.5px; }
@@ -664,17 +750,11 @@ input[type="range"].slider.now-level-slider::-moz-range-thumb { width: 24px; hei
   border-left: 2px solid var(--c);
   background: var(--well);
 }
-.group-card.collapsed .gc-members, .group-card.collapsed .gc-btns, .group-card.collapsed .gc-slider { display: none; }
 .gc-head { display: flex; align-items: center; gap: 5px; min-height: 18px; }
 .gc-head .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex: 0 0 auto; }
 .gc-head .gc-name { font: 9.5px/1 var(--ui); color: var(--text); }
 .gc-head .sub { font: 6px/1 var(--mono); color: var(--dim); }
 .gc-head .gc-val { margin-left: auto; color: var(--amber); font: 8px/1 var(--mono); }
-.gc-fold {
-  width: 24px; height: 24px; padding: 0;
-  border: 1px solid var(--line-2); background: #101011;
-  color: var(--muted); font: 7px/1 var(--mono);
-}
 .gc-slider { width: 100%; margin: 5px 0 3px; }
 .gc-members { display: flex; flex-wrap: wrap; gap: 4px; }
 .gc-members button {
@@ -2189,20 +2269,20 @@ button.scene-cell.name:hover { color: var(--amber); }
   .center { grid-template-rows: minmax(0, 1fr); }
   .status { position: sticky; bottom: 0; z-index: 20; }
   .track-popover { top: 8px; right: 8px; max-height: calc(100vh - 16px); }
-  /* R2/R8b: Rooms stacks browser, stage and detail in one column at
-     full width; the stage keeps the internal scroll, so the page itself
-     never scrolls and the detail can never overlap the group cards. */
+  /* R2/R8b + S2: Rooms stacks browser over the stage (plan, group cards,
+     bench) in one column at full width; the stage keeps the internal
+     scroll, so the page itself never scrolls and the bench below the
+     plan can never overlap the group cards. */
   #view-rooms { flex-direction: column; }
   #view-rooms .workspace { flex: 0 0 auto; width: 100%; height: auto; min-height: 0; max-height: 42%; display: flex; flex-direction: column; }
   #view-rooms .browser { flex: 1; min-height: 0; height: auto; }
   .rooms-stage { flex: 1; min-height: 0; }
-  .rooms-main { flex-direction: column; flex: none; }
-  .rooms-stage-main { flex: none; width: 100%; }
-  .rooms-stage-tiles { flex: none; }
-  .rooms-detail { position: static; flex: none; width: 100%; }
+  .bench-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 720px) {
   .app { grid-template-rows: auto minmax(0, 1fr) 28px; }
+  .plan-zones { grid-template-columns: minmax(0, 1fr); }
+  .rooms-stage { padding: var(--space-2); }
   .now-hero { padding: var(--space-2); }
   .now-remote { padding: var(--space-2); }
   .now-hero-source { grid-template-columns: 1fr; }

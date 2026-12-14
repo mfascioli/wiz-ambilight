@@ -202,12 +202,14 @@ class ShellTests(unittest.TestCase):
         self.assertIn("-apple-system", TOKENS["--ui"])
 
     def test_rooms_detail_panel_and_full_device_list(self):
-        # R2: Rooms completes the stage with a read-only detail of the
-        # selected bulb; the popover remains the only direct control.
+        # R2/S2: Rooms is a plan of group territories with the selected
+        # bulb's bench under it; the track popover is conserved intact.
         for node in ("roomsDetail", "roomsDetailBody"):
             with self.subTest(node=node):
                 self.assertIn(f'id="{node}"', HTML)
-        self.assertLess(HTML.index('class="rooms-main"'), HTML.index('id="roomsDetail"'))
+        # S2: plan first, group cards under it, bench last.
+        self.assertLess(HTML.index('id="roomsStageTiles"'), HTML.index('id="roomsStageGroups"'))
+        self.assertLess(HTML.index('id="roomsStageGroups"'), HTML.index('id="roomsDetail"'))
         for function in ("bulbStateWord", "renderBulbDetail"):
             with self.subTest(function=function):
                 self.assertIn(f"function {function}", JS)
@@ -228,21 +230,48 @@ class ShellTests(unittest.TestCase):
         self.assertIn("No bulbs in this group yet.", JS)
         self.assertIn("No groups yet. Use <b>+ New group</b>", JS)
         self.assertIn("Use <b>Scan</b> in the browser to find them.", JS)
+        # S2 bench: switches with words, swatches, membership, range order
+        # — each routed to the setter that already owns it.
+        bench = JS[JS.index("function renderBulbDetail"):JS.index("function renderStageSummary")]
+        for needle in ('role="switch"', "data-bench-power", "data-bench-flag", "data-bench-color", "data-bench-group", "data-range-move", "Level is track gain only"):
+            with self.subTest(bench=needle):
+                self.assertIn(needle, bench)
+        self.assertIn("toggleBulbPower(benchPower.dataset.benchPower)", JS)
+        self.assertIn("toggleTrackFlag(benchFlag.dataset.benchFlagIp, benchFlag.dataset.benchFlag)", JS)
+        self.assertIn("assignGroup(benchGroup.dataset.benchGroupIp, benchGroup.dataset.benchGroup)", JS)
+        self.assertIn("moveRangeLight(rangeMove.dataset.rangeMove, Number(rangeMove.dataset.rangeDirection))", JS)
+        # Bench swatches hold with the saved brightness (shaper pattern),
+        # never a momentary sendControl.
+        self.assertIn('aria-label="Hold ${esc(item.hex)} on ${esc(name)}', bench)
+        self.assertIn("return holdTrack(lamp.ip, hexValue, Number(saved?.brightness) || Number(lamp.dimming) || 100);", JS)
+        self.assertNotIn("sendControl(benchColor.dataset.benchColorIp", JS)
+        self.assertIn('on("roomsDetail", "input"', JS)
+        self.assertIn('on("roomsDetail", "change"', JS)
+        # S2 plan: zones flow in normal layout; tiles select via the same
+        # track-menu/popover path as before. The browser fold is gone.
+        stage = JS[JS.index("function renderStageSummary"):JS.index("function renderTrackPopover")]
+        self.assertIn('class="plan-zones"', stage)
+        self.assertIn("data-stage-group", stage)
+        # Zone pressed/ring state follows selectedGroup itself, and the
+        # whole zone header row routes through the same delegation.
+        self.assertIn("state.selectedGroup === zone.name", stage)
+        self.assertIn('<header class="plan-zone-head" data-stage-group=', stage)
+        browser = JS[JS.index("function renderBrowserLights"):JS.index("function lightRow")]
+        self.assertNotIn("data-group-fold", browser)
         # The browser Devices list carries all six modules, and a click
         # jumps through the chain rail instead of scrolling in place.
         self.assertIn('["groupDevice", "04", "GROUP BUS"', JS)
         self.assertIn('["shaperDevice", "05", "COLOR SHAPER"', JS)
         self.assertIn("chainDevices().indexOf(jump.dataset.deviceJump)", JS)
         self.assertIn("jumpDevice(index)", JS)
-        # Desktop: detail beside the stage; narrow: stacked under it.
-        self.assertIn(".rooms-detail { flex: 0 0 320px;", CSS)
-        self.assertIn(".rooms-main { flex-direction: column; flex: none; }", CSS)
+        # S2: bench under the plan at full width; zones and tiles flow
+        # in normal layout (flex-wrap inside the zone cell).
+        self.assertIn(".rooms-detail { width: 100%;", CSS)
         self.assertIn(".rooms-detail-open {\n  min-height: 44px;", CSS)
-        # R2b: the tiles stretch over the full stage height beside the
-        # detail, pushing the group cards to the bottom.
-        self.assertIn(".rooms-stage-tiles { flex: 1; min-height: 0;", CSS)
-        self.assertIn("grid-auto-rows: minmax(0, 1fr)", CSS)
-        self.assertIn(".rooms-stage-tiles { flex: none; }", CSS)
+        self.assertIn(".plan-zones { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));", CSS)
+        self.assertIn(".plan-zone-tiles { display: flex; flex-wrap: wrap;", CSS)
+        self.assertIn(".bench-grid { display: grid;", CSS)
+        self.assertIn(".bench-grid { grid-template-columns: 1fr; }", CSS)
         # R2b: the detail signature is computed before any HTML is built,
         # the watts value ticks through a directed node update, and the
         # signature carries what the card shows (group on-flag included).
@@ -3957,7 +3986,7 @@ class KeyboardFocusTests(unittest.TestCase):
             # browser fold/pick and card/channel names keep the 24px
             # floor, colour inputs are 24 tall, gaps are 8.
             "border: 1px solid var(--line-2); background: var(--panel);",
-            ".group-row .fold {\n  flex: 0 0 auto; min-width: 24px; min-height: 24px;",
+            ".plan-zone-pick {\n  display: inline-flex; align-items: center; gap: var(--space-1);",
             ".group-row .group-pick {\n  flex: 1; min-width: 0; min-height: 24px;",
             "#view-mixer .ch-name { font-size: 11px; min-height: 24px; }",
             ".color-input { width: 22px; min-height: 24px;",
@@ -3993,8 +4022,8 @@ class KeyboardFocusTests(unittest.TestCase):
         # R8b D2: Rooms stacks at <=1180 instead of squeezing the stage.
         self.assertIn("#view-rooms { flex-direction: column; }", CSS)
         self.assertIn("#view-rooms .workspace { flex: 0 0 auto; width: 100%; height: auto; min-height: 0; max-height: 42%;", CSS)
-        self.assertIn(".rooms-main { flex-direction: column; flex: none; }", CSS)
-        self.assertIn(".rooms-stage-main { flex: none; width: 100%; }", CSS)
+        self.assertIn(".bench-grid { grid-template-columns: 1fr; }", CSS)
+        self.assertIn(".plan-zones { grid-template-columns: minmax(0, 1fr); }", CSS)
         popover = CSS[CSS.index(".track-popover {"):CSS.index(".tp-head {")]
         self.assertIn("background: #17181b;", popover)
         self.assertIn("max-width: calc(100vw - 16px);", popover)

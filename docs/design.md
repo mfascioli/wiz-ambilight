@@ -77,10 +77,9 @@ with no page scroll on desktop:
   panel — the existing browser, session board, six-device chain and
   mixer panels were **moved** into their views with every id intact.
   **Now** is a new summary built from real state (see its section
-  below). **Rooms** holds the browser beside a stage of its groups and
-  a read-only detail of the selected bulb — the track popover stays the
-  only direct-control surface, and the detail's group trim reuses the
-  group-bus fader wiring. **Scenes** the session board under its scene-card
+  below). **Rooms** holds the browser beside the plan: group territories
+  with bulb tiles flowing inside them, group cards under the plan and
+  the selected bulb's bench below them (see **Rooms** below). **Scenes** the session board under its scene-card
   strip, **Devices** the studio interior — a vertical `00–05` rail, the
   **01 EQ** hero, and **00 Source → 02 Dynamics → 03 Mapper → 04 Group bus →
   05 Color shaper** in a bottom row — and **Mixer** the channel strips,
@@ -156,11 +155,41 @@ The group, scene, **Setup** and **Log** sheets are modal: the rest of the app is
 `inert` while one is open, Tab cycles inside the sheet, Escape closes it, and
 focus returns to the control that opened it.
 
-The lights list shows name, IP, zone and model; each row carries identify, an
-inclusion switch and a two-step **Forget** that removes the row from
-`lights.json` (never the bulb). The Devices tab lists the six chain modules and
+The lights list shows name, IP, zone and model; each row carries the select
+pick, range-order steppers in range mode, a meter, the track-popover door and
+the power toggle. Identify, the inclusion switch and the two-step **Forget**
+live in the track popover. The Devices tab lists the six chain modules and
 scrolls the chain to the selected one. Saved scenes live in the session board;
 saved `{hex, brightness}` pairs live in the Color Shaper palette.
+
+### Rooms
+
+Rooms is the plan. Beside the browser, every group is a territory cell in
+normal flow — a `TV — screen` marker above the zones, `Sofa` below — and its
+bulb tiles flow inside their own zone (`flex-wrap`), never absolutely
+positioned, so no two tiles can overlap at any width. A tile click keeps its
+exact semantics: it selects the bulb and opens the track popover. The zone
+header and the group cards under the plan select the group through
+`setSelectedGroup`, the only group-selection writer; the head line still
+derives the shown group the R2 way (the selected bulb's group wins).
+
+The bench under the plan edits the selected bulb with the setters that
+already own each control: saved-colour swatches hold the colour at its
+saved brightness (`holdTrack`, as in the shaper palette), Power/Mute/Solo as `role=switch` toggles with the ON/OFF word
+visible (`toggleBulbPower`, `toggleTrackFlag`), membership chips
+(`assignGroup`, plus `+ New group…` into the group editor), the range-order
+stepper (`moveRangeLight`, disabled at both bounds), group trim
+(`data-group-dim` / `setGroupDim`) and Level as track gain only
+(`setTrackGain` — the note on the bench says group trim multiplies after).
+Hardware fields (model, firmware, RSSI, watts) appear only when the light
+object carries them. Direct dimming, white temperature, WiZ scenes,
+identify, inclusion and **Forget** stay in the track popover, conserved
+intact behind **Open track controls**.
+
+The browser's fold buttons are gone: plan tiles and browser members are
+always visible. The persisted `collapsed` group-UI state
+(`wiz.groups.ui.v1`) is conserved untouched — the Mixer strips still fold
+and unfold with it; no browser surface reads it any more.
 
 ### Session
 
@@ -385,7 +414,8 @@ a row or re-rendering the EQ therefore never drops focus to `body`.
 - At **≤720px** the device chain stays horizontal too: the bottom row keeps
   its base minimums and scrolls sideways inside the Devices centre, never
   stacking into a column. Mixer strips keep their in-view floors and scroll
-  horizontally in their list; the Rooms detail stacks under the stage.
+  horizontally in their list; the Rooms plan zones stack to one column and
+  the bench under the plan stacks its three columns.
 - `prefers-reduced-motion: reduce` collapses animation and transition
   durations; the panel has no decorative motion of its own.
 

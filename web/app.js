@@ -689,9 +689,11 @@
     const cfg = config();
     for (const group of uiGroups()) {
       const ui = group.ui;
+      // S2: the browser fold is gone as a surface — members always list.
+      // ui.collapsed stays in state (persisted via GROUP_UI_KEY) and the
+      // Mixer strips still honor it; nothing here reads it any more.
       rows.push(
         `<div class="group-row${state.selectedGroup === group.name ? " selected" : ""}" data-group="${esc(group.name)}" data-c="${group.color}">
-          <button type="button" class="fold" data-group-fold="${esc(group.name)}" aria-expanded="${!ui.collapsed}" aria-label="${ui.collapsed ? "Expand" : "Collapse"} ${esc(group.name)}">${ui.collapsed ? "▸" : "▾"}</button>
           <button type="button" class="group-pick" data-group-select="${esc(group.name)}"${state.selectedGroup === group.name ? ' aria-current="true"' : ""} title="${esc(group.name)} group — click to select">
             <span class="dot"></span>
             <span class="gname">${esc(group.name)}</span>
@@ -700,7 +702,6 @@
           </button>
         </div>`,
       );
-      if (ui.collapsed) continue;
       for (const ip of group.ips) {
         const light = lightByIp(ip);
         if (!light) continue;
@@ -800,9 +801,8 @@
       const html = list.map((group) => {
         const ui = group.ui;
         const members = group.ips.map((ip) => lightByIp(ip)).filter(Boolean);
-        return `<div class="group-card${ui.collapsed ? " collapsed" : ""}${state.selectedGroup === group.name ? " selected" : ""}" data-group="${esc(group.name)}" data-group-select="${esc(group.name)}" data-c="${group.color}">
+        return `<div class="group-card${state.selectedGroup === group.name ? " selected" : ""}" data-group="${esc(group.name)}" data-group-select="${esc(group.name)}" data-c="${group.color}">
           <div class="gc-head">
-            <button class="gc-fold" data-group-fold="${esc(group.name)}" aria-expanded="${!ui.collapsed}" title="Collapse group" aria-label="${ui.collapsed ? "Expand" : "Collapse"} ${esc(group.name)}">${ui.collapsed ? "▸" : "▾"}</button>
             <span class="dot"></span>
             <button class="gc-name" data-group-edit="${esc(group.name)}" title="Rename, recolour or edit members">${esc(group.name)}</button>
             <span class="sub">${members.length} ${members.length === 1 ? "bulb" : "bulbs"}</span>
@@ -1634,8 +1634,25 @@
     });
     on("nowVibrance", "change", () => patchConfig({ vibrance: Number($("nowVibrance").value) / 10 }));
     on("roomsStageTiles", "click", (event) => {
+      // S2: zone headers select their group through the same funnel as
+      // the group cards below (setSelectedGroup is the only writer).
+      const zone = event.target.closest("[data-stage-group]");
+      if (zone) {
+        if (zone.dataset.stageGroup === "__ungrouped__") {
+          setSelectedGroup(null);
+          const rest = ungrouped();
+          if (rest[0]) selectIp(rest[0].ip);
+          renderStageSummary();
+          return undefined;
+        }
+        setSelectedGroup(zone.dataset.stageGroup);
+        renderStageSummary();
+        return undefined;
+      }
       const power = event.target.closest("[data-power-ip]");
       if (power) return toggleBulbPower(power.dataset.powerIp);
+      // Tile click semantics are conserved exactly: the main button opens
+      // the track popover (which also selects the bulb).
       const menu = event.target.closest("[data-track-menu]");
       if (menu) return openTrackPopover(menu.dataset.trackMenu);
       return undefined;
@@ -1648,10 +1665,42 @@
       const slider = event.target.closest("[data-bulb-level]");
       if (slider) setTrackGain(slider.dataset.bulbLevel, Number(slider.value));
     });
+    // S2 bench: every control routes to the setter that already owns it.
     on("roomsDetail", "click", (event) => {
+      const benchPower = event.target.closest("[data-bench-power]");
+      if (benchPower) return toggleBulbPower(benchPower.dataset.benchPower);
+      const benchFlag = event.target.closest("[data-bench-flag]");
+      if (benchFlag) return toggleTrackFlag(benchFlag.dataset.benchFlagIp, benchFlag.dataset.benchFlag);
+      const benchColor = event.target.closest("[data-bench-color]");
+      if (benchColor) {
+        const lamp = lightByIp(benchColor.dataset.benchColorIp);
+        if (!lamp) return undefined;
+        const hexValue = benchColor.dataset.benchColor;
+        const saved = savedColors().find((item) => item.hex.toLowerCase() === hexValue.toLowerCase());
+        return holdTrack(lamp.ip, hexValue, Number(saved?.brightness) || Number(lamp.dimming) || 100);
+      }
+      const benchNew = event.target.closest("[data-bench-newgroup]");
+      if (benchNew) return groupEdit(null, [benchNew.dataset.benchNewgroup]);
+      const benchGroup = event.target.closest("[data-bench-group]");
+      if (benchGroup) return assignGroup(benchGroup.dataset.benchGroupIp, benchGroup.dataset.benchGroup);
+      const rangeMove = event.target.closest("[data-range-move]");
+      if (rangeMove) return moveRangeLight(rangeMove.dataset.rangeMove, Number(rangeMove.dataset.rangeDirection));
       const menu = event.target.closest("[data-track-menu]");
       if (menu) return openTrackPopover(menu.dataset.trackMenu);
       return undefined;
+    });
+    on("roomsDetail", "input", (event) => {
+      const slider = event.target.closest("[data-bulb-level]");
+      if (!slider) return;
+      setAttr(slider, "aria-valuetext", `${slider.value}%`);
+      const out = document.querySelector(`[data-bench-level-val="${CSS.escape(slider.dataset.bulbLevel)}"]`);
+      if (out) setText(out, slider.value);
+      const fill = `${clamp(Number(slider.value) || 0, 0, 200) / 2}%`;
+      if (slider.style.getPropertyValue("--fill") !== fill) slider.style.setProperty("--fill", fill);
+    });
+    on("roomsDetail", "change", (event) => {
+      const slider = event.target.closest("[data-bulb-level]");
+      if (slider) setTrackGain(slider.dataset.bulbLevel, Number(slider.value));
     });
     on("roomsStageGroups", "click", (event) => {
       const card = event.target.closest("[data-stage-group]");
@@ -2010,11 +2059,14 @@
     return light.state ? "On" : "Standby";
   }
 
-  // R2: read-only detail of the selected bulb beside the stage. Model,
-  // firmware, RSSI and watts appear only when the light object carries
-  // them (the same fields the track popover reads); the popover stays the
-  // only direct-control surface, and the trim reuses the group-dim
-  // preview/commit wiring (data-group-dim/data-group-val) verbatim.
+  // S2 bench (was the R2 side detail): the selected-bulb editor under the
+  // plan. Every control reuses the setter that already owns it — colour
+  // swatches holdTrack with the saved brightness, like the shaper palette,
+  // Power toggleBulbPower, Mute/Solo toggleTrackFlag, membership
+  // assignGroup, range order moveRangeLight, trim
+  // data-group-dim/setGroupDim, Level setTrackGain. Model/Firmware/RSSI/watts rows appear only when the
+  // light object carries them (same fields the popover reads); watts tick
+  // through a directed setText so they never remount the bench mid-drag.
   function renderBulbDetail(stageEntry) {
     const host = $("roomsDetailBody");
     if (!host) return;
@@ -2028,20 +2080,22 @@
     const track = trackByIp(light.ip);
     const watts = Number(light.power);
     const hasPower = light.power != null && Number.isFinite(watts);
-    // Key first, like renderChannels: everything the card shows except the
-    // watts value and RSSI. Power presence flips the row in/out (rare), but
-    // the value itself ticks through a directed setText below, so attach
-    // watts never remount the card mid-drag. RSSI stays out on purpose: no
-    // snapshot carries the field today (constant null), so it cannot change
-    // the card; the row still renders when present at mount time.
+    const level = Number.isFinite(Number(track?.gain)) ? Math.round(Number(track.gain) * 100) : 100;
+    const rank = rangeRank(light.ip);
+    const total = lights().length;
+    const colors = savedColors().slice(0, 8);
+    // Key first, like renderChannels: everything the bench shows except the
+    // watts value and RSSI (same directed-update contract as R2).
     const sig = JSON.stringify([
       light.ip, light.name, light.zone, light.online, light.state, light.enabled,
       light.model || "", light.firmware || "", hasPower,
       group?.name || "", group?.mute, group?.solo, anySolo(),
       group ? groupUi(group.name).on : null,
-      track?.mute, track?.hold ? 1 : 0,
+      track?.mute, track?.solo, track?.hold || null, level,
       trimGroup?.name || "", trimGroup?.dim,
-      colorOf(light),
+      colorOf(light), rank, total,
+      groups().map((g) => g.name),
+      colors.map((c) => c.hex),
     ]);
     if (sameRender(host, sig)) {
       const node = host.querySelector(".rooms-detail-power");
@@ -2058,17 +2112,69 @@
     if (light.rssi != null && light.rssi !== "" && Number.isFinite(Number(light.rssi))) rows.push(["RSSI", `${light.rssi} dBm`]);
     if (hasPower) rows.push(["Power", `${round1(watts)} W`]);
     const name = light.name || light.ip;
+    const shownHex = colorOf(light);
+    const swatches = colors.length
+      ? colors.map((item) => {
+          const isOn = Boolean(track?.hold?.rgb) && JSON.stringify(hexToRgb(item.hex)) === JSON.stringify(track.hold.rgb);
+          const atSaved = item.brightness && item.brightness !== 100 ? ` at ${item.brightness}%` : "";
+          return `<button type="button" class="bench-swatch${isOn ? " on" : ""}" data-c="${esc(item.hex)}" data-bench-color="${esc(item.hex)}" data-bench-color-ip="${esc(light.ip)}" aria-pressed="${isOn}" aria-label="Hold ${esc(item.hex)} on ${esc(name)}${atSaved}" title="${esc(item.hex)} — click to hold${atSaved}"></button>`;
+        }).join("")
+      : '<span class="bench-note">No saved colours — open track controls to pick one.</span>';
+    const benchSwitch = (label, checked, attrs) => `<div class="bench-switch-row"><span class="bench-switch-label">${label}</span><button type="button" class="switch bench-switch${checked ? " on" : ""}" role="switch" aria-checked="${checked}" ${attrs} aria-label="${label} ${esc(name)}"></button><span class="bench-switch-state">${checked ? "ON" : "OFF"}</span></div>`;
+    const memberChips = [
+      ...groups().map((g) => {
+        const current = group?.name === g.name;
+        return `<button type="button" class="bench-chip${current ? " on" : ""}" data-bench-group="${esc(g.name)}" data-bench-group-ip="${esc(light.ip)}" aria-pressed="${current}" aria-label="${current ? `${esc(g.name)} is the current group` : `Move ${esc(name)} to ${esc(g.name)}`}">${current ? `${esc(g.name)} — member ✓` : `Move to ${esc(g.name)}`}</button>`;
+      }).join(""),
+      `<button type="button" class="bench-chip${!group ? " on" : ""}" data-bench-group="" data-bench-group-ip="${esc(light.ip)}" aria-pressed="${!group}" aria-label="Remove ${esc(name)} from its group">No group</button>`,
+      `<button type="button" class="bench-chip" data-bench-newgroup="${esc(light.ip)}" aria-label="New group for ${esc(name)}">+ New group…</button>`,
+    ].join("");
     const trim = trimGroup
       ? `<div class="rooms-detail-trim"><div class="rooms-detail-trim-head"><span class="t">Group trim · ${esc(trimGroup.name)}</span><span class="gc-val" data-group-val="${esc(trimGroup.name)}">${trimGroup.dim}</span></div><input class="slider gc-slider" type="range" min="0" max="100" value="${trimGroup.dim}" data-group-dim="${esc(trimGroup.name)}" aria-label="Group trim · ${esc(trimGroup.name)}" aria-valuetext="${trimGroup.dim}%"></div>`
       : '<p class="rooms-detail-note">Ungrouped — no group trim applies.</p>';
-    const html = `<article class="rooms-detail-card">
-      <header class="rooms-detail-head"><span class="bulb-orb rooms-detail-orb" data-c="${esc(colorOf(light))}"></span><span class="rooms-detail-name"><b>${esc(name)}</b><span class="rooms-detail-sub">${esc(light.ip)} · ${esc(light.zone || "auto")}</span></span><span class="rooms-detail-word">${esc(bulbStateWord(light))}</span></header>
-      <div class="rooms-detail-rows">${rows.map(([k, v]) => `<div class="rooms-detail-row"><span class="k">${esc(k)}</span><span class="v${k === "Power" ? " rooms-detail-power" : ""}" title="${esc(v)}">${esc(v)}</span></div>`).join("")}</div>
-      ${trim}
+    const html = `<article class="rooms-detail-card bench-card">
+      <div class="bench-grid">
+        <section class="bench-col">
+          <header class="rooms-detail-head"><span class="bulb-orb rooms-detail-orb" data-c="${esc(colorOf(light))}"></span><span class="rooms-detail-name"><b>${esc(name)}</b><span class="rooms-detail-sub">${esc(light.ip)} · ${esc(light.zone || "auto")}</span></span><span class="rooms-detail-word">${esc(bulbStateWord(light))}</span></header>
+          <div class="rooms-detail-rows">${rows.map(([k, v]) => `<div class="rooms-detail-row"><span class="k">${esc(k)}</span><span class="v${k === "Power" ? " rooms-detail-power" : ""}" title="${esc(v)}">${esc(v)}</span></div>`).join("")}</div>
+          <h3 class="bench-h">Colour — ${esc(name)}</h3>
+          <div class="bench-swatches">${swatches}</div>
+          <p class="bench-note">Selected: <b>${track?.hold ? `Held · #${track.hold.rgb.map((v) => Number(v).toString(16).padStart(2, "0")).join("")} · ${track.hold.dim ?? 100}%` : esc(shownHex)}</b></p>
+          ${benchSwitch("Power", Boolean(light.state), `data-bench-power="${esc(light.ip)}"`)}
+          ${benchSwitch("Mute", Boolean(track?.mute), `data-bench-flag="mute" data-bench-flag-ip="${esc(light.ip)}"`)}
+          ${benchSwitch("Solo", Boolean(track?.solo), `data-bench-flag="solo" data-bench-flag-ip="${esc(light.ip)}"`)}
+        </section>
+        <section class="bench-col">
+          <h3 class="bench-h">Membership &amp; range order</h3>
+          <p class="bench-note">Member of <b>${esc(group ? group.name : "no group")}</b></p>
+          <div class="bench-chips">${memberChips}</div>
+          <h4 class="bench-h">Range order (bass → treble)</h4>
+          <div class="bench-stepper">
+            <button type="button" data-range-move="${esc(light.ip)}" data-range-direction="-1" aria-label="Decrease range order for ${esc(name)}" ${rank <= 0 ? "disabled" : ""}>−</button>
+            <b>Order ${rank + 1} of ${total}</b>
+            <button type="button" data-range-move="${esc(light.ip)}" data-range-direction="1" aria-label="Increase range order for ${esc(name)}" ${rank >= total - 1 ? "disabled" : ""}>+</button>
+          </div>
+          <p class="bench-note">Order decides where this bulb sits in the ${total}-stop range gradient, bass (1) to treble (${total}).</p>
+        </section>
+        <section class="bench-col">
+          <h3 class="bench-h">Levels — this bulb &amp; its group</h3>
+          ${trim}
+          <div class="bench-level">
+            <div class="rooms-detail-trim-head"><span class="t">Level — track gain</span><span class="bench-level-val"><b data-bench-level-val="${esc(light.ip)}">${level}</b>%</span></div>
+            <input class="slider gc-slider bench-level-slider" type="range" min="0" max="200" step="1" value="${level}" data-bulb-level="${esc(light.ip)}" aria-label="Track gain — ${esc(name)}" aria-valuetext="${level}%">
+            <p class="bench-note"><b>Level is track gain only</b> — it multiplies the synced colour sent to ${esc(name)}. Group trim multiplies every ${esc(group ? `${group.name} ` : "")}bulb after its track gains.</p>
+          </div>
+        </section>
+      </div>
       <button type="button" class="rooms-detail-open" data-track-menu="${esc(light.ip)}" aria-label="Open ${esc(name)} controls in the track popover">Open track controls</button>
     </article>`;
     mountHTML(host, html, sig);
     paintColors(host);
+    const levelSlider = host.querySelector("[data-bulb-level]");
+    if (levelSlider) {
+      const fill = `${clamp(level, 0, 200) / 2}%`;
+      if (levelSlider.style.getPropertyValue("--fill") !== fill) levelSlider.style.setProperty("--fill", fill);
+    }
   }
 
   function renderStageSummary() {
@@ -2109,46 +2215,85 @@
       const color = stageEntry?.color || "#98989f";
       if (dot.style.getPropertyValue("--c") !== color) dot.style.setProperty("--c", color);
     }
+    // S2 plan: every group is a territory cell and its bulbs flow inside
+    // it (flex-wrap) — no absolute positioning, so tiles can never overlap.
+    // The head above still derives the selected group the R2 way; the plan
+    // itself always shows every zone.
+    const rest = ungrouped();
+    const wordFor = (ips, entry) => {
+      if (entry?.mute) return "Muted";
+      if (!ips.length) return "Off";
+      if (entry && !groupAudible(entry.name)) return "Off";
+      const onCount = ips.filter((ip) => {
+        const l = lightByIp(ip);
+        const t = trackByIp(ip);
+        return Boolean(l?.online && l.enabled !== false && l.state && !t?.mute);
+      }).length;
+      return onCount === 0 ? "Off" : onCount === ips.length ? "On" : "Mixed";
+    };
+    const zones = [
+      ...list.map((g) => ({ name: g.name, ips: g.ips, entry: g })),
+      ...(rest.length ? [{ name: "Ungrouped", ips: rest.map((l) => l.ip), entry: null }] : []),
+    ];
+    // Pressed/ring state follows the group selection itself
+    // (state.selectedGroup, written only by setSelectedGroup); Ungrouped
+    // keeps the derived-stage semantics above. The head title still
+    // derives from the selected bulb, as before.
+    const zoneSelected = (zone) => (zone.entry ? state.selectedGroup === zone.name : stageName === "Ungrouped");
     const host = $("roomsStageTiles");
     if (host) {
       const sig = JSON.stringify([
         stageName,
-        stageIps,
-        stageIps.map((ip) => {
-          const l = lightByIp(ip);
-          const t = trackByIp(ip);
-          return [l?.name, l?.state, l?.enabled, l?.zone, t?.gain, t?.mute, t?.hold ? 1 : 0, colorOf(l)];
-        }),
+        state.selectedGroup,
         state.selectedIp,
+        zones.map((zone) => [
+          zone.name,
+          zone.ips,
+          zone.entry ? [zone.entry.dim, zone.entry.mute, zone.entry.solo, groupUi(zone.name).on] : null,
+          zone.ips.map((ip) => {
+            const l = lightByIp(ip);
+            const t = trackByIp(ip);
+            return [l?.name, l?.state, l?.enabled, l?.online, l?.zone, t?.mute, t?.solo, t?.hold ? 1 : 0, colorOf(l)];
+          }),
+        ]),
       ]);
-      const html = stageIps.length
-        ? stageIps.map((ip) => {
-            const light = lightByIp(ip);
-            if (!light) return "";
-            const track = trackByIp(ip);
-            const modeWord = light.enabled === false ? "Off" : track?.mute ? "Muted" : track?.hold ? "Held" : "Following";
-            const level = Number.isFinite(Number(track?.gain)) ? Math.round(Number(track.gain) * 100) : 100;
-            const on = Boolean(light.state);
-            return `<article class="bulb-tile"><button type="button" class="bulb-tile-main" data-track-menu="${esc(ip)}" aria-label="Open ${esc(light.name || ip)} controls"><span class="bulb-orb" data-c="${esc(colorOf(light))}"></span><b>${esc(light.name || ip)}</b><span>${esc(ip)} · ${esc(light.zone || "auto")} · ${esc(stageName)} · ${modeWord}</span></button><div class="bulb-tile-controls"><button type="button" class="bulb-power${on ? " on" : ""}" data-power-ip="${esc(ip)}" aria-pressed="${on}" aria-label="${esc(light.name || ip)} power, ${on ? "on" : "off"}">${on ? "ON" : "OFF"}</button><label class="bulb-level-wrap"><span>Level</span><input type="range" class="bulb-level" data-bulb-level="${esc(ip)}" min="0" max="200" step="1" value="${level}" aria-label="${esc(light.name || ip)} level" aria-valuetext="${level}%"></label></div></article>`;
+      const tileFor = (ip) => {
+        const light = lightByIp(ip);
+        if (!light) return "";
+        const selected = ip === state.selectedIp;
+        return `<article class="bulb-tile${selected ? " selected" : ""}"><button type="button" class="bulb-tile-main" data-track-menu="${esc(ip)}"${selected ? ' aria-current="true"' : ""} aria-label="Open ${esc(light.name || ip)} controls"><span class="bulb-orb" data-c="${esc(colorOf(light))}"></span><b>${esc(light.name || ip)}</b><span class="bulb-tile-meta">${esc(bulbStateWord(light))} · ${esc(ip)} · ${esc(light.zone || "auto")}</span></button></article>`;
+      };
+      const zonesHtml = zones.length
+        ? zones.map((zone) => {
+            const selected = zoneSelected(zone);
+            const word = wordFor(zone.ips, zone.entry);
+            const tiles = zone.ips.map(tileFor).join("") || '<span class="empty">No bulbs in this group yet.</span>';
+            return `<section class="plan-zone${selected ? " selected" : ""}"><header class="plan-zone-head" data-stage-group="${zone.entry ? esc(zone.name) : "__ungrouped__"}"><button type="button" class="plan-zone-pick" data-stage-group="${zone.entry ? esc(zone.name) : "__ungrouped__"}" aria-pressed="${selected}"${selected ? ' aria-current="true"' : ""} aria-label="Select ${esc(zone.name)} group"><span class="dot" data-c="${esc(zone.entry?.color || "#7d7a74")}"></span>${esc(zone.name)}</button><span class="plan-zone-word">${word}</span><span class="plan-zone-count">${zone.ips.length} bulbs${zone.entry ? ` · ${zone.entry.dim}% trim` : ""}</span></header><div class="plan-zone-tiles">${tiles}</div></section>`;
           }).join("")
         : `<div class="empty">${lights().length ? "No bulbs in this group yet." : "No bulbs yet. Use <b>Scan</b> in the browser to find them."}</div>`;
-      mountHTML(host, html, sig);
+      const html = `<div class="plan-marker"><span>TV — screen</span></div><div class="plan-zones">${zonesHtml}</div><div class="plan-marker"><span>Sofa</span></div>`;
+      if (mountHTML(host, html, sig)) paintColors(host);
     }
     const groupsHost = $("roomsStageGroups");
     if (groupsHost) {
-      const rest = ungrouped();
       const key = JSON.stringify([
-        list.map((g) => [g.name, g.ips.length, Math.round(g.gain * 100), g.mute, state.selectedGroup === g.name]),
-        rest.map((l) => l.ip),
-        stageName,
+        zones.map((zone) => [
+          zone.name,
+          zone.ips.map((ip) => lightByIp(ip)?.name || ip),
+          zone.entry ? [zone.entry.dim, zone.entry.mute, zone.entry.solo, groupUi(zone.name).on] : null,
+          wordFor(zone.ips, zone.entry),
+          zoneSelected(zone),
+        ]),
       ]);
-      const cards = list
-        .map((g) => `<button type="button" class="stage-group-card${state.selectedGroup === g.name ? " on" : ""}" data-stage-group="${esc(g.name)}" aria-pressed="${state.selectedGroup === g.name}"><b>${esc(g.name)}</b><span>${g.ips.length} bulbs · ${Math.round(g.gain * 100)}%${g.mute ? " · Muted" : ""}</span></button>`)
+      const cards = zones
+        .map((zone) => {
+          const selected = zoneSelected(zone);
+          const names = zone.ips.map((ip) => lightByIp(ip)?.name || ip).join(" · ");
+          const word = wordFor(zone.ips, zone.entry);
+          return `<button type="button" class="room-group-card${selected ? " on" : ""}" data-stage-group="${zone.entry ? esc(zone.name) : "__ungrouped__"}" data-c="${esc(zone.entry?.color || "#7d7a74")}" aria-pressed="${selected}" aria-label="${esc(zone.name)} group, ${word}, ${zone.ips.length} bulbs${zone.entry ? `, trim ${zone.entry.dim}%` : ""}"><span class="rgc-head"><span class="dot"></span><b>${esc(zone.name)}</b><span class="rgc-word">${word}</span></span><span class="rgc-members" title="${esc(names)}">${esc(names || "No bulbs")}</span><span class="rgc-trim">${zone.entry ? `<b>${zone.entry.dim}%</b> trim` : "No group trim"}</span></button>`;
+        })
         .join("");
-      const ungroupedCard = rest.length
-        ? `<button type="button" class="stage-group-card${stageName === "Ungrouped" ? " on" : ""}" data-stage-group="__ungrouped__" aria-pressed="${stageName === "Ungrouped"}"><b>Ungrouped</b><span>${rest.length} bulbs · No group trim</span></button>`
-        : "";
-      mountHTML(groupsHost, cards + ungroupedCard || '<div class="empty">No groups yet. Use <b>+ New group</b> in the browser Groups tab.</div>', key);
+      if (mountHTML(groupsHost, cards || '<div class="empty">No groups yet. Use <b>+ New group</b> in the browser Groups tab.</div>', key)) paintColors(groupsHost);
     }
     renderBulbDetail(stageEntry);
   }
