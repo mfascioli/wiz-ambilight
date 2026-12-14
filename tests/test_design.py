@@ -4035,7 +4035,10 @@ class KeyboardFocusTests(unittest.TestCase):
         self.assertIn(".mock-badge { display: none; }", small)
         self.assertNotIn(".quit { display: none; }", small)
         self.assertNotIn(".devices-bottom", small)
-        self.assertIn(".gb-grid { grid-template-columns: minmax(0, 1fr); }", small)
+        # S6 micro: the single-column gb-grid/sources rules live in the
+        # late 720 block so they win the cascade over the base rules.
+        self.assertIn(".gb-grid { grid-template-columns: minmax(0, 1fr); }", CSS)
+        self.assertIn(".plan-zone-pick {\n  display: inline-flex; align-items: center; gap: var(--space-1); flex: 1 1 160px;", CSS)
         # R8b D1/D4: transport stops squeezing the mid group (play/stop
         # stay hit-testable under the tabs) and .media keeps a floor.
         mid_block = CSS[CSS.index("@media (max-width: 1600px) {"):CSS.index("@media (max-width: 1320px) {")]
@@ -4104,6 +4107,21 @@ class ResponsiveTests(unittest.TestCase):
         block = CSS[CSS.index("@media (prefers-reduced-motion: reduce)"):]
         self.assertIn("animation-duration: 0.001ms !important", block)
         self.assertIn("transition-duration: 0.001ms !important", block)
+
+    def test_synthesis_responsive_stacks_are_pinned(self):
+        # S6 matrix (measured clean at 1920/1600/1440/1180/900/390): each
+        # new view collapses inside its own scroller, never the page.
+        for rule in (
+            ".now-field-grid { grid-template-columns: minmax(0, 1fr); }",
+            ".bench-grid { grid-template-columns: 1fr; }",
+            ".plan-zones { grid-template-columns: minmax(0, 1fr); }",
+            ".gb-grid { grid-template-columns: minmax(0, 1fr); }",
+            ".spec { height: 110px; }",
+            ".mixer-shelf.collapsed .mixer-shelf-strips { display: none; }",
+            ".studio-index {",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, CSS)
 
     def test_mobile_reflows_the_rack_and_mixer(self):
         block = CSS[CSS.index("@media (max-width: 720px)"):]

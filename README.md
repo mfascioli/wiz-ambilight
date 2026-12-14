@@ -110,14 +110,14 @@ Attach mode is the only exception: it needs a one-time Lua copy, explained in
 1. With the panel open, press **Scan** in the **Rooms** tab, name the bulbs
    and tick the ones to include in the sync.
 2. In the **Devices** tab, open **00 Source** and pick a style (the default
-   `hue` is a good start); choose a reaction in the **Now** hero (the default
+   `hue` is a good start); choose a reaction in the **Now** remote (the default
    `color` is classic Ambilight). Leave the capture preset on `auto`.
 3. Optional: in the **Groups** tab of **Rooms**, create a group, name it, give
    it a colour and tick its bulbs. The group gets a **Mixer** channel and a
    **04 Group bus** whose trim multiplies each bulb's dim.
-4. Set **Source** to **Launch** in the **Now** hero and pick a file in
+4. Set **Source** to **Launch** in the **Now** remote and pick a file in
    **00 Source** — or set **Attach** after the one-time Lua install — then
-   press **Start** (▶).
+   press the big **Play** (▶) in the remote.
 5. Drag the **Mixer** faders, trim a group in **04 Group bus**, or shape one
    lamp in **05 Color Shaper**; **Activity** in the status bar opens the live
    cost chart.
@@ -136,18 +136,18 @@ The panel is the normal interface. It scans the LAN, lists every bulb it finds,
 and fits the whole session on one screen under a pill transport bar: the
 **Now**, **Rooms**, **Scenes**, **Mixer** and **Devices** tabs are full-screen
 views over a global status bar, filling a 1920×1080 display without page
-scrolling. Below 1600 px each view scrolls internally instead of stacking —
-the Devices centre scrolls vertically with its bottom row scrolling
-sideways inside it.
+scrolling. At smaller widths each view still scrolls internally (the Now
+field, the Rooms plan, the Scenes board, the Devices waterfall and the
+Mixer shelves) instead of scrolling the page.
 
 | Area | What it does |
 | --- | --- |
-| **Transport** | Status square, sync state, stop/start, media name and the tablist; the **Source** (Attach / Launch) and reaction selects live in the **Now** hero, and live CPU/RAM/UDP sit in the status bar. Also the VIDEO/AUDIO badge, the demo and version badges, and **Quit** (stops the sync and closes the panel). |
-| **Rooms** | The browser (**Lights**, **Groups** and **Devices** tabs behind one search field) beside the group stage and the selected bulb's detail. Name and include bulbs, assign zones, **Identify**, two-step **Forget**; create, colour and fill groups; jump to a chain module or open a hardware row; **Scan**. |
-| **Scenes** | The **scenes × groups × tracks** clip board, with a strip of scene-card shortcuts above it. A scene row launches on every group, a group cell launches it on that group, a lamp cell on one lamp, and the stop cells release one group or one lamp. **Capture scene** stores the effective look; **■ Stop all** clears every clip. |
-| **Devices** | **00 Source → 01 EQ → 02 Dynamics → 03 Mapper → 04 Group bus → 05 Color Shaper** as a studio interior: a vertical `00–05` rail (chevrons, chips, `Alt+0`–`Alt+5`, wheel scroll), the EQ hero on top and the other five modules in a bottom row. EQ and Dynamics are audio-only and tagged **AUDIO ONLY** in Video mode; Mapper is read-only. |
-| **Mixer** | One channel per group and per bulb, plus the master fader pinned right; strips grow to fill the view. Group level multiplies the bulb level (`bulb.dim × group.dim / 100`); mute/solo gate the sends. A read-only input analyser mirrors the Mapper band meter and adds RMS/peak/crest. |
-| **Track popover** | The selected bulb's direct controls: target (bulb / group / all), power, dimming, colour and saved swatches, white temperature, WiZ scene and speed, zone, group move, sync inclusion, **Forget**, RSSI / firmware / watts / model. Opened from the `⋯` button in the browser, the Session board or the hardware list. |
+| **Transport** | Status square, sync state, ghost stop/start, media name and the tablist; the primary **Play** lives in the **Now** remote under a sentence title of the real state (for example "Movie night is playing in Walls."), and the **Source** (Attach / Launch) and reaction selects live only there. Live CPU/RAM/UDP sit in the status bar. Also the VIDEO/AUDIO badge, the demo and version badges, and **Quit** (stops the sync and closes the panel). |
+| **Rooms** | The browser (**Lights**, **Groups** and **Devices** tabs behind one search field) beside the corporeal plan: group territories with their bulb tiles, group cards under the plan, and the selected bulb's bench below them. Name and include bulbs, assign zones, **Identify**, two-step **Forget**; create, colour and fill groups; jump to a chain module or open a hardware row; **Scan**. |
+| **Scenes** | One full-width horizon per scene (**Play everywhere**, **Stop**, **Delete scene**) over the **scenes × groups × tracks** clip board. A board row launches on every group, a group cell launches it on that group, a lamp cell on one lamp, and the stop cells release one group or one lamp. **Capture scene** stores the effective look; **■ Stop all** clears every clip. |
+| **Devices** | **00 Source → 01 EQ → 02 Dynamics → 03 Mapper → 04 Group bus → 05 Color Shaper** as a waterfall: six full-width terraces in signal order under a sticky `00–05` chapter index (`Alt+0`–`Alt+5`, wheel scroll). EQ and Dynamics are audio-only and tagged **AUDIO ONLY** in Video mode; Mapper is read-only. |
+| **Mixer** | Shelves in one scroller: the input analyser on top, one shelf per group (bus trim in the header, bulb faders inside), then the master on its own elevated shelf. Group level multiplies the bulb level (`bulb.dim × group.dim / 100`); mute/solo gate the sends. The read-only analyser mirrors the Mapper band meter and adds RMS/peak/crest. |
+| **Track popover** | The selected bulb's direct controls: target (bulb / group / all), power, dimming, colour and saved swatches, white temperature, WiZ scene and speed, zone, group move, sync inclusion, **Forget**, RSSI / firmware / watts / model. Opened from the `⋯` button in the browser, a Rooms plan tile or bench, the Session board or the hardware list. |
 | **Activity** | A drawer from the status bar: CPU, RAM and WiZ UDP chart for mpv and the panel, plus video and capture resolution, read fps and process count; **Log** opens the session log. |
 
 ### The six devices
@@ -155,7 +155,7 @@ sideways inside it.
 - **00 Source** — the look controls: media path, the mode and reaction tags,
   strength, **Auto Lux**, **Color mode**, **White LEDs**, brightness, vibrance,
   **Dry Run**, and the **Install Lua** action. The mode and reaction selects
-  themselves live in the **Now** hero.
+  themselves live only in the **Now** remote.
 - **01 EQ** — the parametric band detector: 2–16 bands, the response curve,
   per-band lamp and solo, **Detect active bands**, **Adapt Q** and **Scale**.
 - **02 Dynamics** — the light-drive gate: threshold, punch, rise and fall, a
@@ -367,7 +367,7 @@ layout. With two bulbs, `thirds` uses the outer thirds (`t1` and `t3`). If
 
 A **reaction** is what the bulbs do with the colors: plain color, or one layer
 that reacts to the picture or to the audio. The default is still `color`, so
-nothing changes unless you ask. The **Now** hero shows one **Reaction**
+nothing changes unless you ask. The **Now** remote shows one **Reaction**
 dropdown, split into **Video** and **Audio** groups, so the same control says
 how the lights react and what they react to; **00 Source** shows the mode and
 reaction tags and carries the strength.
@@ -857,10 +857,11 @@ Four pieces, in the order they matter:
    working Defender service, so the confirming scan is still owed before
    the next release.
 4. **UI/UX redesign (shipped).** The panel has been reworked around an
-   Apple-style tab shell — **Now** (live summary), **Rooms** (browser, stage
-   and bulb detail), **Scenes** (clip board with scene cards), **Mixer**
-   (growing strips, master status, input analyser) and **Devices** (vertical
-   rail, EQ hero, bottom module row) under a pill transport, with the design
+   Apple-style tab shell — **Now** (a living light field with a floating
+   remote), **Rooms** (browser, corporeal plan and bulb bench), **Scenes**
+   (horizons over the clip board), **Mixer** (per-group shelves, master
+   status, input analyser) and **Devices** (a signal waterfall under a
+   sticky chapter index) under a pill transport, with the design
    system in [`docs/design.md`](docs/design.md) and the staged mockups kept
    as history under `docs/mockups/`. This was a redesign, not a new feature;
    the reaction algorithms stayed as they were.

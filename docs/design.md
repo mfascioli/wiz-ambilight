@@ -418,8 +418,11 @@ a row or re-rendering the EQ therefore never drops focus to `body`.
 - The desktop layout is the screenshot and the test contract. It fills a
   **1920×1080** screen edge to edge (no centred cap), the app uses `100dvh`,
   and the page itself never scrolls (`body` overflow hidden). Zones with
-  long content — Now, the browser, the session board and the device
-  chain — keep their own internal scroll.
+  long content — the Now field, the Rooms stage, the Scenes horizons and
+  board, the Devices waterfall centre and the Mixer shelves — keep their
+  own internal scroll. Measured clean (no page scroll, no horizontal page
+  overflow, no clipped control outside those scrollers) at 1920×1080,
+  1600×900, 1440×1000, 1180×900, 900×900 and 390×844 across all five views.
 - The pill transport derives its height from its 44px controls (~54px
   measured at 1920 and at 900 wide) at every width and height: no cut
   derives a smaller top bar. Below `1000px` of viewport height only the
@@ -427,9 +430,9 @@ a row or re-rendering the EQ therefore never drops focus to `body`.
   transport also gains 2px of padding); the flexible view row gives up
   the pixels, so a view never loses its content to a shorter neighbour.
 - At **≤1320px** the Dynamics and Mapper header subtitles hide and the
-  studio-index hint hides; the input analyser card leaves the Mixer row. A
-  bypassed device also hides its subtitle, because the `BYPASSED` tag takes
-  its place.
+  studio-index hint hides; the analyser chart shrinks to `120px` (110px at
+  ≤720px). A bypassed device also hides its subtitle, because the
+  `BYPASSED` tag takes its place.
 - At **≤1180px** the top bar scrolls sideways as one row (the segmented
   tabs stay reachable without wrapping), the page still never scrolls,
   and each view scrolls internally. There is no drawer: narrow

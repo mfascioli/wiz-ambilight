@@ -81,20 +81,24 @@ third-party assets.
   backdrop blur in production); `--line` is decorative hairlines between
   panels, while `--line-2` (rgba(255,255,255,.44)) is the border of
   interactive controls and stays ≥3:1 against the surfaces it delimits.
-  Radii are graded: cards `24px`, panels `12px`, pills and the segmented
-  tabs `999px`, the Now hero `32px`. Type is Inter Variable (100–900)
+  Radii are graded: cards `24px`, the Now hero field `32px`, nested tiles
+  `16px`, panels `12px`, pills and the segmented tabs `999px`; spacing uses
+  the 8pt token scale (`--space-1`…`--space-4`). The single subtle amber
+  glow lives in the Now hero field — the chrome stays plain graphite — and
+  every word over a gradient sits on a dark scrim. Type is Inter Variable (100–900)
   served from `web/fonts/` under the SIL OFL; the panel no longer ships
   Merriweather. The current contract is `docs/design.md` and
   `tests/test_design.py`, and the shipped tab shell in them wins over
   every mockup under `docs/mockups/` (all historical). If a restyle
   breaks the contract, the restyle is wrong.
 - **Panel ergonomics.** The shell is a pill transport bar (brand, sync
-  state, stop/start, media name, the `Now | Rooms | Scenes | Mixer |
-  Devices` segmented tablist, chips and Quit), five full-screen tab views
+  state, ghost stop/start, media name, the `Now | Rooms | Scenes | Mixer |
+  Devices` segmented tablist, chips and Quit — the only primary **Play**
+  lives in the Now remote), five full-screen tab views
   and a global status bar at `100dvh`. The page itself never scrolls at
-  any width: each view scrolls internally (Now's column, the Rooms
-  browser/stage, the Scenes board, the Devices centre, the Mixer channel
-  list), the shell fills a 1920×1080 viewport with no centred cap, and
+  any width: each view scrolls internally (Now's field column, the Rooms
+  browser/stage, the Scenes horizons and board, the Devices waterfall
+  centre, the Mixer shelves), the shell fills a 1920×1080 viewport with no centred cap, and
   only the active view is visible — switching tabs never re-mounts a
   panel. There is no drawer: narrow navigation is the **Rooms** tab
   itself. Every control is reachable and operable by keyboard:
@@ -105,7 +109,7 @@ third-party assets.
   control lives in the track popover: the **TARGET** select widens it from the
   selected bulb to a group or all bulbs for colour, power, white temperature,
   WiZ scenes and sync inclusion, and the sync row holds **All** / **None**. It
-  opens from the `⋯` button in the browser, a Rooms bulb tile or detail, the
+  opens from the `⋯` button in the browser, a Rooms plan tile or bench, the
   Session board or a hardware row, and closing it returns focus to its
   opener (except on an outside click, which leaves focus where it landed).
   Zones are explained by the preview on each bulb row, never only with the raw
@@ -120,18 +124,18 @@ third-party assets.
   carrying the hidden five-second crazy trigger (three taps in three
   seconds, suppressed under `prefers-reduced-motion`); do not document the
   gesture in copy aimed at users.
-- **Panel layout.** The **Scenes** tab centres the **Session** board under a
-  strip of scene cards (launch/delete shortcuts over the canonical board).
+- **Panel layout.** The **Scenes** tab stacks one full-width horizon per
+  scene (its gradient over a dark scrim; **Play everywhere**, **Stop** and
+  **Delete scene**) over the canonical **Session** board, which stays the
+  granular surface below.
   The **Devices** tab holds the fixed **00 Source → 01 EQ → 02 Dynamics →
-  03 Mapper → 04 Group bus → 05 Color Shaper** chain as a studio layout: a
-  vertical `00–05` rail (`Alt+0`–`Alt+5`, chevrons, wheel) of jump chips, the
-  **01 EQ** hero across the top, and a bottom row with the other five module
-  cards. There is exactly one instance of each module: do not clone
+  03 Mapper → 04 Group bus → 05 Color Shaper** chain as a waterfall: six
+  full-width terraces in signal order separated by flow arrows, under a
+  sticky `00–05` chapter index of jump pills (`Alt+0`–`Alt+5`, wheel) that
+  carries `aria-current` for the visible terrace. There is exactly one instance of each module: do not clone
   EQ, Dynamics or Mapper per track or per group. The Devices centre scrolls
-  vertically; the bottom row keeps its `1050px` minimum width and scrolls
-  horizontally inside it below ~1600 px — the chain never stacks into a
-  column of full-width cards at any width, and all six modules fit a
-  1600 px-wide Devices view without that horizontal scroll. **00 Source** keeps
+  vertically; terraces flow at natural height full-width at every width —
+  there is no minimum-width row and no horizontal scroll of the chain. **00 Source** keeps
   the look: source mode and video path, profile, reaction and strength, **Auto
   Lux**, **Color mode**, **White LEDs**, capture/fade preset, style,
   **Brightness**, **Vibrance**, **Dry Run** and the attach **Install Lua**
@@ -145,9 +149,11 @@ third-party assets.
   Level and Hold, with Follow/Hold, Capture/Release and the saved palette, as
   the last stage before the lamp. **Activity** is a drawer from the status bar,
   not a panel in the workspace, and opens the session log. In the **Mixer**
-  view the strips grow to fill the channel list (floors of `104px` per bulb
-  and `112px` per group and for the master) before horizontal scroll, and
-  the panel head carries a display-only master/holds summary. The mixer's read-only **Input analyser**
+  view the shelves stack in one scroller — analyser shelf on top, one shelf
+  per group (bus trim vf in the header, bulb faders inside, strips keeping
+  a `104px` floor with horizontal scroll inside the shelf), then the master
+  on its own elevated shelf — and the panel head carries a display-only
+  master/holds summary. The mixer's read-only **Input analyser**
   mirrors the same `state.meter` bands the Mapper uses and adds RMS, peak,
   crest, capture fps and resolution; it is a view, never a second analysis
   pass. Teal marks the live signal path and amber stays the value colour.
@@ -178,7 +184,7 @@ third-party assets.
   it lives here and not in the EQ. **02 Dynamics** bypass skips the gate and
   punch curve and follows a plain −48…−6 dBFS window; Rise/Fall still smooth it.
   **00 Source** keeps flat key/value rows (paired two per line on short
-  desktops): source mode, video path, the reaction group (dropdown, then
+  desktops; two columns in its terrace, one at ≤720px): source mode, video path, the reaction group (dropdown, then
   strength), **Auto Lux**, **Color mode**, **White LEDs**, capture/fade preset,
   style, Brightness, **Vibrance**, **Dry Run** and the attach **Install Lua**
   action. **Color mode** is a mode select —
@@ -299,8 +305,8 @@ third-party assets.
   gains, holds and group buses; **group** — a named set of bulbs the user
   creates and fills, used as a direct-control and session-board target. Never
   call a group a room. **Rooms** (capitalised) is the exception that proves
-  it: it is the name of the shell tab/view holding the browser, the group
-  stage and the selected-bulb detail — a view name, not a domain entity.
+  it: it is the name of the shell tab/view holding the browser, the corporeal
+  plan and the selected-bulb bench — a view name, not a domain entity.
   There is no room object, editor or target anywhere; the entity is **group**.
 - **Ambilight** is the effect, capitalised as a proper-style name; `wiz-hack`
   is the upstream project, `mpv-config` the design source.
@@ -446,7 +452,7 @@ Before calling a change done:
 | --- | --- |
 | `mpv_ambilight.py` | CLI, discovery, style/layout/reaction resolution, fade loop, UDP sender, `--discover`, `--set`, `--attach`, `--install-script` |
 | `webui.py` | panel server, session control, bulb control, scenes, clips, mix bus, config, file picker |
-| `web/index.html` `web/style.css` `web/app.js` | panel UI (Now summary, Rooms browser+stage, Scenes board, Devices chain, Mixer), no build step |
+| `web/index.html` `web/style.css` `web/app.js` | panel UI (Now living field, Rooms plan+browser+bench, Scenes horizons+board, Devices waterfall, Mixer shelves), no build step |
 | `web/fonts/` | Inter Variable + SIL OFL licence, served to the panel |
 | `lua/wiz_ambilight.lua` | runs inside mpv, samples the frame, manages the optional audio analyser and writes the state file, including mpv's pid |
 | `tests/test_design.py` | pins the design tokens, the pill-transport/tab-views/status shell, both tablists, Session clips, the six-module Devices view and navigation, CSP-safe markup, responsive rules, computed contrast ratios and the activity chart |

@@ -279,7 +279,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .plan-zone.selected { box-shadow: inset 0 0 0 2px #fff; }
 .plan-zone-head { display: flex; align-items: center; gap: var(--space-1); flex-wrap: wrap; }
 .plan-zone-pick {
-  display: inline-flex; align-items: center; gap: var(--space-1); flex: 1;
+  display: inline-flex; align-items: center; gap: var(--space-1); flex: 1 1 160px;
   min-height: 44px; padding: 0 var(--space-1);
   background: none; border: 0; color: var(--text);
   font: 800 17px/1.2 var(--ui); letter-spacing: .04em; text-transform: uppercase;
@@ -1619,9 +1619,6 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
   .eq-device .eq-main { grid-template-columns: 56px minmax(0, 1fr) 104px; height: 300px; }
   .comp-device .comp-main { grid-template-columns: minmax(0, 1fr); height: auto; }
   .comp-main .scope-body { height: 180px; flex: none; }
-  .source-device .source-body { grid-template-columns: minmax(0, 1fr); }
-  .gb-grid { grid-template-columns: minmax(0, 1fr); }
-  .shp-knob { grid-template-columns: 56px minmax(0, 1fr) 56px; }
   .eq-bands { overflow-x: auto; scrollbar-width: none; }
   .eq-bands::-webkit-scrollbar { height: 0; }
   .dev-head { gap: 5px; padding: 0 6px; }
@@ -2375,6 +2372,16 @@ button.scene-cell.name:hover { color: var(--amber); }
   .now-level-grid { grid-template-columns: 1fr; }
   .now-slider { grid-template-columns: 96px minmax(0, 1fr) 56px; }
   .now-hero-source .tfield select, .now-hero-source #reactionSelect { min-width: 0; width: 100%; }
+  /* S6 micro: these live in the late 720 block on purpose — their base
+     rules sit further down the sheet than the first 720 block, so only
+     here do the narrow single-column layouts actually win the cascade. */
+  .source-device .source-body { grid-template-columns: minmax(0, 1fr); }
+  .src-pair { grid-template-columns: minmax(0, 1fr); }
+  .source-device .src-row { row-gap: 4px; }
+  .source-device .src-row .label { font-size: 10px; }
+  .src-row select, .src-row input[type="text"] { height: 28px; }
+  .gb-grid { grid-template-columns: minmax(0, 1fr); }
+  .shp-knob { grid-template-columns: 56px minmax(0, 1fr) 56px; }
   .status { gap: 8px; overflow-x: auto; }
   .status .r { margin-left: 0; }
   .devices { display: flex; gap: 6px; overflow-x: auto; padding: 0; }
