@@ -2188,64 +2188,89 @@ button.scene-cell.name:hover { color: var(--amber); }
 .scene-name-cell .scene-del:hover { color: var(--red); border-color: #5a2722; }
 .scene-cell.name.playing .scene-launch { color: var(--amber); }
 
-/* R3: scene card strip above the canonical board. Cards are shortcuts to
-   launch/delete; the board below stays the granular surface. */
-.scene-cards {
-  display: flex; gap: 12px;
+/* S3 horizons: one full-width light band per stored scene above the
+   canonical board. The scene gradient (JS-set --c1/--c2 like the Now
+   orbs) carries the colour; every word sits on a dark scrim. Play/Stop/
+   Delete keep the R3 setters (applyScene/stopClips/deleteScene); Delete
+   is always visible (ghost on scrim), never reveal-only. */
+.scene-horizons {
+  display: flex; flex-direction: column; gap: var(--space-2);
   flex: 0 0 auto;
-  padding: 12px 16px 10px;
-  overflow-x: auto;
+  padding: var(--space-2) var(--space-3);
+  max-height: 55%;
+  overflow-y: auto;
   min-width: 0;
 }
-.scene-card {
-  flex: 1 0 248px;
-  display: flex; flex-direction: column; gap: 8px;
-  border-radius: 24px;
-  background: rgba(255,255,255,.06);
-  border: 1px solid rgba(255,255,255,.08);
-  padding: 14px 16px;
+.scene-horizon {
+  display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: stretch;
+  border-radius: var(--radius-card);
+  border: 1px solid rgba(255,255,255,.28);
+  background: linear-gradient(100deg, var(--c1, #3a3a40), var(--c2, #232328));
+  padding: var(--space-2);
   min-width: 0;
 }
-.scene-card.playing { box-shadow: inset 0 0 0 2px var(--amber); }
-.scene-card.partial { border: 1px dashed #5d4a0b; }
-.scene-card-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.scene-card-head b {
-  flex: 1; min-width: 0;
-  font-size: 17px; letter-spacing: -.01em; color: var(--text);
+.scene-horizon.playing { box-shadow: inset 0 0 0 2px var(--amber); }
+.scene-horizon.partial { border-style: dashed; border-color: rgba(252,190,17,.75); }
+.horizon-txt {
+  flex: 1 1 320px; min-width: 0;
+  background: var(--scrim);
+  border: 1px solid rgba(255,255,255,.30);
+  border-radius: var(--radius-tile);
+  padding: var(--space-2);
+  color: #fff;
+}
+.horizon-pill {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 12px; border-radius: var(--radius-pill);
+  border: 1px solid rgba(255,255,255,.40);
+  background: rgba(6,6,10,.72);
+  color: #fff; font: 700 12px/1 var(--ui);
+  max-width: 100%;
+}
+.horizon-pill i { width: 9px; height: 9px; border-radius: 50%; background: #3ddc84; flex: none; }
+.horizon-name {
+  margin: 8px 0 4px;
+  font: 800 28px/1.1 var(--ui); letter-spacing: -.01em; color: #fff;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.scene-card-word {
-  flex: none;
-  padding: 5px 11px; border-radius: 980px;
-  border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.08);
-  font: 700 11px/1 var(--ui); color: var(--text);
-}
-.scene-card.playing .scene-card-word { border-color: var(--amber); color: var(--amber); }
-.scene-card-scope {
-  font-size: 12px; color: var(--muted);
+.horizon-meta {
+  margin: 0; font-size: 14px; line-height: 1.45; color: #ededf0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.scene-card-actions { display: flex; gap: 8px; margin-top: auto; }
-.scene-card-play {
-  flex: 1; min-height: 44px; padding: 0 18px;
-  border-radius: 980px;
-  border: 1px solid var(--line-2);
-  background: rgba(255,255,255,.10);
-  color: var(--text);
-  font: 700 13px/1 var(--ui);
+.horizon-actions {
+  margin-left: auto;
+  display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center;
+  background: var(--scrim);
+  border: 1px solid rgba(255,255,255,.30);
+  border-radius: var(--radius-tile);
+  padding: var(--space-2);
 }
-.scene-card-play:hover { background: rgba(255,255,255,.16); }
-.scene-card-play[aria-pressed="true"] { background: var(--amber); border-color: var(--amber); color: #211b08; }
-.scene-card-delete {
-  min-height: 44px; padding: 0 16px; flex: 0 0 auto;
-  border-radius: 980px;
-  border: 1px solid var(--line-2);
-  background: rgba(255,255,255,.10);
-  color: var(--text);
-  font: 700 13px/1 var(--ui);
+.horizon-play {
+  min-height: 48px; padding: 0 20px;
+  border-radius: var(--radius-pill);
+  border: 1px solid #fff;
+  background: #fff; color: #111;
+  font: 700 14px/1 var(--ui); white-space: nowrap;
 }
-.scene-card-delete:hover { background: rgba(255,255,255,.16); color: var(--red); border-color: #5a2722; }
-.scene-cards .empty { padding: 6px 2px; }
+.horizon-play:hover { background: #e8e8ec; }
+.horizon-play[aria-pressed="true"] { background: var(--amber); border-color: var(--amber); color: #171106; }
+.horizon-stop, .horizon-delete {
+  min-height: 48px; padding: 0 18px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255,255,255,.45);
+  background: transparent;
+  color: #fff;
+  font: 700 14px/1 var(--ui); white-space: nowrap;
+}
+.horizon-stop:hover { border-color: var(--red); color: var(--red); }
+.horizon-stop:disabled { opacity: .45; }
+.horizon-delete:hover { border-color: var(--red); color: var(--red); }
+.scene-horizons .empty { padding: 6px 2px; }
+.scene-board-title {
+  margin: 0; padding: var(--space-1) var(--space-3) 0;
+  font: 700 16px/1.3 var(--ui); color: var(--text);
+  flex: 0 0 auto;
+}
 
 /* Short desktop viewports: keep the same five bands but compact the mixer
    first, then the chain, so the Session never loses height. */

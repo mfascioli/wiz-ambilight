@@ -415,9 +415,10 @@ class ShellTests(unittest.TestCase):
                 self.assertIn(token, board)
         self.assertIn("scenes × groups × tracks", HTML)
 
-    def test_scene_cards_strip_sits_above_the_canonical_board(self):
-        # R3: one shortcut card per scene above the board; the board keeps
-        # every granular launch/stop, and no per-scene stop is invented.
+    def test_scene_horizons_sit_above_the_canonical_board(self):
+        # S3: one full-width horizon per scene above the board; the board
+        # keeps every granular launch/stop below it. Horizons launch,
+        # stop (this scene's holds) and delete through the R3 setters.
         self.assertIn('id="sceneCards"', HTML)
         self.assertLess(HTML.index('id="sceneCards"'), HTML.index('id="sceneBoard"'))
         self.assertIn("function renderSceneCards", JS)
@@ -436,25 +437,32 @@ class ShellTests(unittest.TestCase):
         self.assertIn('data-scene-apply="${esc(scene.name)}"', cards)
         self.assertIn('data-scene-target="all"', cards)
         self.assertIn('data-scene-delete="${esc(scene.name)}"', cards)
+        self.assertIn('data-scene-stop="${esc(scene.name)}"', cards)
+        self.assertIn("Play everywhere", cards)
         self.assertIn('aria-pressed="${playing}"', cards)
         self.assertNotIn("data-stop-target", cards)
         self.assertNotIn("stopClips", cards)
-        # Delegation reuses the board setters; no per-card listeners.
+        # Delegation reuses the board setters; no per-card listeners. The
+        # horizon Stop releases this scene's holds bulb by bulb, the same
+        # stopClips route Now's stop-all uses.
         self.assertIn('on("sceneCards", "click"', JS)
         bind = JS[JS.index('on("sceneCards", "click"'):JS.index('on("sceneBoard", "click"')]
         self.assertIn("deleteScene(remove.dataset.sceneDelete)", bind)
         self.assertIn("applyScene(clip.dataset.sceneApply", bind)
-        # The strip scrolls internally; both actions keep a 44px target.
-        self.assertIn(".scene-cards {", CSS)
-        self.assertIn("overflow-x: auto", CSS)
-        self.assertIn(".scene-card-play {\n  flex: 1; min-height: 44px;", CSS)
-        self.assertIn(".scene-card-delete {\n  min-height: 44px;", CSS)
-        # Cards stretch over the strip instead of leaving the right side
-        # empty, and Delete carries the same pill surface as Play.
-        self.assertIn(".scene-card {\n  flex: 1 0 248px;", CSS)
-        delete_rule = CSS[CSS.index(".scene-card-delete {"):CSS.index(".scene-card-delete:hover")]
-        self.assertIn("background: rgba(255,255,255,.10)", delete_rule)
-        self.assertIn("border: 1px solid var(--line-2)", delete_rule)
+        self.assertIn("stopClips(t.ip)", bind)
+        # Horizons scroll internally; every action keeps a >=44px target.
+        self.assertIn(".scene-horizons {", CSS)
+        horizons_rule = CSS[CSS.index(".scene-horizons {"):CSS.index(".scene-horizon {")]
+        self.assertIn("overflow-y: auto", horizons_rule)
+        self.assertIn(".horizon-play {\n  min-height: 48px;", CSS)
+        self.assertIn(".horizon-stop, .horizon-delete {\n  min-height: 48px;", CSS)
+        # Full-width bands carry the scene gradient; Delete is a ghost
+        # pill on scrim, always visible, never reveal-only.
+        self.assertIn(".scene-horizon {", CSS)
+        self.assertIn("linear-gradient(100deg, var(--c1", CSS)
+        delete_rule = CSS[CSS.index(".horizon-stop, .horizon-delete {"):CSS.index(".horizon-stop:hover")]
+        self.assertIn("background: transparent", delete_rule)
+        self.assertIn("border: 1px solid rgba(255,255,255,.45)", delete_rule)
 
     def test_snapshot_hash_ignores_only_the_documented_volatiles(self):
         # Behavioural: run the real snapshotHash/stableStringify block

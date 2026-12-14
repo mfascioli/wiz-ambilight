@@ -194,10 +194,15 @@ and unfold with it; no browser surface reads it any more.
 ### Session
 
 The session board is **scenes × groups × bulbs**, drawn like a DAW clip grid.
-Above it, one scene card per stored scene acts as a shortcut — launch on all
-groups or delete, with its playing/partial state in words — while the board
-below remains the canonical granular surface (per-group and per-bulb launches
-and releases; there is no per-scene stop).
+Above it, one full-width horizon per stored scene carries the scene's own
+gradient under a dark scrim — state in words (`Playing on <groups>` /
+`Partial` / `Not playing`, derived by `deriveSceneCardState`) plus the real
+count of bulbs holding it — with **Play everywhere**, **Stop** (this scene's
+holds, released bulb by bulb through `stopClips`) and **Delete scene**
+(always visible, same confirm flow as before). First you launch, then you
+fine-tune: the board below remains the canonical granular surface
+(per-group and per-bulb launches and releases, group/bulb stop row included).
+**Capture scene** keeps its head placement and dialog flow.
 Each row is a scene, each group is a column head, and each cell is the clip for
 one bulb in that group. A cell launches the scene into that bulb only; the group
 head launches it across the group. The indicators come from `mix.json` after

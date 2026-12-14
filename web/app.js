@@ -1330,7 +1330,7 @@
       cells.push(hint);
     }
     if (mountNodes(board, cells, key)) {
-      board.style.gridTemplateColumns = `128px repeat(${Math.max(1, columns)}, minmax(0, 1fr))`;
+      board.style.gridTemplateColumns = `128px repeat(${Math.max(1, columns)}, minmax(26px, 1fr))`;
     }
     }
     syncBoardColors(board);
@@ -1363,43 +1363,60 @@
     return { word, playing, anyAll, anySome };
   }
 
-  // R3: one card per stored scene above the canonical board — a shortcut
-  // to launch/delete, never a second board. There is deliberately no
-  // per-scene stop: Stop all stays in the head and the board keeps the
-  // per-group and per-bulb releases. Key first, like renderChannels, so a
-  // poll with unchanged holds never rebuilds the strip.
+  // S3 horizons (was the R3 card strip): one full-width band per stored
+  // scene above the canonical board — first you launch, then you fine-tune
+  // on the board. Same derivation and setters as R3 (deriveSceneCardState /
+  // applyScene / deleteScene); Stop releases this scene's holds through
+  // stopClips per bulb, the same route Now's stop-all uses. Key first,
+  // like renderChannels, so a poll with unchanged holds never rebuilds.
   function renderSceneCards() {
     const host = $("sceneCards");
     if (!host) return;
     const scenes = sceneEntries();
     const list = boardGroups();
+    const total = lights().length;
     const derived = scenes.map((scene) => {
       const states = list.map((group) => groupClipState(group, scene));
       const onGroups = list.filter((group, index) => states[index] !== "none").map((group) => group.name);
       const cardState = deriveSceneCardState(scene, states, trackPlayingFor(scene));
-      return { scene, word: cardState.word, onGroups, playing: cardState.playing };
+      const holding = tracks().filter((t) => t.hold && t.clip === scene.name).length;
+      return { scene, word: cardState.word, onGroups, playing: cardState.playing, holding };
     });
     const sig = JSON.stringify([
       scenes.map((scene) => scene.name),
-      derived.map((entry) => [entry.word, entry.onGroups]),
+      derived.map((entry) => [entry.word, entry.onGroups, entry.holding]),
       clipName(),
     ]);
     if (sameRender(host, sig)) return;
     const html = derived.length
-      ? derived.map(({ scene, word, onGroups, playing }) => {
-          const scopeText = onGroups.length ? `on: ${onGroups.join(", ")}` : "on: —";
+      ? derived.map(({ scene, word, onGroups, playing, holding }) => {
           const scopeWords = onGroups.length ? `, on ${onGroups.join(", ")}` : "";
-          return `<article class="scene-card${playing ? " playing" : word === "Partial" ? " partial" : ""}">
-            <div class="scene-card-head"><b title="${esc(scene.name)}">${esc(scene.name)}</b><span class="scene-card-word">${esc(word)}</span></div>
-            <span class="scene-card-scope" title="${esc(scopeText)}">${esc(scopeText)}</span>
-            <div class="scene-card-actions">
-              <button type="button" class="scene-card-play" data-scene-apply="${esc(scene.name)}" data-scene-target="all" aria-pressed="${playing}" aria-label="Play ${esc(scene.name)} on all groups, ${esc(word.toLowerCase())}${esc(scopeWords)}">Play</button>
-              <button type="button" class="scene-card-delete" data-scene-delete="${esc(scene.name)}" aria-label="Delete ${esc(scene.name)}, ${esc(word.toLowerCase())}${esc(scopeWords)}">Delete</button>
+          const pill = playing
+            ? `Playing on ${onGroups.join(", ")}`
+            : word;
+          const meta = holding
+            ? `${holding} of ${total} bulbs holding${onGroups.length ? ` · on ${onGroups.join(", ")}` : ""}`
+            : onGroups.length
+              ? `on ${onGroups.join(", ")}`
+              : "No bulb holding this look";
+          return `<article class="scene-horizon${playing ? " playing" : word === "Partial" ? " partial" : ""}" data-scene-horizon="${esc(scene.name)}">
+            <div class="horizon-txt"><span class="horizon-pill">${playing ? "<i></i>" : ""}${esc(pill)}</span><h3 class="horizon-name" title="${esc(scene.name)}">${esc(scene.name)}</h3><p class="horizon-meta" title="${esc(meta)}">${esc(meta)}</p></div>
+            <div class="horizon-actions">
+              <button type="button" class="horizon-play" data-scene-apply="${esc(scene.name)}" data-scene-target="all" aria-pressed="${playing}" aria-label="Play ${esc(scene.name)} on all groups, ${esc(word.toLowerCase())}${esc(scopeWords)}">▶ Play everywhere</button>
+              <button type="button" class="horizon-stop" data-scene-stop="${esc(scene.name)}" aria-label="Stop ${esc(scene.name)} everywhere" title="Stop ${esc(scene.name)} everywhere" ${holding ? "" : "disabled"}>■ Stop</button>
+              <button type="button" class="horizon-delete" data-scene-delete="${esc(scene.name)}" aria-label="Delete ${esc(scene.name)}, ${esc(word.toLowerCase())}${esc(scopeWords)}">Delete scene</button>
             </div>
           </article>`;
         }).join("")
       : '<div class="empty">No scenes stored — <b>Capture scene</b> to fill the board.</div>';
-    mountHTML(host, html, sig);
+    if (mountHTML(host, html, sig)) {
+      host.querySelectorAll("[data-scene-horizon]").forEach((band) => {
+        const pair = nowScenePair(scenes.find((s) => s.name === band.dataset.sceneHorizon));
+        if (!pair) return;
+        band.style.setProperty("--c1", pair[0]);
+        band.style.setProperty("--c2", pair[1]);
+      });
+    }
   }
 
   function syncBoardColors(board) {
@@ -5255,6 +5272,12 @@
     });
     on("stopScenes", "click", () => stopClips("all"));
     on("sceneCards", "click", (event) => {
+      const sceneStop = event.target.closest("[data-scene-stop]");
+      if (sceneStop) {
+        const name = sceneStop.dataset.sceneStop;
+        tracks().filter((t) => t.hold && t.clip === name).forEach((t) => stopClips(t.ip));
+        return undefined;
+      }
       const remove = event.target.closest("[data-scene-delete]");
       if (remove) return deleteScene(remove.dataset.sceneDelete);
       const clip = event.target.closest("[data-scene-apply]");
