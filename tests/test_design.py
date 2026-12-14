@@ -443,10 +443,12 @@ class ShellTests(unittest.TestCase):
         self.assertIn("scenes × groups × tracks", HTML)
 
     def test_scene_horizons_sit_above_the_canonical_board(self):
-        # S3: one full-width horizon per scene above the board; the board
-        # keeps every granular launch/stop below it. Horizons launch,
-        # stop (this scene's holds) and delete through the R3 setters.
+        # S3/T3: one gradient poster per scene in a flowing grid above
+        # the board, under a sentence title derived from the real holds;
+        # the board keeps every granular launch/stop below it. Posters
+        # launch, stop this scene and delete through the R3 setters.
         self.assertIn('id="sceneCards"', HTML)
+        self.assertIn('id="scenesSentence"', HTML)
         self.assertLess(HTML.index('id="sceneCards"'), HTML.index('id="sceneBoard"'))
         self.assertIn("function renderSceneCards", JS)
         self.assertIn("renderSceneCards();", JS)
@@ -466,6 +468,7 @@ class ShellTests(unittest.TestCase):
         self.assertIn('data-scene-delete="${esc(scene.name)}"', cards)
         self.assertIn('data-scene-stop="${esc(scene.name)}"', cards)
         self.assertIn("Play everywhere", cards)
+        self.assertIn("Stop this scene", cards)
         self.assertIn('aria-pressed="${playing}"', cards)
         self.assertNotIn("data-stop-target", cards)
         self.assertNotIn("stopClips", cards)
@@ -481,6 +484,8 @@ class ShellTests(unittest.TestCase):
         self.assertIn(".scene-horizons {", CSS)
         horizons_rule = CSS[CSS.index(".scene-horizons {"):CSS.index(".scene-horizon {")]
         self.assertIn("overflow-y: auto", horizons_rule)
+        self.assertIn("display: grid", horizons_rule)
+        self.assertIn(".scene-horizons { grid-template-columns: minmax(0, 1fr); }", CSS)
         self.assertIn(".horizon-play {\n  min-height: 48px;", CSS)
         self.assertIn(".horizon-stop, .horizon-delete {\n  min-height: 48px;", CSS)
         # Full-width bands carry the scene gradient; Delete is a ghost

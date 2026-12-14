@@ -2326,8 +2326,17 @@ button.scene-cell.name:hover { color: var(--amber); }
    orbs) carries the colour; every word sits on a dark scrim. Play/Stop/
    Delete keep the R3 setters (applyScene/stopClips/deleteScene); Delete
    is always visible (ghost on scrim), never reveal-only. */
+.scenes-title {
+  margin: 0; padding: var(--space-2) var(--space-3) 0;
+  font: 800 clamp(24px, 2.2vw, 34px)/1.12 var(--ui); letter-spacing: -.02em; color: var(--text);
+  text-wrap: balance; flex: 0 0 auto;
+}
+/* T3 posters: the scene cards flow in a grid (Apple "The Stage") and
+   stack to one column at <=1180; the strip scrolls internally. */
 .scene-horizons {
-  display: flex; flex-direction: column; gap: var(--space-2);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: var(--space-2);
   flex: 0 0 auto;
   padding: var(--space-2) var(--space-3);
   max-height: 55%;
@@ -2335,7 +2344,7 @@ button.scene-cell.name:hover { color: var(--amber); }
   min-width: 0;
 }
 .scene-horizon {
-  display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: stretch;
+  display: flex; flex-direction: column; gap: var(--space-2); align-items: stretch;
   border-radius: var(--radius-card);
   border: 1px solid rgba(255,255,255,.28);
   background: linear-gradient(100deg, var(--c1, #3a3a40), var(--c2, #232328));
@@ -2345,7 +2354,7 @@ button.scene-cell.name:hover { color: var(--amber); }
 .scene-horizon.playing { box-shadow: inset 0 0 0 2px var(--amber); }
 .scene-horizon.partial { border-style: dashed; border-color: rgba(252,190,17,.75); }
 .horizon-txt {
-  flex: 1 1 320px; min-width: 0;
+  flex: 0 0 auto; min-width: 0;
   background: var(--scrim);
   border: 1px solid rgba(255,255,255,.30);
   border-radius: var(--radius-tile);
@@ -2363,7 +2372,7 @@ button.scene-cell.name:hover { color: var(--amber); }
 .horizon-pill i { width: 9px; height: 9px; border-radius: 50%; background: #3ddc84; flex: none; }
 .horizon-name {
   margin: 8px 0 4px;
-  font: 800 28px/1.1 var(--ui); letter-spacing: -.01em; color: #fff;
+  font: 800 34px/1.08 var(--ui); letter-spacing: -.02em; color: #fff;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .horizon-meta {
@@ -2371,7 +2380,7 @@ button.scene-cell.name:hover { color: var(--amber); }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .horizon-actions {
-  margin-left: auto;
+  margin-top: auto;
   display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center;
   background: var(--scrim);
   border: 1px solid rgba(255,255,255,.30);
@@ -2398,7 +2407,7 @@ button.scene-cell.name:hover { color: var(--amber); }
 .horizon-stop:hover { border-color: var(--red); color: var(--red); }
 .horizon-stop:disabled { opacity: .45; }
 .horizon-delete:hover { border-color: var(--red); color: var(--red); }
-.scene-horizons .empty { padding: 6px 2px; }
+.scene-horizons .empty { padding: 6px 2px; grid-column: 1 / -1; }
 .scene-board-title {
   margin: 0; padding: var(--space-1) var(--space-3) 0;
   font: 700 16px/1.3 var(--ui); color: var(--text);
@@ -2432,6 +2441,8 @@ button.scene-cell.name:hover { color: var(--amber); }
   .rooms-stage { flex: 1; min-height: 0; }
   .bench-grid { grid-template-columns: 1fr; }
   .bench-direct-grid { grid-template-columns: minmax(0, 1fr); }
+  /* T3: scene posters stack to one column; the strip keeps its own scroll. */
+  .scene-horizons { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 720px) {
   .plan-zones { grid-template-columns: minmax(0, 1fr); }

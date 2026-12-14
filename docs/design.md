@@ -223,15 +223,21 @@ and unfold with it; no browser surface reads it any more.
 ### Session
 
 The session board is **scenes × groups × bulbs**, drawn like a DAW clip grid.
-Above it, one full-width horizon per stored scene carries the scene's own
-gradient under a dark scrim — state in words (`Playing on <groups>` /
-`Partial` / `Not playing`, derived by `deriveSceneCardState`) plus the real
-count of bulbs holding it — with **Play everywhere**, **Stop** (this scene's
-holds, released bulb by bulb through `stopClips`) and **Delete scene**
-(always visible, same confirm flow as before). First you launch, then you
-fine-tune: the board below remains the canonical granular surface
-(per-group and per-bulb launches and releases, group/bulb stop row included).
-**Capture scene** keeps its head placement and dialog flow.
+Above it, a sentence title derived from the real holds (`Movie night is
+playing on 8 of 8 bulbs.`) introduces one gradient poster per stored scene
+in a flowing grid (stacked to one column at ≤1180px) — the scene's own
+colours over a dark scrim, its name at poster size, state in words
+(`Playing on <groups>` / `Partial` / `Not playing`, derived by
+`deriveSceneCardState`) plus the real count of bulbs holding it — with
+**Play everywhere**, **Stop this scene** (this scene's holds only, released
+bulb by bulb through `stopClips`; worded apart from the orb's Stop sync)
+and **Delete scene** always visible at ≥44px, through the same confirm flow
+as before. First you launch, then you fine-tune: the board below, in the
+same continuous surface, remains the canonical granular surface (group and
+bulb heads, the STOP row, per-group and per-bulb launches and releases).
+**Stop all** keeps its head placement and wiring (`stopClips("all")`), and
+**Capture scene** keeps its head placement and dialog flow, prominent beside
+it without competing with the poster Play actions.
 Each row is a scene, each group is a column head, and each cell is the clip for
 one bulb in that group. A cell launches the scene into that bulb only; the group
 head launches it across the group. The indicators come from `mix.json` after

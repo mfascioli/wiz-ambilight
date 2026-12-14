@@ -1393,12 +1393,14 @@
     return { word, playing, anyAll, anySome };
   }
 
-  // S3 horizons (was the R3 card strip): one full-width band per stored
-  // scene above the canonical board — first you launch, then you fine-tune
-  // on the board. Same derivation and setters as R3 (deriveSceneCardState /
-  // applyScene / deleteScene); Stop releases this scene's holds through
-  // stopClips per bulb, the same route Now's stop-all uses. Key first,
-  // like renderChannels, so a poll with unchanged holds never rebuilds.
+  // S3 horizons, T3 posters (Apple "The Stage"): one gradient poster card
+  // per stored scene in a flowing grid above the canonical board — first
+  // you launch, then you fine-tune on the board. Same derivation and
+  // setters as R3/S3 (deriveSceneCardState / applyScene / deleteScene);
+  // Stop this scene releases this scene's holds through stopClips per
+  // bulb, the same route Now's stop-all uses. The window sentence above
+  // the posters derives from the same holds. Key first, like
+  // renderChannels, so a poll with unchanged holds never rebuilds.
   function renderSceneCards() {
     const host = $("sceneCards");
     if (!host) return;
@@ -1417,6 +1419,24 @@
       derived.map((entry) => [entry.word, entry.onGroups, entry.holding]),
       clipName(),
     ]);
+    // Window sentence from the same real holds (directed write): the
+    // count covers only holds carrying a scene clip (a shaper hold
+    // without a clip never inflates it), and the verb follows the same
+    // session.running truth Now's sentence uses — loaded, not playing,
+    // while sync is stopped.
+    const heldNames = clipNames();
+    const heldScenes = tracks().filter((track) => track.hold && heldNames.includes(track.clip)).length;
+    const syncRunning = Boolean(state.snapshot?.session?.running);
+    setText(
+      $("scenesSentence"),
+      !heldScenes
+        ? "No scene is playing."
+        : !syncRunning
+          ? `${heldNames.join(", ")} loaded — sync stopped.`
+          : heldNames.length === 1
+            ? `${heldNames[0]} is playing on ${heldScenes} of ${total} bulbs.`
+            : `${heldScenes} bulbs are holding ${heldNames.length} scenes.`,
+    );
     if (sameRender(host, sig)) return;
     const html = derived.length
       ? derived.map(({ scene, word, onGroups, playing, holding }) => {
@@ -1433,7 +1453,7 @@
             <div class="horizon-txt"><span class="horizon-pill">${playing ? "<i></i>" : ""}${esc(pill)}</span><h3 class="horizon-name" title="${esc(scene.name)}">${esc(scene.name)}</h3><p class="horizon-meta" title="${esc(meta)}">${esc(meta)}</p></div>
             <div class="horizon-actions">
               <button type="button" class="horizon-play" data-scene-apply="${esc(scene.name)}" data-scene-target="all" aria-pressed="${playing}" aria-label="Play ${esc(scene.name)} on all groups, ${esc(word.toLowerCase())}${esc(scopeWords)}">▶ Play everywhere</button>
-              <button type="button" class="horizon-stop" data-scene-stop="${esc(scene.name)}" aria-label="Stop ${esc(scene.name)} everywhere" title="Stop ${esc(scene.name)} everywhere" ${holding ? "" : "disabled"}>■ Stop</button>
+              <button type="button" class="horizon-stop" data-scene-stop="${esc(scene.name)}" aria-label="Stop this scene ${esc(scene.name)}" title="Stop this scene ${esc(scene.name)}" ${holding ? "" : "disabled"}>■ Stop this scene</button>
               <button type="button" class="horizon-delete" data-scene-delete="${esc(scene.name)}" aria-label="Delete ${esc(scene.name)}, ${esc(word.toLowerCase())}${esc(scopeWords)}">Delete scene</button>
             </div>
           </article>`;
