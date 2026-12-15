@@ -900,6 +900,30 @@ def build_command(config: dict, core, demo: bool = False):
             config.get("react_bands"), len(eq_bands)
         )
     ]
+    # S6 effect-gate tokens (only gathered when the Director is on, the
+    # same guard as the other --director* flags below). director_audio_
+    # analyzer deliberately gets NO flag: it stays inert until an
+    # analyser build exists for the Director (D3 deferred, declared).
+    _effect_flags = []
+    if config.get("director_enabled"):
+        _effect_flags.append(
+            "--director-effects"
+            if config.get("director_effects", True)
+            else "--no-director-effects"
+        )
+        for _effect_name, _effect_key in (
+            ("breathing", "director_effect_breathing"),
+            ("candle", "director_effect_candle"),
+            ("heartbeat", "director_effect_heartbeat"),
+            ("suspense", "director_effect_suspense"),
+            ("beat", "director_effect_beat"),
+            ("flash", "director_effect_flash"),
+        ):
+            _effect_flags.append(
+                f"--director-effect-{_effect_name}"
+                if config.get(_effect_key, True)
+                else f"--no-director-effect-{_effect_name}"
+            )
     argv = [
         sys.executable,
         str(SCRIPT),
@@ -972,14 +996,23 @@ def build_command(config: dict, core, demo: bool = False):
         "--vibrance",
         f"{config.get('vibrance', 1.0):g}",
         *(["--white-leds"] if config.get("white_leds") else []),
-        # S5a: only the Director switch + sensitivity/rate travel to
-        # run_sync today (the S2 CLI). video_source/screen_*/audio_source
-        # and the per-effect gates above are normalized and persisted
-        # here but deliberately NOT passed: run_sync does not accept
-        # them until S6, and unknown flags would break startup. They
-        # ride along in S6. Changing any of these keys restarts the sync
-        # by the existing patch rule (keys outside groups/colors
-        # restart); that logic is intentionally not touched.
+        # S6: source selection always travels (defaults mpv/mpv keep the
+        # sync on today's paths); the monitor name only when set.
+        # Effect gates travel only with --director (see _effect_flags
+        # above). Changing any of these keys restarts the sync by the
+        # existing patch rule (keys outside groups/colors restart);
+        # that logic is intentionally not touched.
+        "--video-source",
+        config.get("video_source", "mpv"),
+        "--audio-source",
+        config.get("audio_source", "mpv"),
+        "--screen-fps",
+        str(int(config.get("screen_fps", 2))),
+        *(
+            ["--screen-monitor", config["screen_monitor"]]
+            if config.get("screen_monitor")
+            else []
+        ),
         *(
             [
                 "--director",
@@ -991,6 +1024,7 @@ def build_command(config: dict, core, demo: bool = False):
             if config.get("director_enabled")
             else []
         ),
+        *_effect_flags,
         "--brightness",
         str(config["brightness"]),
         "--sampling",

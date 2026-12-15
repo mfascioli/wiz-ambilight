@@ -2674,6 +2674,179 @@ class DirectorSetDirectorTests(unittest.TestCase):
         self.assertEqual(params["punch"], 2.0)
 
 
+class DirectorEffectGateTests(unittest.TestCase):
+    """S6: per-effect gates on the multipliers only (never amount/mood)."""
+
+    def test_master_off_forces_multipliers_but_keeps_amount(self):
+        r = m.Reaction("color", amount=0.8)
+        dec = _fake_decision(reaction_pref=None)
+        r.set_director(dec, sensitivity=1.0, persistent_due=True,
+                       effect_gates={"master": False})
+        self.assertEqual(r._dir_continuous, 1.0)
+        self.assertEqual(r._dir_transient, 1.0)
+        self.assertAlmostEqual(r._dir_amount_scale, 1.2)  # amount NOT gated
+
+    def test_continuous_gate_only_blocks_its_effect(self):
+        dec = _fake_decision(reaction_pref=None, continuous_effect="breathing")
+        r = m.Reaction("color", amount=0.8)
+        r.set_director(dec, sensitivity=1.0, persistent_due=True,
+                       effect_gates={"breathing": False})
+        self.assertEqual(r._dir_continuous, 1.0)
+        self.assertAlmostEqual(r._dir_transient, 1.4)  # transient untouched
+        r2 = m.Reaction("color", amount=0.8)
+        r2.set_director(dec, sensitivity=1.0, persistent_due=True,
+                        effect_gates={"heartbeat": False})
+        self.assertAlmostEqual(r2._dir_continuous, 1.2)  # other gate open
+
+    def test_beat_and_flash_gates_ignore_aggregate(self):
+        beat_dec = _fake_decision(reaction_pref=None)
+        r = m.Reaction("color", amount=0.8)
+        r.set_director(beat_dec, sensitivity=1.0, persistent_due=False,
+                       effect_gates={"beat_pulse": False})
+        self.assertEqual(r._dir_transient, 1.0)
+        flash_dec = _fake_decision(
+            reaction_pref=None,
+            transient_events=(SimpleNamespace(kind="jump_scare"),))
+        r2 = m.Reaction("color", amount=0.8)
+        r2.set_director(flash_dec, sensitivity=1.0, persistent_due=False,
+                        effect_gates={"flash": False})
+        self.assertEqual(r2._dir_transient, 1.0)
+        # Same flash decision with the gate open applies normally.
+        r3 = m.Reaction("color", amount=0.8)
+        r3.set_director(flash_dec, sensitivity=1.0, persistent_due=False,
+                        effect_gates={"flash": True})
+        self.assertAlmostEqual(r3._dir_transient, 1.4)
+
+    def test_all_on_is_identical_to_no_gates_golden(self):
+        dec = _fake_decision(reaction_pref=None)
+        gated = m.Reaction("color", amount=0.8)
+        gated.set_director(dec, sensitivity=1.0, persistent_due=True,
+                           effect_gates=m.director_effect_gates_from_args(
+                               SimpleNamespace()))
+        plain = m.Reaction("color", amount=0.8)
+        plain.set_director(dec, sensitivity=1.0, persistent_due=True)
+        self.assertEqual(gated._dir_amount_scale, plain._dir_amount_scale)
+        self.assertEqual(gated._dir_continuous, plain._dir_continuous)
+        self.assertEqual(gated._dir_transient, plain._dir_transient)
+        self.assertEqual(gated._dir_transient_kinds, plain._dir_transient_kinds)
+
+    def test_amount_zero_veto_precedes_gates(self):
+        r = m.Reaction("color", amount=0.0)
+        r.set_director(_fake_decision(reaction_pref=None), sensitivity=2.0,
+                       persistent_due=True,
+                       effect_gates={"master": True, "breathing": True})
+        self.assertEqual(r._dir_amount_scale, 1.0)
+        self.assertEqual(r._dir_continuous, 1.0)
+        self.assertEqual(r._dir_transient, 1.0)
+
+    def test_gates_from_args_mapping(self):
+        gates = m.director_effect_gates_from_args(SimpleNamespace(
+            director_effects=False, director_effect_candle=False,
+            director_effect_beat=False))
+        self.assertFalse(gates["master"])
+        self.assertFalse(gates["candle_flicker"])
+        self.assertFalse(gates["beat_pulse"])
+        self.assertTrue(gates["breathing"])
+        self.assertTrue(gates["flash"])
+
+
+class SignalPayloadTests(unittest.TestCase):
+    """S6 pure helpers: read/freshness/substitution/synthesis."""
+
+    def test_read_signal_payload_failures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "nope.json"
+            self.assertIsNone(m.read_signal_payload(missing))
+            bad = Path(tmp) / "bad.json"
+            bad.write_text("{nope", encoding="utf-8")
+            self.assertIsNone(m.read_signal_payload(bad))
+            nondict = Path(tmp) / "list.json"
+            nondict.write_text("[1, 2]", encoding="utf-8")
+            self.assertIsNone(m.read_signal_payload(nondict))
+            good = Path(tmp) / "good.json"
+            good.write_text('{"valid": true, "zones": {}}', encoding="utf-8")
+            self.assertEqual(m.read_signal_payload(good),
+                             {"valid": True, "zones": {}})
+
+    def test_freshness_edges_and_ttl_clamp(self):
+        fresh = m.signal_payload_fresh
+        self.assertTrue(fresh({"ttl_s": 2.0}, 1.9))
+        self.assertFalse(fresh({"ttl_s": 2.0}, 2.0))   # == ttl is stale
+        self.assertFalse(fresh({"ttl_s": 2.0}, 2.1))
+        self.assertTrue(fresh({}, 1.9))                # default ttl 2.0
+        self.assertFalse(fresh({"ttl_s": "x"}, 2.5))
+        self.assertTrue(fresh({"ttl_s": 100.0}, 9.9))  # clamped to 10
+        self.assertFalse(fresh({"ttl_s": 100.0}, 10.0))
+        self.assertTrue(fresh({"ttl_s": 0.1}, 0.9))    # clamped to 1
+
+    def test_apply_screen_zones_substitutes_and_clears_mpv_flags(self):
+        state = {"zones": {"all": [1, 1, 1]}, "grid_stats": {"mean": 1},
+                 "error": "grab failed", "paused": True, "audio": {"rms": -20}}
+        payload = {"valid": True, "zones": {"all": [9, 9, 9]},
+                   "grid_stats": {"mean": 5.0}}
+        eff = m.apply_screen_zones(state, payload)
+        self.assertEqual(eff["zones"], {"all": [9, 9, 9]})
+        self.assertEqual(eff["grid_stats"], {"mean": 5.0})
+        self.assertNotIn("error", eff)
+        self.assertNotIn("paused", eff)
+        self.assertEqual(state["zones"], {"all": [1, 1, 1]})  # input untouched
+        # Non-dict grid_stats is dropped, never passed through.
+        eff2 = m.apply_screen_zones(state, {"valid": True,
+                                            "zones": {"all": [2, 2, 2]},
+                                            "grid_stats": [1, 2]})
+        self.assertNotIn("grid_stats", eff2)
+
+    def test_apply_screen_zones_missing_payload_invents_nothing(self):
+        state = {"zones": {"all": [1, 1, 1]}, "grid_stats": {"mean": 1}}
+        for payload in (None, {"valid": False, "zones": {"all": [3, 3, 3]}},
+                        {"valid": True, "zones": None}, "junk"):
+            eff = m.apply_screen_zones(state, payload)
+            self.assertNotIn("zones", eff)
+            self.assertNotIn("grid_stats", eff)
+        # Screen selected but no payload -> the frame gate sees no zones:
+        # Director clock does not advance on this state.
+        eff = m.apply_screen_zones(state, None)
+        self.assertFalse(m.director_sample_clock_updates(eff, False))
+
+    def test_synthesize_system_audio_feeds_read_audio(self):
+        payload = {
+            "valid": True, "rms_db": -18.0, "peak_db": -9.0, "crest_db": 9.0,
+            "bands_db": [-30.0, -24.0, -20.0, -18.0, -22.0, -26.0, -30.0, -34.0],
+            "band_peaks_db": [None] * 8,
+        }
+        audio = m.synthesize_system_audio(payload)
+        self.assertEqual(set(audio), {"rms", "peak", "crest", "zcr", "l", "r",
+                                      "bands", "band_peaks"})
+        self.assertEqual(audio["rms"], -18.0)
+        self.assertEqual(audio["bands"], payload["bands_db"])
+        self.assertEqual(audio["band_peaks"], [None] * 8)  # not copied bands
+        r = m.Reaction("vu", amount=0.8)
+        r._read_audio(0.0, audio, {}, ["192.0.2.11"], None)  # must not raise
+        self.assertTrue(any(v is not None for v in r.band_db))
+        # Missing peaks key entirely also tolerates.
+        payload2 = dict(payload)
+        del payload2["band_peaks_db"]
+        audio2 = m.synthesize_system_audio(payload2)
+        self.assertIsNone(audio2["band_peaks"])
+        r2 = m.Reaction("vu", amount=0.8)
+        r2._read_audio(0.0, audio2, {}, ["192.0.2.11"], None)
+        # Invalid payload -> audio absent in the effective state.
+        eff = m.apply_system_audio({"audio": {"rms": -1}}, {"valid": False})
+        self.assertNotIn("audio", eff)
+        eff = m.apply_system_audio({"audio": {"rms": -1}}, None)
+        self.assertNotIn("audio", eff)
+
+
+class SourceFlagParserTests(unittest.TestCase):
+    def test_help_parses_with_new_boolean_optional_flags(self):
+        # Regression: passing both --director-effect-X and the explicit
+        # --no- form to BooleanOptionalAction raised ValueError at
+        # parser construction, breaking even --help.
+        with self.assertRaises(SystemExit) as caught:
+            m.main(["--help"])
+        self.assertEqual(caught.exception.code, 0)
+
+
 class DirectorSetModeTests(unittest.TestCase):
     def test_cross_family_ignored(self):
         r = m.Reaction("vu", amount=0.8)

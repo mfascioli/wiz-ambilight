@@ -1387,6 +1387,122 @@ def director_grid_stats(state):
     return stats if isinstance(stats, dict) else None
 
 
+# ---------------------------------------------------------------------------
+# Sidecar signal consumption (S6): visual-signal.json / audio-signal.json.
+# Only polled when the matching source is selected (defaults mpv/mpv read
+# no new files at all). Freshness is by file mtime against the wall clock
+# (the payload `ts` is monotonic in ANOTHER process and only orders seq).
+# ---------------------------------------------------------------------------
+
+def read_signal_payload(path):
+    """Parse a sidecar signal file -> dict, or None on any failure."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except (OSError, ValueError, TypeError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def signal_payload_fresh(payload, age_s) -> bool:
+    """Fresh iff age < ttl (an age exactly == ttl is NOT fresh).
+
+    ttl_s comes from the payload, clamped to [1, 10]; a missing or
+    non-finite ttl defaults to 2.0 s.
+    """
+    ttl = finite_float(payload.get("ttl_s")) if isinstance(payload, dict) else None
+    ttl = 2.0 if ttl is None else max(1.0, min(10.0, ttl))
+    try:
+        age = float(age_s)
+    except (TypeError, ValueError):
+        return False
+    return age < ttl
+
+
+def apply_screen_zones(state, payload):
+    """Effective state with screen zones substituted (§2.3 seam).
+
+    A fresh valid payload (caller already filtered freshness/valid)
+    replaces zones and grid_stats (grid_stats only when dict, else the
+    key is dropped — the S3 path handles absence) and clears the mpv
+    error/paused/eof flags: with screen selected, mpv's flags are not
+    the video authority. A missing/invalid payload leaves zones
+    ABSENT (explicit selection never silently falls back to mpv
+    zones). The input state is never mutated.
+    """
+    effective = dict(state) if isinstance(state, dict) else {}
+    zones = payload.get("zones") if isinstance(payload, dict) else None
+    if not (isinstance(payload, dict) and payload.get("valid")
+            and isinstance(zones, dict)):
+        effective.pop("zones", None)
+        effective.pop("grid_stats", None)
+        return effective
+    effective["zones"] = zones
+    if isinstance(payload.get("grid_stats"), dict):
+        effective["grid_stats"] = payload["grid_stats"]
+    else:
+        effective.pop("grid_stats", None)
+    for flag in ("error", "paused", "eof"):
+        effective.pop(flag, None)
+    return effective
+
+
+def synthesize_system_audio(payload):
+    """Audio dict for Reaction._read_audio from an audio-signal payload.
+
+    Keys mirror exactly what _read_audio and director.audio_from_lua
+    consume (rms/l for fallback, peak, crest, zcr, bands, band_peaks).
+    band_peaks passes through as-is: _read_audio tolerates missing/None
+    peaks (hot_db falls back to the RMS band value), so copying bands
+    AS peaks would fabricate attack levels — deliberately not done.
+    """
+    if not isinstance(payload, dict):
+        return None
+    return {
+        "rms": payload.get("rms_db"),
+        "peak": payload.get("peak_db"),
+        "crest": payload.get("crest_db"),
+        "zcr": payload.get("zcr"),
+        "l": payload.get("l"),
+        "r": payload.get("r"),
+        "bands": payload.get("bands_db"),
+        "band_peaks": payload.get("band_peaks_db"),
+    }
+
+
+def apply_system_audio(state, payload):
+    """Effective state with synthesized system audio (or audio absent)."""
+    effective = dict(state) if isinstance(state, dict) else {}
+    audio = synthesize_system_audio(payload)
+    if audio is None or not payload.get("valid"):
+        effective.pop("audio", None)
+        return effective
+    effective["audio"] = audio
+    return effective
+
+
+def director_effect_gates_from_args(args) -> dict:
+    """Resolve effect gates from CLI args (all default permissive).
+
+    Keys are the REAL director.py names: continuous effects
+    breathing/candle_flicker/heartbeat/suspense_swell, transient
+    beat_pulse (gate --director-effect-beat) and the flash family
+    (jump_scare + cut, gate --director-effect-flash), plus `master`.
+    """
+    def _gate(attr):
+        return bool(getattr(args, attr, True))
+
+    return {
+        "master": _gate("director_effects"),
+        "breathing": _gate("director_effect_breathing"),
+        "candle_flicker": _gate("director_effect_candle"),
+        "heartbeat": _gate("director_effect_heartbeat"),
+        "suspense_swell": _gate("director_effect_suspense"),
+        "beat_pulse": _gate("director_effect_beat"),
+        "flash": _gate("director_effect_flash"),
+    }
+
+
 def director_stats_block(info, enabled: bool):
     """Stats payload block for the Director (diagnostics only, S2 §9).
 
@@ -2578,7 +2694,7 @@ class Reaction:
         self.smoothed = {}
         return True
 
-    def set_director(self, decision, sensitivity: float = 1.0, persistent_due: bool = False) -> None:
+    def set_director(self, decision, sensitivity: float = 1.0, persistent_due: bool = False, effect_gates=None) -> None:
         """Install a Director Decision (S2). Two planes, two rates:
 
         - transient plane: updated on every call (multiplier + kinds);
@@ -2593,6 +2709,17 @@ class Reaction:
         event) is already flashed by the reaction's own envelope, so the
         aggregated Director transient multiplier is ignored that step;
         the continuous multiplier and flash events still apply.
+
+        Effect gates (S6, `effect_gates` from run_sync; None/all-missing
+        is permissive = pre-S6 behaviour): master off forces continuous
+        and transient multipliers to 1.0; a gated continuous effect
+        (breathing/candle_flicker/heartbeat/suspense_swell) forces only
+        the continuous multiplier to 1.0; beat off ignores an aggregate
+        carrying beat_pulse, flash off ignores one carrying jump_scare
+        or cut (same conservative pattern as anti-double-pulse).
+        Amount scale, mood and reaction preference are NOT gated —
+        only the effect multipliers. The amount-0 veto above still
+        precedes every gate.
         """
         if self.amount == 0 or decision is None:
             self._dir_amount_scale = 1.0
@@ -2607,6 +2734,8 @@ class Reaction:
             self._dir_transient = 1.0
             self._dir_transient_kinds = ()
             return
+        gates = effect_gates or {}
+        master_ok = bool(gates.get("master", True))
         if persistent_due:
             pref = getattr(decision, "reaction_pref", None)
             if pref and pref != self.mode:
@@ -2615,8 +2744,19 @@ class Reaction:
                 0.5, min(1.3, 1.0 + (float(getattr(decision, "amount_scale", 1.0)) - 1.0) * sens))
             self._dir_continuous = max(
                 0.55, min(1.25, 1.0 + (float(getattr(decision, "continuous_multiplier", 1.0)) - 1.0) * sens))
+            cont_name = getattr(decision, "continuous_effect", None)
+            if not master_ok or (cont_name and not gates.get(cont_name, True)):
+                self._dir_continuous = 1.0
         kinds = tuple(e.kind for e in (getattr(decision, "transient_events", ()) or ()))
         trans = float(getattr(decision, "transient_multiplier", 1.0))
+        beat_ok = bool(gates.get("beat_pulse", gates.get("beat", True)))
+        flash_ok = bool(gates.get("flash", True))
+        if not master_ok:
+            trans = 1.0
+        elif not beat_ok and "beat_pulse" in kinds:
+            trans = 1.0
+        elif not flash_ok and ("jump_scare" in kinds or "cut" in kinds):
+            trans = 1.0
         if (self.mode == "beat" and "beat_pulse" in kinds) or (self.mode == "cut" and "cut" in kinds):
             trans = 1.0
         self._dir_transient = max(1.0, min(1.75, 1.0 + (trans - 1.0) * sens))
@@ -3545,8 +3685,32 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
     # Lua still accumulates grid_stats unconditionally (state-file
     # telemetry, O(1) per sampled cell — S3.2 doc §0 precision note).
     director_sens = clamp_director_sensitivity(getattr(args, "director_sensitivity", 1.0))
+    director_effect_gates = director_effect_gates_from_args(args)
     _dr = getattr(args, "director_rate_hz", 2)
     director_rate = max(1, min(5, int(2 if _dr is None else _dr)))
+    # S6 source selection. With the defaults (mpv/mpv) no sidecar file is
+    # ever statted or read: the poll below is fully inert.
+    video_source = getattr(args, "video_source", "mpv") or "mpv"
+    audio_source = getattr(args, "audio_source", "mpv") or "mpv"
+    _sf = getattr(args, "screen_fps", 2)
+    screen_fps = max(1, min(5, int(2 if _sf is None else _sf)))
+    _signal_cache = {"visual": (None, None), "audio": (None, None)}
+
+    def _fresh_signal_payload(kind, filename):
+        """Cached sidecar payload when fresh+valid, else None (S6 poll)."""
+        try:
+            stat = (runtime_dir() / filename).stat()
+        except OSError:
+            return None
+        cache_key = (stat.st_mtime_ns, stat.st_size)
+        cached_key, cached_payload = _signal_cache[kind]
+        if cached_key != cache_key:
+            cached_payload = read_signal_payload(runtime_dir() / filename)
+            _signal_cache[kind] = (cache_key, cached_payload)
+        if not isinstance(cached_payload, dict) or not cached_payload.get("valid"):
+            return None
+        age = time.time() - stat.st_mtime
+        return cached_payload if signal_payload_fresh(cached_payload, age) else None
     director_obj = None
     director_mod = None
     director_seq_v = 0
@@ -3587,7 +3751,7 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
         # falls to idle later, on a fresh evidenced step (S1 semantics).
         nonlocal director_neutral, director_info
         neutral = director_neutral_decision(director_mod.Decision)
-        reaction.set_director(neutral, director_sens, persistent_due=True)
+        reaction.set_director(neutral, director_sens, persistent_due=True, effect_gates=director_effect_gates)
         director_info = {
             "mood": "idle", "confidence": 0.0, "intensity": 0.0,
             "amount_scale": reaction._dir_amount_scale, "reaction_pref": None,
@@ -3746,6 +3910,20 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
                 last_key = key
                 state = read_state(state_path)
                 if isinstance(state, dict) and state.get("active"):
+                    # S6 substitution (only when a non-mpv source is
+                    # selected): build the effective state BEFORE the
+                    # Director sample clock and the frame gate below, so
+                    # screen zones / system audio count as the signals
+                    # they are. mpv/mpv defaults skip this entirely.
+                    if video_source == "screen" or audio_source == "system":
+                        if video_source == "screen":
+                            state = apply_screen_zones(
+                                state,
+                                _fresh_signal_payload("visual", "visual-signal.json"))
+                        if audio_source == "system":
+                            state = apply_system_audio(
+                                state,
+                                _fresh_signal_payload("audio", "audio-signal.json"))
                     if isinstance(state.get("w"), int) and isinstance(state.get("h"), int):
                         if state["w"] > 0 and state["h"] > 0:
                             capture_size = (state["w"], state["h"])
@@ -3789,7 +3967,7 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
                             _frozen = director_obj.step(
                                 now, None, None,
                                 family=director_family(reaction.mode), running=False)
-                            reaction.set_director(_frozen, director_sens, persistent_due=False)
+                            reaction.set_director(_frozen, director_sens, persistent_due=False, effect_gates=director_effect_gates)
                             _director_note(_frozen)
                     else:
                         zones = state.get("zones")
@@ -3859,7 +4037,7 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
                                         director_last_persistent_at, now, director_rate)
                                     if _due:
                                         director_last_persistent_at = now
-                                    reaction.set_director(_dec, director_sens, persistent_due=_due)
+                                    reaction.set_director(_dec, director_sens, persistent_due=_due, effect_gates=director_effect_gates)
                                     _director_note(_dec)
                                     director_neutral = False
                             reaction.update(now, state, raw, lights, zone_names)
@@ -4716,6 +4894,48 @@ def main(argv=None) -> int:
         default=2,
         help="persistent-plane install rate in Hz, 1-5 (default: 2)",
     )
+    parser.add_argument(
+        "--video-source",
+        choices=["mpv", "screen"],
+        default="mpv",
+        help="video zones source: mpv Lua state or the screen sidecar "
+        "visual-signal.json (default: mpv)",
+    )
+    parser.add_argument(
+        "--screen-monitor",
+        default="",
+        help="screen monitor name for the sidecar (default: sidecar primary)",
+    )
+    parser.add_argument(
+        "--screen-fps",
+        type=int,
+        default=2,
+        help="screen sidecar capture rate in Hz, 1-5 (default: 2)",
+    )
+    parser.add_argument(
+        "--audio-source",
+        choices=["mpv", "system"],
+        default="mpv",
+        help="audio levels source: mpv Lua state or the loopback sidecar "
+        "audio-signal.json (default: mpv)",
+    )
+    parser.add_argument(
+        "--director-effects",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="master gate for Director effect multipliers (default: on)",
+    )
+    for _effect_name in ("breathing", "candle", "heartbeat", "suspense", "beat", "flash"):
+        # BooleanOptionalAction auto-generates the --no- form from the
+        # single long option (passing both forms explicitly is invalid).
+        parser.add_argument(
+            f"--director-effect-{_effect_name}",
+            action=argparse.BooleanOptionalAction,
+            default=True,
+            dest=f"director_effect_{_effect_name}",
+            help=f"gate the {_effect_name} Director effect (default: on)",
+        )
+    del _effect_name
     parser.add_argument(
         "--on-exit", choices=["leave", "off"], default="leave", help="what to do when mpv quits"
     )

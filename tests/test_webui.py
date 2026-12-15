@@ -716,9 +716,9 @@ class CommandTests(unittest.TestCase):
         self.assertNotIn("--director-sensitivity", argv)
         self.assertNotIn("--director-rate-hz", argv)
 
-    def test_source_and_effect_keys_not_passed_yet(self):
-        # S5a: persisted but inert until S6 — run_sync would reject
-        # unknown flags, so none of these may appear in argv.
+    def test_source_flags_travel_effects_gated_by_director(self):
+        # S6: source flags always travel; effect tokens only with the
+        # Director on. director_audio_analyzer stays flagless (D3).
         config = make_config(
             lights={"10.0.0.1": {"enabled": True}},
             director_enabled=True,
@@ -726,15 +726,33 @@ class CommandTests(unittest.TestCase):
             screen_monitor="DP-1",
             screen_fps=4,
             audio_source="system",
+            director_effects=True,
             director_effect_beat=False,
+            director_effect_flash=True,
             director_audio_analyzer=True,
         )
         argv, _ips, _zones = webui.build_command(config, m, demo=True)
-        joined = " ".join(argv)
-        for flag in ("--video-source", "--screen-monitor", "--screen-fps",
-                     "--audio-source", "--director-effect",
-                     "--director-audio-analyzer"):
-            self.assertNotIn(flag, joined)
+        self.assertEqual(argv[argv.index("--video-source") + 1], "screen")
+        self.assertEqual(argv[argv.index("--audio-source") + 1], "system")
+        self.assertEqual(argv[argv.index("--screen-fps") + 1], "4")
+        self.assertEqual(argv[argv.index("--screen-monitor") + 1], "DP-1")
+        self.assertIn("--director-effects", argv)
+        self.assertIn("--no-director-effect-beat", argv)
+        self.assertIn("--director-effect-flash", argv)
+        self.assertIn("--director-effect-breathing", argv)
+        self.assertNotIn("--director-audio-analyzer", " ".join(argv))
+
+    def test_source_defaults_travel_director_off_has_no_effect_tokens(self):
+        config = make_config(lights={"10.0.0.1": {"enabled": True}})
+        argv, _ips, _zones = webui.build_command(config, m, demo=True)
+        self.assertEqual(argv[argv.index("--video-source") + 1], "mpv")
+        self.assertEqual(argv[argv.index("--audio-source") + 1], "mpv")
+        self.assertEqual(argv[argv.index("--screen-fps") + 1], "2")
+        self.assertNotIn("--screen-monitor", argv)
+        self.assertNotIn("--director", argv)
+        self.assertNotIn("--director-effects", argv)
+        self.assertNotIn("--no-director-effects", argv)
+        self.assertFalse([a for a in argv if "director-effect" in a])
 
     def test_white_leds_flag(self):
         config = make_config(
