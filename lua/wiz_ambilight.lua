@@ -760,7 +760,7 @@ local function emit(paused, eof, result, err)
         if result.grid_stats then
             local gs = result.grid_stats
             parts[#parts + 1] = string.format(
-                ',"grid_stats":{"mean":%.2f,"std":%.2f,"p95":%d,"zero_frac":%.4f}',
+                ',"grid_stats":{"mean":%.6f,"std":%.6f,"p95":%d,"zero_frac":%.6f}',
                 gs.mean, gs.std, gs.p95, gs.zero_frac)
         end
     end

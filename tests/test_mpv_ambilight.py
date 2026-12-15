@@ -3059,6 +3059,66 @@ class DirectorGridStatsTests(unittest.TestCase):
         self.assertEqual(list(raw["192.0.2.11"]), [4, 4, 4])
         self.assertEqual(r.dimming("192.0.2.11", 100, 0.0, 0.1), 100)
 
+    def test_s31_precision_boundary_not_black(self):
+        # S3.1 regression (real user case, 112x112 grid): true stats sit
+        # just OUTSIDE the suspect thresholds (std 1.20428 > 1.2,
+        # zero_frac 0.9799904 < 0.98) and must never confirm black. The
+        # old %.2f/%.4f emission rounded them onto the thresholds
+        # (std 1.20, zero_frac 0.9800) and DID confirm — see control below.
+        import director as director_mod
+
+        lua_source = (
+            Path(__file__).resolve().parents[1] / "lua" / "wiz_ambilight.lua"
+        ).read_text(encoding="utf-8")
+        self.assertIn('"mean":%.6f,"std":%.6f', lua_source)
+        self.assertIn('"zero_frac":%.6f', lua_source)
+        self.assertNotIn('"mean":%.2f,"std":%.2f', lua_source)
+        self.assertNotIn('"zero_frac":%.4f', lua_source)
+
+        true_stats = {"mean": 0.17208, "std": 1.20428, "p95": 0, "zero_frac": 0.9799904}
+
+        def reround(stats, mean_fmt, std_fmt, zero_fmt):
+            return {
+                "mean": float(f"{stats['mean']:.{mean_fmt}f}"),
+                "std": float(f"{stats['std']:.{std_fmt}f}"),
+                "p95": stats["p95"],
+                "zero_frac": float(f"{stats['zero_frac']:.{zero_fmt}f}"),
+            }
+
+        # New %.6f emission: re-read values stay outside the thresholds.
+        new_stats = reround(true_stats, 6, 6, 6)
+        self.assertGreater(new_stats["std"], director_mod.BLACK_STD_MAX)
+        self.assertLess(new_stats["zero_frac"], director_mod.BLACK_ZERO_MIN)
+        d = director_mod.Director()
+        dec = None
+        for i in range(3):
+            state = {"active": True, "zones": self.DARK_ZONES,
+                     "grid_stats": new_stats}
+            sig = director_mod.visual_from_zones(
+                i, i * 0.5, zones=state["zones"],
+                grid_stats=m.director_grid_stats(state))
+            dec = d.step(i * 0.5, sig, None, family="video")
+            self.assertFalse(dec.black_confirmed)
+            self.assertTrue(dec.video_valid)
+
+        # Control: old %.2f/%.4f rounds ONTO the thresholds and the same
+        # case confirms black on the 3rd sample — this is what the %.6f
+        # change fixes, and why the assertions above discriminate.
+        old_stats = reround(true_stats, 2, 2, 4)
+        self.assertLessEqual(old_stats["std"], director_mod.BLACK_STD_MAX)
+        self.assertGreaterEqual(old_stats["zero_frac"], director_mod.BLACK_ZERO_MIN)
+        d = director_mod.Director()
+        dec = None
+        for i in range(3):
+            state = {"active": True, "zones": self.DARK_ZONES,
+                     "grid_stats": old_stats}
+            sig = director_mod.visual_from_zones(
+                i, i * 0.5, zones=state["zones"],
+                grid_stats=m.director_grid_stats(state))
+            dec = d.step(i * 0.5, sig, None, family="video")
+        self.assertTrue(dec.black_confirmed)
+        self.assertFalse(dec.video_valid)
+
     def test_malformed_grid_stats_is_none(self):
         self.assertIsNone(m.director_grid_stats({"grid_stats": [1, 2]}))
         self.assertIsNone(m.director_grid_stats({"grid_stats": "nope"}))
