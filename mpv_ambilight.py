@@ -1264,6 +1264,65 @@ REACTIONS = {
 REACTION_GROUPS = ("video", "audio")
 AUDIO_REACTIONS = frozenset({"beat", "vu"})
 
+# --- Director wiring (S2, default OFF: see run_sync) ----------------------
+# TODO(calibrate): aligned with the stats freshness window in run_sync.
+DIRECTOR_STALE_S = 3.0
+
+
+def director_family(mode: str) -> str:
+    """Signal family of a reaction mode: audio modes vs video modes."""
+    return "audio" if mode in AUDIO_REACTIONS else "video"
+
+
+def director_persistent_due(last_at, now: float, rate_hz: int) -> bool:
+    """Persistent-plane tick edge: first call due, then every 1/rate s."""
+    if last_at is None:
+        return True
+    return (now - last_at) >= 1.0 / max(1, int(rate_hz))
+
+
+def director_frame_inputs(state, now: float, last_fresh_at, stale_s: float = DIRECTOR_STALE_S):
+    """Map one raw Lua state dict to (zones, audio, running, fresh).
+
+    fresh=True only for a usable new frame (zones and/or audio present,
+    no error, not paused/eof). Paused/EOF pass zones/audio through with
+    running=False so the Director can freeze on them. Error and stale
+    (no content beyond the staleness window) yield no signals at all.
+    """
+    if not isinstance(state, dict) or not state.get("active"):
+        return None, None, False, False
+    if state.get("error"):
+        return None, None, False, False
+    zones = state.get("zones") if isinstance(state.get("zones"), dict) else None
+    audio = state.get("audio") if isinstance(state.get("audio"), dict) else None
+    if state.get("paused") or state.get("eof"):
+        return zones, audio, False, False
+    fresh = zones is not None or audio is not None
+    if not fresh:
+        stale = last_fresh_at is None or (now - last_fresh_at) > stale_s
+        return None, None, not stale, False
+    return zones, audio, True, True
+
+
+def director_stats_block(info, enabled: bool):
+    """Stats payload block for the Director (diagnostics only, S2 §9).
+
+    Off (or no decision seen yet) -> None and run_sync adds no key.
+    """
+    if not enabled or not info:
+        return None
+    return {
+        "mood": info.get("mood"),
+        "confidence": info.get("confidence"),
+        "intensity": info.get("intensity"),
+        "amount_scale": info.get("amount_scale"),
+        "reaction_pref": info.get("reaction_pref"),
+        "continuous_effect": info.get("continuous_effect"),
+        "transient": list(info.get("transient_kinds") or ()),
+        "video_valid": info.get("video_valid"),
+        "audio_valid": info.get("audio_valid"),
+    }
+
 # Legacy five-band layout, lowest first. A `Reaction` built without an explicit
 # EQ (old tests, direct API users) keeps these five slices; the panel and CLI
 # always pass a `react_eq` list of 2–16 bands with their own frequencies.
@@ -2282,7 +2341,14 @@ class Reaction:
         self.lux_target = max(1.0, min(LUX_TARGET_MAX, float(lux_target)))
         self.auto_lux = bool(auto_lux)
         self.profile = profile if profile in PROFILE_LABELS else "balanced"
-        values = REACTION_PROFILES.get(self.mode, {}).get(self.profile, {})
+        # Explicit Dynamics overrides win over profile derivation, at
+        # construction and after any later set_mode (S2).
+        self._dyn_explicit = {
+            "threshold": threshold,
+            "attack": attack,
+            "release": release,
+            "punch": punch,
+        }
         # Auto Lux is a layer over every reaction, so it always uses the
         # Equalize profile values: `cut` or `motion` spans would otherwise
         # change the ambient controller just by switching reactions.
@@ -2310,38 +2376,7 @@ class Reaction:
         self.comp_on = bool(comp_on)
         self.eq_scale = max(EQ_SCALE_MIN, min(EQ_SCALE_MAX, float(eq_scale)))
         self.eq_adaptive = bool(eq_adaptive)
-        self.eq_span = float(values.get("span", REACTION_SPAN))
-        self.eq_tau = float(values.get("tau", EQUALIZE_TAU))
-        self.eq_floor = float(values.get("floor", REACTION_FLOOR))
-        self.cut_threshold = float(values.get("threshold", CUT_THRESHOLD))
-        self.cut_seconds = float(values.get("seconds", CUT_SECONDS))
-        self.cut_cooldown = float(values.get("cooldown", CUT_COOLDOWN))
-        self.cut_per_minute = int(values.get("per_minute", CUT_PER_MINUTE))
-        self.cut_span = float(values.get("span", CUT_SPAN))
-        self.motion_span = float(values.get("span", MOTION_SPAN))
-        self.motion_tau = float(values.get("tau", MOTION_TAU))
-        self.motion_distance = float(values.get("distance", MOTION_DISTANCE))
-        self.beat_threshold = float(values.get("threshold", BEAT_THRESHOLD_DB))
-        self.beat_cooldown = float(values.get("cooldown", BEAT_COOLDOWN))
-        self.beat_span = float(values.get("span", BEAT_SPAN))
-        self.beat_attack = float(values.get("attack", BEAT_ATTACK))
-        self.beat_release = float(values.get("release", BEAT_RELEASE))
-        self.vu_span = float(values.get("span", VU_SPAN))
-        # The dynamics controls are explicit overrides: the CLI leaves them
-        # unset so a profile still works, while the panel always sends values.
-        self.audio_threshold = float(
-            values.get("gate", AUDIO_THRESHOLD_DB) if threshold is None else threshold
-        )
-        self.audio_ceiling = float(values.get("high", AUDIO_CEILING_DB))
-        self.audio_attack = float(
-            values.get("attack", AUDIO_ATTACK) if attack is None else attack
-        )
-        self.audio_release = float(
-            values.get("release", AUDIO_RELEASE) if release is None else release
-        )
-        self.audio_punch = float(
-            values.get("punch", AUDIO_PUNCH) if punch is None else punch
-        )
+        self._derive_profile_params(self.mode)
         self.last_frame_at = None
         self.luma = None
         self.lux = None
@@ -2376,6 +2411,133 @@ class Reaction:
         # resolved from the same bus snapshot. The analyser bank, detection
         # and assignments stay global; only gains/scale resolve per group.
         self._group_eq = {}
+        # Director (S2): neutral until set_director installs a Decision;
+        # with the flag off these stay 1.0 and behaviour is unchanged.
+        self._dir_amount_scale = 1.0
+        self._dir_continuous = 1.0
+        self._dir_transient = 1.0
+        self._dir_transient_kinds = ()
+
+    def _derive_profile_params(self, mode: str) -> None:
+        """(Re)derive per-mode profile params for `mode` at the user's
+        selected profile. Shared by construction and set_mode (S2);
+        explicit Dynamics overrides from construction always win."""
+        values = REACTION_PROFILES.get(mode, {}).get(self.profile, {})
+        self.eq_span = float(values.get("span", REACTION_SPAN))
+        self.eq_tau = float(values.get("tau", EQUALIZE_TAU))
+        self.eq_floor = float(values.get("floor", REACTION_FLOOR))
+        self.cut_threshold = float(values.get("threshold", CUT_THRESHOLD))
+        self.cut_seconds = float(values.get("seconds", CUT_SECONDS))
+        self.cut_cooldown = float(values.get("cooldown", CUT_COOLDOWN))
+        self.cut_per_minute = int(values.get("per_minute", CUT_PER_MINUTE))
+        self.cut_span = float(values.get("span", CUT_SPAN))
+        self.motion_span = float(values.get("span", MOTION_SPAN))
+        self.motion_tau = float(values.get("tau", MOTION_TAU))
+        self.motion_distance = float(values.get("distance", MOTION_DISTANCE))
+        self.beat_threshold = float(values.get("threshold", BEAT_THRESHOLD_DB))
+        self.beat_cooldown = float(values.get("cooldown", BEAT_COOLDOWN))
+        self.beat_span = float(values.get("span", BEAT_SPAN))
+        self.beat_attack = float(values.get("attack", BEAT_ATTACK))
+        self.beat_release = float(values.get("release", BEAT_RELEASE))
+        self.vu_span = float(values.get("span", VU_SPAN))
+        # The dynamics controls are explicit overrides: the CLI leaves them
+        # unset so a profile still works, while the panel always sends values.
+        explicit = self._dyn_explicit
+        self.audio_threshold = float(
+            values.get("gate", AUDIO_THRESHOLD_DB) if explicit["threshold"] is None else explicit["threshold"]
+        )
+        self.audio_ceiling = float(values.get("high", AUDIO_CEILING_DB))
+        self.audio_attack = float(
+            values.get("attack", AUDIO_ATTACK) if explicit["attack"] is None else explicit["attack"]
+        )
+        self.audio_release = float(
+            values.get("release", AUDIO_RELEASE) if explicit["release"] is None else explicit["release"]
+        )
+        self.audio_punch = float(
+            values.get("punch", AUDIO_PUNCH) if explicit["punch"] is None else explicit["punch"]
+        )
+
+    def _eff_amount(self) -> float:
+        """Base amount scaled by the installed Director amount factor."""
+        return self.amount * self._dir_amount_scale
+
+    def set_mode(self, new_mode) -> bool:
+        """Switch reaction mode within the current family only (S2).
+
+        Unknown modes return False; cross-family targets are ignored
+        silently (False) — the Director's preference then only shows in
+        stats. Same-family send cadence cannot change: audio_send_hz in
+        run_sync depends only on `reaction.audio` (the family), which a
+        same-family switch preserves, so no cadence gate is needed.
+        Profile params re-derive at the user's selected profile; EQ
+        bands/colours and explicit Dynamics overrides are untouched.
+        Only the new mode's comparators recalibrate (beat/band baselines,
+        prev-zone/motion references) so the first frame cannot fabricate
+        a beat/cut from pre-switch history; cooldown timestamps
+        (`beat_at`, `last_cut_at`, `flash_at`, cut budget) are preserved.
+        """
+        if new_mode not in REACTIONS:
+            return False
+        if new_mode == self.mode:
+            return True
+        if (new_mode in AUDIO_REACTIONS) != (self.mode in AUDIO_REACTIONS):
+            return False
+        self.mode = new_mode
+        self.audio = new_mode in AUDIO_REACTIONS
+        self._derive_profile_params(new_mode)
+        self.beat_base = None
+        self.band_bases = [None] * self.band_count
+        self.band_at = [None] * self.band_count
+        self.prev_all = None
+        self.prev_zones = {}
+        self.motion = {}
+        self.vu_env = {}
+        self.smoothed = {}
+        return True
+
+    def set_director(self, decision, sensitivity: float = 1.0, persistent_due: bool = False) -> None:
+        """Install a Director Decision (S2). Two planes, two rates:
+
+        - transient plane: updated on every call (multiplier + kinds);
+        - persistent plane (amount_scale, continuous multiplier,
+          set_mode): only when `persistent_due` (the rate tick).
+
+        Sensitivity scales deviations from neutral with hard clamps
+        (amount [0.5, 1.3], continuous [0.55, 1.25], transient
+        [1.0, 1.75]); 0 is fully neutral and never switches mode. A base
+        amount of 0 vetoes everything (requirement: zero annuls all).
+        Anti-double-pulse: in beat mode a beat event (or cut mode a cut
+        event) is already flashed by the reaction's own envelope, so the
+        aggregated Director transient multiplier is ignored that step;
+        the continuous multiplier and flash events still apply.
+        """
+        if self.amount == 0 or decision is None:
+            self._dir_amount_scale = 1.0
+            self._dir_continuous = 1.0
+            self._dir_transient = 1.0
+            self._dir_transient_kinds = ()
+            return
+        sens = max(0.0, min(2.0, float(sensitivity)))
+        if sens == 0.0:
+            self._dir_amount_scale = 1.0
+            self._dir_continuous = 1.0
+            self._dir_transient = 1.0
+            self._dir_transient_kinds = ()
+            return
+        if persistent_due:
+            pref = getattr(decision, "reaction_pref", None)
+            if pref and pref != self.mode:
+                self.set_mode(pref)
+            self._dir_amount_scale = max(
+                0.5, min(1.3, 1.0 + (float(getattr(decision, "amount_scale", 1.0)) - 1.0) * sens))
+            self._dir_continuous = max(
+                0.55, min(1.25, 1.0 + (float(getattr(decision, "continuous_multiplier", 1.0)) - 1.0) * sens))
+        kinds = tuple(e.kind for e in (getattr(decision, "transient_events", ()) or ()))
+        trans = float(getattr(decision, "transient_multiplier", 1.0))
+        if (self.mode == "beat" and "beat_pulse" in kinds) or (self.mode == "cut" and "cut" in kinds):
+            trans = 1.0
+        self._dir_transient = max(1.0, min(1.75, 1.0 + (trans - 1.0) * sens))
+        self._dir_transient_kinds = kinds
 
     def set_group_dynamics(self, mapping) -> None:
         """Install the latest bus-resolved per-IP Dynamics overrides."""
@@ -2474,7 +2636,7 @@ class Reaction:
             self.ambient_gain = lux_gain(
                 self.lux_smoothed,
                 self.lux_target,
-                self.lux_span * self.amount,
+                self.lux_span * self._eff_amount(),
                 self.lux_floor,
             )
         else:
@@ -2495,7 +2657,7 @@ class Reaction:
                 self.gain = equalize_gain(
                     self.luma,
                     self.target,
-                    self.eq_span * self.amount,
+                    self.eq_span * self._eff_amount(),
                     self.eq_floor,
                 )
 
@@ -2532,7 +2694,7 @@ class Reaction:
             for index, ip in enumerate(lights):
                 rgb = raw_colors.get(ip)
                 if rgb is not None and index % 2 == 1:
-                    raw_colors[ip] = hue_shift(rgb, 180.0 * self.amount)
+                    raw_colors[ip] = hue_shift(rgb, 180.0 * self._eff_amount())
 
         elif self.mode == "beat":
             if self.amount > 0:
@@ -2913,7 +3075,7 @@ class Reaction:
         if self.mode != "motion":
             return 1.0
         motion = self.motion.get(ip, 0.0)
-        return max(0.2, 1.0 + 0.35 * self.amount * (motion - 0.5))
+        return max(0.2, 1.0 + 0.35 * self._eff_amount() * (motion - 0.5))
 
     def _auto_release(self, ip: str, dt: float, level: float, params=None) -> float:
         """Release time for the selected auto mode, updated per send tick.
@@ -2953,14 +3115,14 @@ class Reaction:
         if self.mode == "equalize":
             mult = self.gain
         elif self.mode == "cut":
-            steady = 1.0 - self.cut_span * self.amount
+            steady = 1.0 - self.cut_span * self._eff_amount()
             age = now - self.flash_at if self.flash_at is not None else float("inf")
             mult = 1.0 if cut_pulse(age, self.cut_seconds) else steady
         elif self.mode == "motion":
-            span = self.motion_span * self.amount
+            span = self.motion_span * self._eff_amount()
             mult = 1.0 - span + span * self.motion.get(ip, 0.0)
         elif self.mode == "beat":
-            steady = 1.0 - self.beat_span * self.amount
+            steady = 1.0 - self.beat_span * self._eff_amount()
             pulse_at = self.pulse_at.get(ip, self.beat_at)
             age = now - pulse_at if pulse_at is not None else float("inf")
             power = self.levels.get(ip, 0.0)
@@ -2975,7 +3137,7 @@ class Reaction:
             gain = min(1.0, 0.5 + power) if dyn_params["comp_on"] else power
             mult = steady + (1.0 - steady) * flash * gain
         elif self.mode == "vu":
-            span = self.vu_span * self.amount
+            span = self.vu_span * self._eff_amount()
             target = 1.0 - span + span * self.levels.get(ip, 0.0)
             if dyn_params["comp_on"]:
                 target = self._auto_level(target, dyn_params["auto"])
@@ -3000,6 +3162,9 @@ class Reaction:
         # Auto Lux is the base brightness for every mode; reactions keep their
         # own pulses and headroom on top of it.
         mult *= self.ambient_gain
+        # Director (S2, default OFF): source-side multiplier composed after
+        # Auto Lux, before the final clamp; neutral 1.0 when never installed.
+        mult *= self._dir_continuous * self._dir_transient
         return max(10, min(100, int(round(base * mult))))
 
 
@@ -3291,6 +3456,66 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
         eq_scale=getattr(args, "react_eq_scale", EQ_SCALE_DEFAULT),
         eq_adaptive=getattr(args, "react_eq_adaptive", True),
     )
+    # Director (S2): lazy import guarded by the flag — with --director off
+    # the module is neither imported nor instantiated and the loop below
+    # behaves byte-identically to before (no steps, no stats keys).
+    _ds = getattr(args, "director_sensitivity", 1.0)
+    director_sens = max(0.0, min(2.0, float(1.0 if _ds is None else _ds)))
+    _dr = getattr(args, "director_rate_hz", 2)
+    director_rate = max(1, min(5, int(2 if _dr is None else _dr)))
+    director_obj = None
+    director_mod = None
+    director_seq_v = 0
+    director_seq_a = 0
+    director_last_persistent_at = None
+    director_neutral = False
+    director_info = None
+    if getattr(args, "director", False):
+        import director as director_mod
+
+        director_obj = director_mod.Director()
+        print(
+            f"director: on (sensitivity {director_sens:g}, persistent {director_rate} Hz)",
+            file=sys.stderr,
+        )
+
+    def _director_note(dec) -> None:
+        nonlocal director_info
+        director_info = {
+            "mood": dec.mood,
+            "confidence": dec.confidence,
+            "intensity": dec.intensity,
+            "amount_scale": reaction._dir_amount_scale,
+            "reaction_pref": dec.reaction_pref,
+            "continuous_effect": dec.continuous_effect,
+            "transient_kinds": [e.kind for e in dec.transient_events],
+            "video_valid": dec.video_valid,
+            "audio_valid": dec.audio_valid,
+        }
+
+    def _director_install_neutral() -> None:
+        # Neutral install: multipliers/amount back to 1.0, no mode switch.
+        # Precision: in stale/error the accompanying step(running=False)
+        # FREEZES the Director's internal mood and its returned decision
+        # is discarded here; the effective neutralization is this synthetic
+        # neutral Decision installed in Reaction. The Director's mood only
+        # falls to idle later, on a fresh evidenced step (S1 semantics).
+        nonlocal director_neutral, director_info
+        neutral = director_mod.Decision(
+            mood="idle", confidence=0.0, reaction_pref=None, amount_scale=1.0,
+            continuous_effect=None, intensity=0.0, continuous_multiplier=1.0,
+            transient_events=(), transient_multiplier=1.0,
+            video_valid=False, audio_valid=False, black_confirmed=False,
+        )
+        reaction.set_director(neutral, director_sens, persistent_due=True)
+        director_info = {
+            "mood": "idle", "confidence": 0.0, "intensity": 0.0,
+            "amount_scale": reaction._dir_amount_scale, "reaction_pref": None,
+            "continuous_effect": None, "transient_kinds": [],
+            "video_valid": False, "audio_valid": False,
+        }
+        director_neutral = True
+
     lux_path = (
         Path(args.lux_file)
         if getattr(args, "lux_file", None)
@@ -3395,6 +3620,9 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
             "grid": capture_grid,
             "sampling": getattr(args, "sampling", "auto"),
         }
+        _director_blk = director_stats_block(director_info, director_obj is not None)
+        if _director_blk is not None:
+            payload["director"] = _director_blk
         try:
             write_json_atomic(stats_path, payload)
         except OSError:
@@ -3443,6 +3671,12 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
                     if isinstance(state.get("vw"), int) and isinstance(state.get("vh"), int):
                         if state["vw"] > 0 and state["vh"] > 0:
                             capture_video = (state["vw"], state["vh"])
+                    # Freshness here is state-file ACTIVITY (any active
+                    # state refreshes), not feature presence: an active
+                    # heartbeat without features retains Director
+                    # overrides by design of the literal trigger (absence
+                    # of updates) — an accepted edge, since the Lua always
+                    # emits zones/error/paused alongside activity.
                     last_state_at = now
                     if isinstance(state.get("capture"), str):
                         capture_source = state["capture"]
@@ -3461,9 +3695,17 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
                                 file=sys.stderr,
                             )
                             last_error = error
+                            if director_obj is not None and not director_neutral:
+                                _director_install_neutral()
                     elif state.get("paused") or state.get("eof"):
                         # Hold the last color: a paused movie should not blink.
                         last_error = None
+                        if director_obj is not None:
+                            _frozen = director_obj.step(
+                                now, None, None,
+                                family=director_family(reaction.mode), running=False)
+                            reaction.set_director(_frozen, director_sens, persistent_due=False)
+                            _director_note(_frozen)
                     else:
                         zones = state.get("zones")
                         audio = state.get("audio")
@@ -3497,6 +3739,33 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
                             if has_zones:
                                 for ip, zone in zip(lights, zone_names):
                                     raw[ip] = zone_color(zones, zone)
+                            if director_obj is not None:
+                                # S2 observation: transients evaluate on every
+                                # fresh sample; only the persistent plane is
+                                # rate-limited (director_rate_hz tick).
+                                _zones_d, _audio_d, _run_d, _fresh_d = director_frame_inputs(
+                                    state, now, last_state_at)
+                                if _fresh_d:
+                                    _visual_sig = None
+                                    _audio_sig = None
+                                    if _zones_d is not None:
+                                        director_seq_v += 1
+                                        _visual_sig = director_mod.visual_from_zones(
+                                            director_seq_v, now, zones=_zones_d)
+                                    if _audio_d is not None:
+                                        director_seq_a += 1
+                                        _audio_sig = director_mod.audio_from_lua(
+                                            director_seq_a, now, audio=_audio_d)
+                                    _dec = director_obj.step(
+                                        now, _visual_sig, _audio_sig,
+                                        family=director_family(reaction.mode))
+                                    _due = director_persistent_due(
+                                        director_last_persistent_at, now, director_rate)
+                                    if _due:
+                                        director_last_persistent_at = now
+                                    reaction.set_director(_dec, director_sens, persistent_due=_due)
+                                    _director_note(_dec)
+                                    director_neutral = False
                             reaction.update(now, state, raw, lights, zone_names)
                             for ip in lights:
                                 rgb = raw.get(ip)
@@ -3511,6 +3780,22 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
                                     args.saturation * reaction.saturation(ip),
                                     args.gamma,
                                 )
+
+            # Director staleness: no fresh frame for DIRECTOR_STALE_S =>
+            # neutral installed once, then re-stepped + re-neutralized on
+            # each persistent tick while it lasts (nothing persistent
+            # indefinite). The step(running=False) below freezes the
+            # Director's internal mood and its decision is discarded; the
+            # neutralization that reaches the bulbs is the synthetic
+            # neutral Decision installed in Reaction. Signals themselves
+            # expire by ttl inside the Director.
+            if director_obj is not None and (
+                    last_state_at is None or (now - last_state_at) > DIRECTOR_STALE_S):
+                if director_persistent_due(director_last_persistent_at, now, director_rate):
+                    director_last_persistent_at = now
+                    director_obj.step(now, None, None,
+                                      family=director_family(reaction.mode), running=False)
+                    _director_install_neutral()
 
             # Advance every bulb toward its target using wall-clock time, not
             # the media clock (the latter jumps when you seek).
@@ -4315,6 +4600,25 @@ def main(argv=None) -> int:
     )
     parser.add_argument(
         "--send-hz", type=float, default=None, help="max color updates per second"
+    )
+    parser.add_argument(
+        "--director",
+        action="store_true",
+        help="enable the heuristic mood Director (default: off; observes "
+        "the current signals and modulates amount/effects within the "
+        "active reaction family)",
+    )
+    parser.add_argument(
+        "--director-sensitivity",
+        type=float,
+        default=1.0,
+        help="Director modulation depth, 0-2 (default: 1; 0 = neutral)",
+    )
+    parser.add_argument(
+        "--director-rate-hz",
+        type=int,
+        default=2,
+        help="persistent-plane install rate in Hz, 1-5 (default: 2)",
     )
     parser.add_argument(
         "--on-exit", choices=["leave", "off"], default="leave", help="what to do when mpv quits"

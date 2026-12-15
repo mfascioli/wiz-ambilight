@@ -2474,5 +2474,393 @@ class SenderTests(unittest.TestCase):
         self.assertEqual(m.query_lights([]), {})
 
 
+def _fake_decision(**over):
+    base = dict(
+        mood="party", confidence=0.5, reaction_pref="beat", amount_scale=1.2,
+        continuous_effect="heartbeat", intensity=1.0,
+        continuous_multiplier=1.2,
+        transient_events=(SimpleNamespace(kind="beat_pulse"),),
+        transient_multiplier=1.4, video_valid=True, audio_valid=True,
+        black_confirmed=False,
+    )
+    base.update(over)
+    return SimpleNamespace(**base)
+
+
+def _neutral_decision():
+    import director
+
+    return director.Decision(
+        mood="idle", confidence=0.0, reaction_pref=None, amount_scale=1.0,
+        continuous_effect=None, intensity=0.0, continuous_multiplier=1.0,
+        transient_events=(), transient_multiplier=1.0,
+        video_valid=False, audio_valid=False, black_confirmed=False)
+
+
+class DirectorHelpersTests(unittest.TestCase):
+    def test_persistent_due_boundaries(self):
+        due = m.director_persistent_due
+        self.assertTrue(due(None, 0.0, 2))
+        self.assertFalse(due(0.0, 0.49, 2))
+        self.assertTrue(due(0.0, 0.5, 2))
+        self.assertFalse(due(1.0, 1.99, 1))
+        self.assertTrue(due(1.0, 2.0, 1))
+        self.assertTrue(due(1.0, 1.25, 5))
+
+    def test_frame_inputs_mapping(self):
+        zones = {"all": [1, 2, 3]}
+        audio = {"rms": -10.0}
+        # fresh frame with zones+audio
+        z, a, running, fresh = m.director_frame_inputs(
+            {"active": True, "zones": zones, "audio": audio}, 10.0, 9.0)
+        self.assertEqual((z, a, running, fresh), (zones, audio, True, True))
+        # paused/eof: signals pass through, running False, not fresh
+        z, a, running, fresh = m.director_frame_inputs(
+            {"active": True, "paused": True, "zones": zones}, 10.0, 9.0)
+        self.assertEqual((z, running, fresh), (zones, False, False))
+        z, a, running, fresh = m.director_frame_inputs(
+            {"active": True, "eof": True, "zones": zones}, 10.0, 9.0)
+        self.assertFalse(running)
+        self.assertFalse(fresh)
+        # capture error: everything invalid
+        self.assertEqual(
+            m.director_frame_inputs({"active": True, "error": "boom"}, 10.0, 9.0),
+            (None, None, False, False))
+        # inactive / missing state
+        self.assertEqual(m.director_frame_inputs({}, 10.0, 9.0), (None, None, False, False))
+        self.assertEqual(m.director_frame_inputs(None, 10.0, 9.0), (None, None, False, False))
+        # contentless but recent: not fresh, still within the stale window
+        z, a, running, fresh = m.director_frame_inputs(
+            {"active": True}, 10.0, 9.5)
+        self.assertFalse(fresh)
+        # stale: no content beyond the window
+        z, a, running, fresh = m.director_frame_inputs(
+            {"active": True}, 30.0, 9.5)
+        self.assertEqual((z, a, running, fresh), (None, None, False, False))
+
+    def test_stats_block_on_off(self):
+        info = {"mood": "party", "confidence": 0.4, "intensity": 0.8,
+                "amount_scale": 1.2, "reaction_pref": "beat",
+                "continuous_effect": "heartbeat", "transient_kinds": ["beat_pulse"],
+                "video_valid": True, "audio_valid": True}
+        self.assertIsNone(m.director_stats_block(info, False))
+        self.assertIsNone(m.director_stats_block(None, True))
+        block = m.director_stats_block(info, True)
+        self.assertEqual(block["mood"], "party")
+        self.assertEqual(block["transient"], ["beat_pulse"])
+        self.assertEqual(block["amount_scale"], 1.2)
+        self.assertTrue(block["audio_valid"])
+
+    def test_family_helper(self):
+        self.assertEqual(m.director_family("beat"), "audio")
+        self.assertEqual(m.director_family("vu"), "audio")
+        self.assertEqual(m.director_family("color"), "video")
+        self.assertEqual(m.director_family("equalize"), "video")
+
+
+class DirectorSetDirectorTests(unittest.TestCase):
+    def test_transient_plane_without_persistent_due(self):
+        r = m.Reaction("color", amount=0.8)
+        r.set_director(_fake_decision(), sensitivity=1.0, persistent_due=False)
+        self.assertEqual(r._dir_transient, 1.4)
+        self.assertEqual(r._dir_transient_kinds, ("beat_pulse",))
+        self.assertEqual(r._dir_amount_scale, 1.0)
+        self.assertEqual(r._dir_continuous, 1.0)
+        self.assertEqual(r.mode, "color")
+
+    def test_persistent_due_applies_amount_and_continuous(self):
+        r = m.Reaction("color", amount=0.8)
+        r.set_director(_fake_decision(reaction_pref=None), sensitivity=1.0, persistent_due=True)
+        self.assertAlmostEqual(r._dir_amount_scale, 1.2)
+        self.assertAlmostEqual(r._dir_continuous, 1.2)
+
+    def test_persistent_same_family_set_mode(self):
+        r = m.Reaction("vu", amount=0.8)
+        r.set_director(_fake_decision(), sensitivity=1.0, persistent_due=True)
+        self.assertEqual(r.mode, "beat")
+
+    def test_sensitivity_zero_neutralizes_and_never_switches(self):
+        r = m.Reaction("color", amount=0.8)
+        r.set_director(_fake_decision(), sensitivity=1.0, persistent_due=True)
+        r.set_director(_fake_decision(), sensitivity=0.0, persistent_due=True)
+        self.assertEqual(r._dir_amount_scale, 1.0)
+        self.assertEqual(r._dir_continuous, 1.0)
+        self.assertEqual(r._dir_transient, 1.0)
+        self.assertEqual(r.mode, "color")
+
+    def test_sensitivity_zero_same_family_never_switches(self):
+        # Discriminating case (S1.1/S2 micro): the preference IS reachable
+        # (vu -> beat, same audio family), so only the sensitivity-0 gate
+        # can be what stops the switch — remove it and this test fails.
+        r = m.Reaction("vu", amount=0.8)
+        strong = _fake_decision(amount_scale=1.3, continuous_multiplier=1.25,
+                                transient_multiplier=1.75)
+        r.set_director(strong, sensitivity=0.0, persistent_due=True)
+        self.assertEqual(r.mode, "vu")
+        self.assertEqual(r._dir_amount_scale, 1.0)
+        self.assertEqual(r._eff_amount(), r.amount)
+        self.assertEqual(r._dir_continuous, 1.0)
+        self.assertEqual(r._dir_transient, 1.0)
+
+    def test_sensitivity_two_clamps(self):
+        r = m.Reaction("color", amount=0.8)
+        strong = _fake_decision(amount_scale=2.0, continuous_multiplier=2.0,
+                                transient_multiplier=2.0, reaction_pref=None)
+        r.set_director(strong, sensitivity=2.0, persistent_due=True)
+        self.assertEqual(r._dir_amount_scale, 1.3)
+        self.assertEqual(r._dir_continuous, 1.25)
+        self.assertEqual(r._dir_transient, 1.75)
+
+    def test_amount_zero_vetoes_everything(self):
+        r = m.Reaction("vu", amount=0.0)
+        r.set_director(_fake_decision(), sensitivity=2.0, persistent_due=True)
+        self.assertEqual(r.mode, "vu")
+        self.assertEqual(r._dir_amount_scale, 1.0)
+        self.assertEqual(r._dir_continuous, 1.0)
+        self.assertEqual(r._dir_transient, 1.0)
+        self.assertEqual(r._eff_amount(), 0.0)
+
+    def test_anti_double_pulse_beat_and_cut(self):
+        r = m.Reaction("beat", amount=0.8)
+        r.set_director(_fake_decision(), sensitivity=1.0, persistent_due=True)
+        self.assertEqual(r._dir_transient, 1.0)  # beat event ignored in beat mode
+        self.assertAlmostEqual(r._dir_continuous, 1.2)  # continuous still applies
+        r2 = m.Reaction("cut", amount=0.8)
+        cut_dec = _fake_decision(reaction_pref=None,
+                                 transient_events=(SimpleNamespace(kind="cut"),))
+        r2.set_director(cut_dec, sensitivity=1.0, persistent_due=False)
+        self.assertEqual(r2._dir_transient, 1.0)
+
+    def test_group_dynamics_override_survives_set_director(self):
+        r = m.Reaction("beat", amount=0.8)
+        r.set_group_dynamics({"192.0.2.11": {"threshold": -12.0, "punch": 2.0}})
+        r.set_director(_fake_decision(), sensitivity=1.0, persistent_due=True)
+        params = r._dynamics_for("192.0.2.11")
+        self.assertEqual(params["threshold"], -12.0)
+        self.assertEqual(params["punch"], 2.0)
+
+
+class DirectorSetModeTests(unittest.TestCase):
+    def test_cross_family_ignored(self):
+        r = m.Reaction("vu", amount=0.8)
+        self.assertFalse(r.set_mode("color"))
+        self.assertEqual(r.mode, "vu")
+        r2 = m.Reaction("color", amount=0.8)
+        self.assertFalse(r2.set_mode("beat"))
+        self.assertEqual(r2.mode, "color")
+        self.assertFalse(r2.set_mode("nope"))
+
+    def test_profile_preserved_and_params_match_fresh(self):
+        r = m.Reaction("vu", amount=0.8, profile="strong")
+        self.assertTrue(r.set_mode("beat"))
+        fresh = m.Reaction("beat", amount=0.8, profile="strong")
+        for attr in ("beat_threshold", "beat_cooldown", "beat_span",
+                     "beat_attack", "beat_release", "audio_threshold",
+                     "audio_ceiling", "audio_attack", "audio_release", "audio_punch"):
+            self.assertEqual(getattr(r, attr), getattr(fresh, attr), attr)
+        self.assertEqual(r.profile, "strong")
+
+    def test_explicit_dyn_override_survives_set_mode(self):
+        r = m.Reaction("vu", amount=0.8, threshold=-9.0)
+        self.assertTrue(r.set_mode("beat"))
+        self.assertEqual(r.audio_threshold, -9.0)
+
+    def test_recalibration_no_fabricated_first_pulse(self):
+        lights = ["192.0.2.11", "192.0.2.12"]
+        quiet = {"audio": {"rms": -40.0, "peak": -34.0, "bands": [-40.0] * 8,
+                           "band_peaks": [-34.0] * 8, "crest": 6.0}}
+        loud = {"audio": {"rms": -6.0, "peak": -1.0, "bands": [-8.0] * 8,
+                          "band_peaks": [-2.0] * 8, "crest": 5.0}}
+        louder = {"audio": {"rms": -3.0, "peak": 0.0, "bands": [-4.0] * 8,
+                            "band_peaks": [-1.0] * 8, "crest": 3.0}}
+        r = m.Reaction("vu", amount=0.8)
+        for i in range(3):
+            r.update(i * 0.033, quiet, {}, lights, ["left", "right"])
+        self.assertTrue(r.set_mode("beat"))
+        r.update(0.2, loud, {}, lights, ["left", "right"])
+        # first loud frame only seeds the baseline: no pulse, steady dimming
+        self.assertIsNone(r.beat_at)
+        steady = int(round(100 * (1.0 - r.beat_span * r.amount)))
+        self.assertEqual(r.dimming(lights[0], 100, 0.2, 0.033), steady)
+        # a genuine further jump then fires
+        r.update(0.3, louder, {}, lights, ["left", "right"])
+        self.assertIsNotNone(r.beat_at)
+
+    def test_recalibration_beat_vu_beat_no_fabricated_pulse(self):
+        # Discriminating case: without the comparator reset in set_mode,
+        # the sustained loud level after vu->beat would re-fire from the
+        # pre-switch baseline. With the reset, the first frame only seeds.
+        lights = ["192.0.2.11", "192.0.2.12"]
+        quiet = {"audio": {"rms": -40.0, "peak": -34.0, "bands": [-40.0] * 8,
+                           "band_peaks": [-34.0] * 8, "crest": 6.0}}
+        loud = {"audio": {"rms": -6.0, "peak": -1.0, "bands": [-8.0] * 8,
+                          "band_peaks": [-2.0] * 8, "crest": 5.0}}
+        louder = {"audio": {"rms": -2.0, "peak": 0.0, "bands": [-2.0] * 8,
+                            "band_peaks": [-1.0] * 8, "crest": 2.0}}
+        r = m.Reaction("beat", amount=0.8)
+        for i in range(3):
+            r.update(i * 0.033, quiet, {}, lights, ["left", "right"])
+        r.update(0.132, loud, {}, lights, ["left", "right"])  # fires beat
+        fired_at = r.beat_at
+        self.assertIsNotNone(fired_at)
+        self.assertTrue(r.set_mode("vu"))
+        for i in range(2):
+            r.update(0.165 + i * 0.033, quiet, {}, lights, ["left", "right"])
+        self.assertTrue(r.set_mode("beat"))
+        # sustained loud level: first post-switch frame only seeds baselines
+        r.update(0.264, loud, {}, lights, ["left", "right"])
+        self.assertEqual(r.beat_at, fired_at)
+        steady = int(round(100 * (1.0 - r.beat_span * r.amount)))
+        self.assertEqual(r.dimming(lights[0], 100, 0.264, 0.033), steady)
+        # a genuine further jump fires (baseline seeded, cooldown elapsed)
+        r.update(0.297, louder, {}, lights, ["left", "right"])
+        self.assertGreater(r.beat_at, fired_at)
+        r.update(0.330, louder, {}, lights, ["left", "right"])
+        self.assertGreater(r.dimming(lights[0], 100, 0.330, 0.033), steady)
+
+    def test_cooldown_timestamp_preserved_across_switch(self):
+        lights = ["192.0.2.11", "192.0.2.12"]
+        quiet = {"audio": {"rms": -40.0, "peak": -34.0, "bands": [-40.0] * 8,
+                           "band_peaks": [-34.0] * 8, "crest": 6.0}}
+        loud = {"audio": {"rms": -6.0, "peak": -1.0, "bands": [-8.0] * 8,
+                          "band_peaks": [-2.0] * 8, "crest": 5.0}}
+        louder = {"audio": {"rms": -2.0, "peak": 0.0, "bands": [-2.0] * 8,
+                            "band_peaks": [-1.0] * 8, "crest": 2.0}}
+        r = m.Reaction("beat", amount=0.8)
+        r.update(0.0, quiet, {}, lights, ["left", "right"])
+        r.update(0.033, loud, {}, lights, ["left", "right"])  # seeds baseline
+        r.update(0.066, louder, {}, lights, ["left", "right"])  # fires beat
+        fired_at = r.beat_at
+        self.assertIsNotNone(fired_at)
+        self.assertTrue(r.set_mode("vu"))
+        self.assertTrue(r.set_mode("beat"))
+        self.assertEqual(r.beat_at, fired_at)
+
+
+class DirectorCompositionTests(unittest.TestCase):
+    """Precedence against the real apply_mix (S2 requirement 5)."""
+
+    def test_hold_wins_exactly_over_director_modulation(self):
+        r = m.Reaction("color", amount=0.8)
+        r.set_director(_fake_decision(reaction_pref=None), sensitivity=1.0,
+                       persistent_due=True)
+        modulated_dimming = r.dimming("192.0.2.11", 100, 0.0, 0.1)
+        rgb, dimming, silent = m.apply_mix(
+            (200, 100, 50), modulated_dimming,
+            {"hold": {"rgb": (10, 20, 30), "dim": 44}}, {})
+        self.assertEqual((rgb, dimming, silent), ((10, 20, 30), 44, False))
+
+    def test_partial_group_hold_only_held_tracks_fixed(self):
+        held = m.apply_mix((200, 100, 50), 90, {"hold": {"rgb": (1, 2, 3), "dim": 33}}, {})
+        free = m.apply_mix((100, 100, 100), 80, {"gain": 0.5}, {})
+        self.assertEqual(held[0], (1, 2, 3))
+        self.assertEqual(held[1], 33)
+        self.assertEqual(free[1], 40)  # gain still applies to the rest
+
+    def test_mute_solo_silence_even_with_flash(self):
+        # Mute/solo silence lives in mix_silenced (applied by MixOutput
+        # after apply_mix); a strong dimming value changes nothing there.
+        self.assertTrue(m.mix_silenced({"mute": True}, {}, {}, {}))
+        self.assertTrue(m.mix_silenced({}, {}, {"a": {"solo": True}, "b": {}}, {}))
+        self.assertFalse(m.mix_silenced({"solo": True}, {}, {"a": {"solo": True}}, {}))
+
+    def test_precedence_under_director_flash_real_chain(self):
+        # Real chain: Director flash installed on the Reaction -> dimming()
+        # modulated -> apply_mix/MixOutput. Bus silence and master win.
+        r = m.Reaction("color", amount=0.8)
+        flash = _fake_decision(
+            reaction_pref=None, amount_scale=1.0, continuous_multiplier=1.0,
+            transient_events=(SimpleNamespace(kind="jump_scare"),),
+            transient_multiplier=1.75)
+        r.set_director(flash, sensitivity=1.0, persistent_due=False)
+        modulated = r.dimming("192.0.2.11", 40, 0.0, 0.1)
+        self.assertEqual(modulated, 70)  # 40 * 1.75, Director flash applied
+        # (a) track muted in the bus: MixOutput silences despite the flash
+        sender = m.WizSender(dry_run=True)
+        out = m.MixOutput(sender)
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            sent = out.send("192.0.2.11", (200, 100, 50), modulated,
+                            {"mute": True}, None, {}, {}, {})
+        self.assertFalse(sent)
+        self.assertNotIn("setPilot", buffer.getvalue())
+        # (b) master mute silences in apply_mix despite the flash; master
+        # gain 0.5 halves the modulated dimming exactly.
+        rgb, dimming, silent = m.apply_mix(
+            (200, 100, 50), modulated, {}, {}, {"mute": True})
+        self.assertTrue(silent)
+        rgb, dimming, silent = m.apply_mix(
+            (200, 100, 50), modulated, {}, {}, {"gain": 0.5})
+        self.assertFalse(silent)
+        self.assertEqual(dimming, 35)
+
+    def test_master_gain_and_mute_mandate(self):
+        rgb, dimming, silent = m.apply_mix(
+            (100, 100, 100), 80, {}, {}, {"gain": 0.5})
+        self.assertEqual(dimming, 40)
+        rgb, dimming, silent = m.apply_mix(
+            (100, 100, 100), 80, {}, {}, {"gain": 1.0, "mute": True})
+        self.assertTrue(silent)
+
+
+class DirectorStalenessTests(unittest.TestCase):
+    def test_neutral_install_restores_neutral_multipliers(self):
+        r = m.Reaction("color", amount=0.8)
+        r.set_director(_fake_decision(reaction_pref=None), sensitivity=1.0,
+                       persistent_due=True)
+        self.assertNotEqual(r._dir_continuous, 1.0)
+        r.set_director(_neutral_decision(), sensitivity=1.0, persistent_due=True)
+        self.assertEqual(r._dir_amount_scale, 1.0)
+        self.assertEqual(r._dir_continuous, 1.0)
+        self.assertEqual(r._dir_transient, 1.0)
+        self.assertEqual(r.mode, "color")
+
+    def test_running_false_freezes_director(self):
+        import director as director_mod
+
+        d = director_mod.Director()
+        zones = {"all": [200, 180, 160], "left": [200, 180, 160],
+                 "right": [200, 180, 160], "top": [200, 180, 160],
+                 "bottom": [200, 180, 160], "thirds": [[200, 180, 160]] * 3}
+        dec = None
+        for i in range(30):
+            dec = d.step(i * 0.5,
+                         director_mod.visual_from_zones(i, i * 0.5, zones=zones),
+                         director_mod.audio_from_lua(
+                             i, i * 0.5,
+                             audio={"rms": -6.0, "peak": -1.0, "bands": [-8.0] * 8}))
+        mood_before = dec.mood
+        frozen = d.step(100.0, running=False)
+        self.assertEqual(frozen.mood, mood_before)
+        self.assertEqual(frozen.continuous_multiplier, 1.0)
+        self.assertEqual(frozen.transient_multiplier, 1.0)
+        self.assertEqual(frozen.transient_events, ())
+
+
+class DirectorDefaultOffTests(unittest.TestCase):
+    def test_fresh_reaction_neutral_director_fields(self):
+        r = m.Reaction("equalize", amount=0.8)
+        self.assertEqual(r._dir_amount_scale, 1.0)
+        self.assertEqual(r._dir_continuous, 1.0)
+        self.assertEqual(r._dir_transient, 1.0)
+        self.assertEqual(r._eff_amount(), r.amount)
+
+    def test_golden_dimming_without_director(self):
+        # Golden sequence captured from the shipped engine (no Director
+        # installed): equalize dimming over synthetic zone frames.
+        r = m.Reaction("equalize", amount=0.8, profile="balanced")
+        lights = ["192.0.2.11", "192.0.2.12"]
+        out = []
+        for i, rgb in enumerate([(128, 128, 128), (200, 180, 160),
+                                 (90, 100, 130), (240, 230, 220)]):
+            state = {"zones": {"all": list(rgb), "left": list(rgb),
+                               "right": list(rgb), "top": list(rgb),
+                               "bottom": list(rgb), "thirds": [list(rgb)] * 3}}
+            r.update(i * 0.1, state, {ip: rgb for ip in lights},
+                     lights, ["left", "right"])
+            out.append(r.dimming(lights[0], 100, i * 0.1, 0.1))
+        self.assertEqual(out, [90, 89, 89, 87])
+
+
 if __name__ == "__main__":
     unittest.main()
