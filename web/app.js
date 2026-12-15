@@ -105,7 +105,6 @@
     snapshot: null,
     selectedIp: null,
     online: true,
-    busy: false,
     groupUi: loadJson(GROUP_UI_KEY, {}),
     scene: { playing: null, groups: {} },
     eq: {
@@ -114,6 +113,7 @@
       scale: 100,
       adaptive: true,
       pending: false,
+      pendingSave: null,
       scheduled: 0,
       dragging: null,
       signature: "",
@@ -159,31 +159,81 @@
     return data;
   }
 
-  async function action(path, body, message, button) {
-    if (state.busy) return null;
-    state.busy = true;
-    const original = button ? button.textContent : null;
-    if (button) {
-      button.disabled = true;
-      button.textContent = "…";
-    }
-    try {
-      const data = await api(path, body);
-      if (data && data.config) applySnapshot(data);
-      if (message) toast(message);
-      if (data && data.warning) toast(data.warning, true);
-      return data;
-    } catch (error) {
-      toast(error.message, true);
-      return null;
-    } finally {
-      state.busy = false;
+  let actionQueue = Promise.resolve();
+
+  // Actions are serialized, never dropped: a second click during a request
+  // waits for the first response instead of disappearing. The `after` step
+  // runs inside the same slot so a refresh cannot land out of order.
+  function action(path, body, message, button, after) {
+    const task = async () => {
+      const original = button ? button.textContent : null;
       if (button) {
-        button.disabled = false;
-        if (original !== null) button.textContent = original;
+        button.disabled = true;
+        button.textContent = "…";
+      }
+      try {
+        const data = await api(path, body);
+        if (data && data.config) applySnapshot(data);
+        if (after) await after(data);
+        if (message) toast(message);
+        if (data && data.warning) toast(data.warning, true);
+        return data;
+      } catch (error) {
+        toast(error.message, true);
+        return null;
+      } finally {
+        if (button) {
+          button.disabled = false;
+          if (original !== null) button.textContent = original;
+        }
+      }
+    };
+    const run = actionQueue.then(task, task);
+    actionQueue = run.catch(() => {});
+    return run;
+  }
+
+  // Snapshot-diff: top-level payload paths excluded from the structural
+  // hash because they change without invalidating any render —
+  // `resources` (cpu/ram/udp/fps figures, refreshed by the directed perf
+  // path in the skip branch below) and `lux` (its `age` ticks every poll;
+  // the readout is refreshed by updateLuxReadout on the same path).
+  // `crazy.remaining` (countdown) is dropped to active/target, and
+  // lights[].power is quantized to display precision (0.1 W), matching the
+  // bulb watts readout. Everything else — config, lights (dimming/hex
+  // included: they drive board/mapper colours), bands, scenes, session/log,
+  // static catalogues — stays in the hash, so any visible change still
+  // re-renders with the same timing as before.
+  const VOLATILE_SNAPSHOT_PATHS = ["resources", "lux"];
+
+  function stableStringify(value) {
+    if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+    if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(",")}}`;
+  }
+
+  function snapshotHash(data) {
+    const copy = {};
+    for (const key of Object.keys(data || {})) {
+      if (VOLATILE_SNAPSHOT_PATHS.includes(key)) continue;
+      if (key === "lights" && Array.isArray(data[key])) {
+        copy[key] = data[key].map((light) => {
+          if (!light || typeof light !== "object") return light;
+          const watts = Number(light.power);
+          return light.power != null && Number.isFinite(watts)
+            ? { ...light, power: Math.round(watts * 10) / 10 }
+            : light;
+        });
+      } else if (key === "crazy" && data[key] && typeof data[key] === "object") {
+        copy[key] = { active: Boolean(data[key].active), target: data[key].target ?? null };
+      } else {
+        copy[key] = data[key];
       }
     }
+    return stableStringify(copy);
   }
+
+  let lastSnapshotHash = null;
 
   function applySnapshot(data) {
     if (!data || !data.config) return;
@@ -194,6 +244,15 @@
     }
     syncEqFromSnapshot();
     syncCompFromSnapshot();
+    const hash = snapshotHash(data);
+    if (hash === lastSnapshotHash) {
+      // Identical structure: skip the render pass and run only the
+      // directed volatile updates (perf figures + lux readout).
+      updateTransportPerf();
+      updateLuxReadout();
+      return;
+    }
+    lastSnapshotHash = hash;
     renderAll();
   }
 
@@ -989,6 +1048,27 @@
     if (document.activeElement !== select) select.value = value;
   }
 
+  // Directed lux readout: runs inside renderLook and on the
+  // snapshot-diff skip path, where `lux.age` ticks without a full render.
+  function updateLuxReadout() {
+    const snapshot = state.snapshot;
+    if (!snapshot) return;
+    const cfg = config();
+    const lux = snapshot.lux || null;
+    const luxValue = Number(lux?.value);
+    const luxTarget = Math.round(Number(cfg.lux_target) || 50);
+    if (!cfg.auto_lux) {
+      setText($("luxReadout"), "off");
+      setAttr($("luxReadout"), "title", `Auto Lux is off; target ${luxTarget} lx`);
+    } else if (!lux || !Number.isFinite(luxValue)) {
+      setText($("luxReadout"), "no sensor");
+      setAttr($("luxReadout"), "title", `No fresh sensor reading; target ${luxTarget} lx`);
+    } else {
+      setText($("luxReadout"), `${luxValue.toFixed(luxValue < 10 ? 1 : 0)} lx${lux.fresh ? "" : " · stale"}`);
+      setAttr($("luxReadout"), "title", `Sensor ${luxValue.toFixed(1)} lx, target ${luxTarget} lx${lux.fresh ? "" : `, stale ${Math.round(Number(lux.age) || 0)} s`}`);
+    }
+  }
+
   function renderLook() {
     const snapshot = state.snapshot;
     if (!snapshot) return;
@@ -1008,19 +1088,7 @@
     if (document.activeElement !== $("strength")) $("strength").value = String(Math.round((Number(cfg.react_amount) || 0) * 100));
     setText($("strengthOut"), String(Math.round((Number(cfg.react_amount) || 0) * 100)));
     setSwitch($("autoLux"), Boolean(cfg.auto_lux));
-    const lux = snapshot.lux || null;
-    const luxValue = Number(lux?.value);
-    const luxTarget = Math.round(Number(cfg.lux_target) || 50);
-    if (!cfg.auto_lux) {
-      setText($("luxReadout"), "off");
-      setAttr($("luxReadout"), "title", `Auto Lux is off; target ${luxTarget} lx`);
-    } else if (!lux || !Number.isFinite(luxValue)) {
-      setText($("luxReadout"), "no sensor");
-      setAttr($("luxReadout"), "title", `No fresh sensor reading; target ${luxTarget} lx`);
-    } else {
-      setText($("luxReadout"), `${luxValue.toFixed(luxValue < 10 ? 1 : 0)} lx${lux.fresh ? "" : " · stale"}`);
-      setAttr($("luxReadout"), "title", `Sensor ${luxValue.toFixed(1)} lx, target ${luxTarget} lx${lux.fresh ? "" : `, stale ${Math.round(Number(lux.age) || 0)} s`}`);
-    }
+    updateLuxReadout();
     fillSelect($("colorMode"), (snapshot.color_modes || []).map((mode) => [mode.id, mode.label]), cfg.react_color_mode);
     setText($("colorModeTag"), String(cfg.react_color_mode || "bands").toUpperCase());
     setSwitch($("whiteLeds"), Boolean(cfg.white_leds));
@@ -1088,6 +1156,8 @@
     const step = Number(vf.dataset.step) || 1;
     let value = min + Math.round((Number(next) - min) / step) * step;
     value = clamp(Number(value.toFixed(6)), min, max);
+    // Quantized value unchanged: no writes, no input event.
+    if (Number(vf.dataset.value) === value) return value;
     vf.dataset.value = String(value);
     vf.value = value;
     vfPaint(vf);
@@ -1393,12 +1463,14 @@
     if (!vfDrag) return;
     vfSet(vfDrag, vfFromPointer(vfDrag, event.clientY));
   });
-  window.addEventListener("pointerup", () => {
+  const endVfDrag = () => {
     if (!vfDrag) return;
     const vf = vfDrag;
     vfDrag = null;
     commitVf(vf);
-  });
+  };
+  window.addEventListener("pointerup", endVfDrag);
+  window.addEventListener("pointercancel", endVfDrag);
 
   function commitVf(vf) {
     const value = Number(vf.dataset.value);
@@ -1689,26 +1761,32 @@
   }
 
   function renderEqBands() {
+    // Structural signature only (no selection): a selection change never
+    // rebuilds the strip, so focus on a band button survives selection
+    // and polls; selectBand moves the .selected class in place.
     const plan = JSON.stringify({
       bands: eqBands().map((band) => [band.type, band.enabled, band.color]),
-      selected: state.eq.selected,
     });
-    if (state.eq.bandPlan === plan) {
+    const host = $("eqBands");
+    if (sameRender(host, plan)) {
+      // Selection may have moved without a structural change (e.g. the
+      // re-find after a save): keep the .selected class in step in place.
+      host.querySelectorAll(".eq-band.selected").forEach((node) => node.classList.remove("selected"));
+      host.querySelector(`.eq-band[data-band-index="${state.eq.selected}"]`)?.classList.add("selected");
       eqBands().forEach((_, index) => syncBandDom(index));
       return;
     }
-    state.eq.bandPlan = plan;
-    const host = $("eqBands");
-    host.innerHTML = eqBands().map((band, index) => {
+    const html = eqBands().map((band, index) => {
       const cut = EQ_CUT_TYPES.has(band.type);
       const icon = EQ_ICONS[band.type] || EQ_ICONS.bell;
       return `<div class="eq-band${index === state.eq.selected ? " selected" : ""}${band.enabled === false ? " off" : ""}${cut ? " cut" : ""}" data-band-index="${index}" tabindex="0">
-        <button class="band-power ${band.enabled === false ? "" : "on"}" data-band-power="${index}" title="Enable or mute band ${index + 1}" aria-pressed="${band.enabled !== false}">●</button>
-        <button class="type-btn" data-band-type="${index}" title="${esc(TYPE_LABEL[band.type] || band.type)} — click to cycle the shape"><svg viewBox="0 0 24 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">${icon}</svg></button>
+        <button class="band-power ${band.enabled === false ? "" : "on"}" data-band-power="${index}" title="Enable or mute band ${index + 1}" aria-label="Band ${index + 1} power" aria-pressed="${band.enabled !== false}">●</button>
+        <button class="type-btn" data-band-type="${index}" title="${esc(TYPE_LABEL[band.type] || band.type)} — click to cycle the shape" aria-label="Band ${index + 1} shape ${esc(TYPE_LABEL[band.type] || band.type)}"><svg viewBox="0 0 24 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">${icon}</svg></button>
         <span class="read"><span class="freq" data-band-freq="${index}">${esc(fmtFreq(band.freq))} Hz</span><span class="gain" data-band-gain="${index}">${eqBandGainText(band)}</span></span>
-        <button class="slope-btn" data-band-slope="${index}" title="Slope — click to cycle">${Number(band.slope) || 24}</button>
+        <button class="slope-btn" data-band-slope="${index}" title="Slope — click to cycle" aria-label="Band ${index + 1} slope ${Number(band.slope) || 24} dB">${Number(band.slope) || 24}</button>
       </div>`;
     }).join("");
+    mountHTML(host, html, plan);
     eqBands().forEach((_, index) => syncBandDom(index));
   }
 
@@ -1733,7 +1811,10 @@
       power.classList.toggle("on", band.enabled !== false);
       setAttr(power, "aria-pressed", String(band.enabled !== false));
     }
-    if (slope) setText(slope, String(Number(band.slope) || 24));
+    if (slope) {
+      setText(slope, String(Number(band.slope) || 24));
+      setAttr(slope, "aria-label", `Band ${index + 1} slope ${Number(band.slope) || 24} dB`);
+    }
   }
 
   function renderEqControls() {
@@ -1745,8 +1826,11 @@
     $("eqPower").classList.toggle("on", enabled);
     setAttr($("eqPower"), "aria-pressed", String(enabled));
     setText($("eqAssign"), `${bands.length} bands · ${active} active`);
+    setAttr($("eqAssign"), "title", `${bands.length} bands · ${active} active`);
     document.querySelectorAll("[data-count]").forEach((button) => {
-      button.classList.toggle("on", Number(button.dataset.count) === bands.length);
+      const isActive = Number(button.dataset.count) === bands.length;
+      button.classList.toggle("on", isActive);
+      setAttr(button, "aria-pressed", String(isActive));
     });
     $("eqDetect").checked = Boolean(cfg.react_active_bands);
     if (document.activeElement !== $("eqScale")) $("eqScale").value = String(Math.round(state.eq.scale / 5) * 5);
@@ -1814,9 +1898,12 @@
 
   function selectBand(index) {
     if (!eqBands()[index]) return;
+    const previous = state.eq.selected;
     state.eq.selected = index;
-    state.eq.bandPlan = "";
-    renderEqBands();
+    if (previous !== index) {
+      document.querySelectorAll(".eq-band.selected").forEach((node) => node.classList.remove("selected"));
+      document.querySelector(`.eq-band[data-band-index="${index}"]`)?.classList.add("selected");
+    }
     renderEqControls();
     drawEq();
   }
@@ -1826,7 +1913,6 @@
     if (!band) return;
     band.enabled = Boolean(enabled);
     if (band.enabled) state.eq.selected = index;
-    state.eq.bandPlan = "";
     renderEqBands();
     renderEqControls();
     drawEq();
@@ -1842,7 +1928,6 @@
     band.type = order[(current + 1) % order.length] || "bell";
     if (!bandAllowsGain(band)) band.gain = 0;
     state.eq.selected = index;
-    state.eq.bandPlan = "";
     renderEqBands();
     renderEqControls();
     drawEq();
@@ -1861,38 +1946,59 @@
     scheduleEqSave();
   }
 
-  function scheduleEqSave(delay = 380) {
-    window.clearTimeout(state.eq.scheduled);
-    state.eq.pending = true;
-    state.eq.scheduled = window.setTimeout(persistEq, delay);
+  // The EQ save payload is captured immutably at schedule time — complete
+  // values — so a later selection change (which re-derives the working
+  // copy) can never rewrite what a pending or in-flight save will POST.
+  // There is a single scope here, so no live-state fallback is kept.
+  function captureGlobalEqPayload() {
+    return {
+      selectedFreq: eqBands()[state.eq.selected]?.freq,
+      bands: eqBands().map((band) => ({
+        freq: Number(band.freq),
+        type: band.type,
+        gain: Number(band.gain) || 0,
+        q: Number(band.q) || 1.4,
+        slope: Number(band.slope) || 24,
+        lamp: Number.isInteger(band.lamp) ? band.lamp : -1,
+        solo: Boolean(band.solo),
+        enabled: band.enabled !== false,
+      })),
+      scale: state.eq.scale,
+      adaptive: state.eq.adaptive,
+    };
   }
 
-  async function persistEq() {
+  function fireEqSave() {
+    const captured = state.eq.pendingSave;
+    if (!captured) return;
+    state.eq.pendingSave = null;
+    persistEq(captured);
+  }
+
+  function scheduleEqSave(delay = 380) {
+    state.eq.pendingSave = captureGlobalEqPayload();
+    window.clearTimeout(state.eq.scheduled);
+    state.eq.pending = true;
+    state.eq.scheduled = window.setTimeout(fireEqSave, delay);
+  }
+
+  async function persistEq(captured) {
+    if (!captured) return;
     // The core keeps bands sorted by frequency, so a drag can change the
     // index of the selected band. Remember which frequency was selected and
     // re-find it once the saved snapshot comes back.
-    const selectedFreq = eqBands()[state.eq.selected]?.freq;
-    const bands = eqBands().map((band) => ({
-      freq: Number(band.freq),
-      type: band.type,
-      gain: Number(band.gain) || 0,
-      q: Number(band.q) || 1.4,
-      slope: Number(band.slope) || 24,
-      lamp: Number.isInteger(band.lamp) ? band.lamp : -1,
-      solo: Boolean(band.solo),
-      enabled: band.enabled !== false,
-    }));
+    const selectedFreq = captured.selectedFreq;
     const payload = {
-      react_eq: bands,
-      react_eq_bands: bands.length,
-      react_eq_scale: state.eq.scale,
-      react_eq_adaptive: state.eq.adaptive,
+      react_eq: captured.bands,
+      react_eq_bands: captured.bands.length,
+      react_eq_scale: captured.scale,
+      react_eq_adaptive: captured.adaptive,
     };
     try {
-      const data = await api("/api/config", payload);
+      const data = await action("/api/config", payload, null);
       if (data && data.config) {
         state.snapshot = data;
-        state.eq.pending = false;
+        if (!state.eq.pendingSave) state.eq.pending = false;
         syncEqFromSnapshot(true);
         if (Number.isFinite(selectedFreq)) {
           let best = state.eq.selected;
@@ -1914,7 +2020,7 @@
     } catch (error) {
       toast(error.message, true);
     } finally {
-      state.eq.pending = false;
+      if (!state.eq.pendingSave) state.eq.pending = false;
     }
   }
 
@@ -1945,7 +2051,6 @@
     state.eq.adaptive = memory.adaptive !== false;
     state.eq.selected = clamp(state.eq.selected, 0, state.eq.bands.length - 1);
     state.eq.memory = slot;
-    state.eq.bandPlan = "";
     renderEqBands();
     renderEqControls();
     drawEq();
@@ -1971,7 +2076,6 @@
       color: PALETTE[eqBands().length % PALETTE.length],
     });
     state.eq.selected = eqBands().length - 1;
-    state.eq.bandPlan = "";
     renderEqBands();
     renderEqControls();
     drawEq();
@@ -2001,7 +2105,6 @@
       }
     }
     state.eq.selected = clamp(state.eq.selected, 0, state.eq.bands.length - 1);
-    state.eq.bandPlan = "";
     renderEqBands();
     renderEqControls();
     drawEq();
@@ -2030,10 +2133,21 @@
     return ((18 - clamp(gain, -18, 18)) / 36) * height;
   }
 
+  // Per-canvas ctx/size cache: a hit skips getContext and the backing-size
+  // work; the CSS-size check still catches layout changes, and resize
+  // clears the map outright (see scheduleCanvasRedraw).
+  const canvasCache = new Map();
   function prepareCanvas(canvas) {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const hit = canvasCache.get(canvas);
+    if (hit && hit.dpr === dpr && canvas.clientWidth === hit.cssW && canvas.clientHeight === hit.cssH
+      && canvas.width === hit.bw && canvas.height === hit.bh) {
+      hit.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      hit.ctx.clearRect(0, 0, hit.cssW, hit.cssH);
+      return { ctx: hit.ctx, width: hit.cssW, height: hit.cssH };
+    }
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
     const width = Math.round(rect.width * dpr);
     const height = Math.round(rect.height * dpr);
     if (canvas.width !== width || canvas.height !== height) {
@@ -2043,12 +2157,29 @@
     const ctx = canvas.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, rect.width, rect.height);
+    canvasCache.set(canvas, { ctx, dpr, cssW: rect.width, cssH: rect.height, bw: width, bh: height });
     return { ctx, width: rect.width, height: rect.height };
   }
 
+  let eqDrawKey = "";
   function drawEq() {
     const canvas = $("eqCanvas");
     if (!canvas) return;
+    // Effective-signature cache: identical bands (slope included — it
+    // shapes the cut curves)/selection/size, drag state and meter
+    // levels mean the previous frame is still on the canvas. Meter levels
+    // are quantized to whole dB in the key: sub-dB wobble is invisible at
+    // these heights, so this is a deliberate frame-equality approximation,
+    // not an exact one.
+    const drawKey = JSON.stringify([
+      state.eq.signature, state.eq.selected,
+      state.eq.scale, state.eq.adaptive, config().react_eq_enabled !== false,
+      canvas.clientWidth, canvas.clientHeight,
+      state.eq.dragging ? [state.eq.dragging.index, state.eq.dragging.mode] : null,
+      eqBands().map((band) => [band.freq, band.gain, band.q, band.slope, band.enabled, band.type, band.color]),
+      (state.meter.bands || []).map((value) => (Number.isFinite(Number(value)) ? Math.round(Number(value)) : null)),
+    ]);
+    if (drawKey === eqDrawKey && canvas.width) return;
     const prepared = prepareCanvas(canvas);
     if (!prepared) return;
     const { ctx, width, height } = prepared;
@@ -2149,6 +2280,7 @@
         ctx.setLineDash([]);
       }
     }
+    eqDrawKey = drawKey;
   }
 
   function eqHitNode(x, y) {
@@ -2177,6 +2309,8 @@
       y: event.clientY - rect.top,
       width: rect.width,
       height: rect.height,
+      left: rect.left,
+      top: rect.top,
     };
   }
 
@@ -2196,17 +2330,42 @@
       startQ: Number(band.q) || 1.4,
       width: point.width,
       height: point.height,
+      left: point.left ?? point.x - event.clientX,
+      top: point.top ?? point.y - event.clientY,
     };
+    drawEq();
     event.preventDefault();
   }
 
+  // Drag moves coalesce into one pending frame; the latest coordinates
+  // win and pointerup flushes them synchronously for an exact final state.
   function moveEqDrag(event) {
+    if (!state.eq.dragging) return;
+    state.eq.dragPoint = { clientX: event.clientX, clientY: event.clientY, shiftKey: Boolean(event.shiftKey) };
+    if (typeof requestAnimationFrame !== "function") {
+      applyEqDragPoint();
+      return;
+    }
+    if (state.eq.dragFrame) return;
+    state.eq.dragFrame = requestAnimationFrame(() => {
+      state.eq.dragFrame = null;
+      applyEqDragPoint();
+    });
+  }
+
+  function applyEqDragPoint() {
     const drag = state.eq.dragging;
-    if (!drag) return;
+    const saved = state.eq.dragPoint;
+    if (!drag || !saved) return;
     const band = eqBands()[drag.index];
     if (!band) return;
-    const point = eqPoint(event);
-    const fine = event.shiftKey ? 0.2 : 1;
+    const point = {
+      x: saved.clientX - (drag.left || 0),
+      y: saved.clientY - (drag.top || 0),
+      width: drag.width,
+      height: drag.height,
+    };
+    const fine = saved.shiftKey ? 0.2 : 1;
     if (drag.mode === "q") {
       band.q = clamp(drag.startQ * Math.pow(2, (-(point.y - drag.startY) / 90) * fine), 0.1, 18);
     } else {
@@ -2224,8 +2383,22 @@
   }
 
   function endEqDrag() {
-    if (!state.eq.dragging) return;
+    if (state.eq.dragFrame) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(state.eq.dragFrame);
+      state.eq.dragFrame = null;
+      applyEqDragPoint();
+    }
+    const drag = state.eq.dragging;
+    if (!drag) return;
     state.eq.dragging = null;
+    drawEq();
+    const band = eqBands()[drag.index];
+    if (!band) return;
+    const changed =
+      (Number(band.gain) || 0) !== (Number(drag.startGain) || 0) ||
+      Number(band.freq) !== Number(drag.startFreq) ||
+      Number(band.q) !== Number(drag.startQ);
+    if (!changed) return;
     scheduleEqSave();
   }
 
@@ -2331,17 +2504,32 @@
     syncKnobs();
   }
 
+  // A debounced save captures the complete values at schedule time; the
+  // timer writes exactly those, never whatever state.comp later holds.
   let compTimer = 0;
-  function saveComp() {
+  let compPending = null;
+
+  function captureCompSave() {
+    return {
+      react_threshold: state.comp.threshold,
+      react_attack: state.comp.attack,
+      react_release: state.comp.release,
+      react_punch: state.comp.punch,
+    };
+  }
+
+  function flushCompPending() {
     window.clearTimeout(compTimer);
-    compTimer = window.setTimeout(() => {
-      action("/api/config", {
-        react_threshold: state.comp.threshold,
-        react_attack: state.comp.attack,
-        react_release: state.comp.release,
-        react_punch: state.comp.punch,
-      }, null);
-    }, 320);
+    const pending = compPending;
+    compPending = null;
+    if (!pending) return;
+    action("/api/config", pending, null);
+  }
+
+  function saveComp() {
+    compPending = captureCompSave();
+    window.clearTimeout(compTimer);
+    compTimer = window.setTimeout(flushCompPending, 320);
   }
 
   function pulseLevel(db, threshold, ceiling, punch) {
@@ -2514,12 +2702,21 @@
     });
   }
 
+  const mapperCellCache = { sig: null, cells: [] };
   function updateMapper() {
-    const bands = eqBands();
+    const grid = $("mapGrid");
+    const sig = grid ? RENDER_KEYS.get(grid) : null;
+    if (!grid || mapperCellCache.sig !== sig) {
+      mapperCellCache.sig = sig;
+      mapperCellCache.cells = [];
+      if (grid) {
+        grid.querySelectorAll("[data-map-band]").forEach((cell) => {
+          if (cell.classList.contains("hit")) mapperCellCache.cells.push([cell, Number(cell.dataset.mapBand)]);
+        });
+      }
+    }
     const levels = state.meter.bands || [];
-    document.querySelectorAll("[data-map-band]").forEach((cell) => {
-      const index = Number(cell.dataset.mapBand);
-      if (!cell.classList.contains("hit")) return;
+    mapperCellCache.cells.forEach(([cell, index]) => {
       const level = Number(levels[index]);
       const normalized = Number.isFinite(level) ? clamp((level + 60) / 60, 0, 1) : 0.1;
       const next = normalized.toFixed(3);
@@ -2552,17 +2749,36 @@
     }
   }
 
+  const specNodeCache = { sig: null, spec: [], tband: [] };
   function updateSpec() {
+    const specRoot = $("specBars");
+    const tbandRoot = $("transportBands");
+    const sig = `${RENDER_KEYS.get(specRoot) || ""}|${RENDER_KEYS.get(tbandRoot) || ""}`;
+    if (specNodeCache.sig !== sig) {
+      specNodeCache.sig = sig;
+      specNodeCache.spec = [];
+      specNodeCache.tband = [];
+      if (specRoot) {
+        specRoot.querySelectorAll("[data-spec-index]").forEach((bar) => {
+          specNodeCache.spec[Number(bar.dataset.specIndex)] = bar;
+        });
+      }
+      if (tbandRoot) {
+        tbandRoot.querySelectorAll("[data-tband-index]").forEach((bar) => {
+          specNodeCache.tband[Number(bar.dataset.tbandIndex)] = bar;
+        });
+      }
+    }
     const levels = state.meter.bands || [];
-    document.querySelectorAll("[data-spec-index]").forEach((bar) => {
-      const index = Number(bar.dataset.specIndex);
+    specNodeCache.spec.forEach((bar, index) => {
+      if (!bar) return;
       const level = Number(levels[index]);
       const height = Number.isFinite(level) ? clamp((level + 60) / 60, 0.02, 1) * 100 : 2;
       const next = `${height.toFixed(1)}%`;
       if (bar.style.height !== next) bar.style.height = next;
     });
-    document.querySelectorAll("[data-tband-index]").forEach((bar) => {
-      const index = Number(bar.dataset.tbandIndex);
+    specNodeCache.tband.forEach((bar, index) => {
+      if (!bar) return;
       const level = Number(levels[index]);
       const height = Number.isFinite(level) ? clamp((level + 60) / 60, 0.05, 1) * 100 : 4;
       const next = `${height.toFixed(0)}%`;
@@ -2589,12 +2805,32 @@
     }
   }
 
+  const meterNodeCache = { sig: null, byIp: new Map(), byGroup: new Map() };
   function updateMeters() {
+    const root = $("channelList");
+    const sig = root ? RENDER_KEYS.get(root) : null;
+    if (!root || meterNodeCache.sig !== sig) {
+      meterNodeCache.sig = sig;
+      meterNodeCache.byIp = new Map();
+      meterNodeCache.byGroup = new Map();
+      if (root) {
+        root.querySelectorAll("[data-meter-ip]").forEach((bar) => {
+          const list = meterNodeCache.byIp.get(bar.dataset.meterIp) || [];
+          list.push(bar);
+          meterNodeCache.byIp.set(bar.dataset.meterIp, list);
+        });
+        root.querySelectorAll("[data-group-meter]").forEach((bar) => {
+          const list = meterNodeCache.byGroup.get(bar.dataset.groupMeter) || [];
+          list.push(bar);
+          meterNodeCache.byGroup.set(bar.dataset.groupMeter, list);
+        });
+      }
+    }
     const level = Number.isFinite(state.meter.db) ? clamp((state.meter.db + 60) / 60, 0, 1) : 0;
     lights().forEach((light) => {
       const height = light.online ? Math.max(6, level * 100) : 0;
       const next = `${height.toFixed(1)}%`;
-      document.querySelectorAll(`[data-meter-ip="${CSS.escape(light.ip)}"]`).forEach((bar) => {
+      (meterNodeCache.byIp.get(light.ip) || []).forEach((bar) => {
         if (bar.style.height !== next) bar.style.height = next;
       });
     });
@@ -2605,7 +2841,7 @@
         ? members.reduce((sum, light) => sum + Number(light.dimming || 0), 0) / members.length
         : 0;
       const next = `${audible ? clamp(average, 0, 100) : 0}%`;
-      document.querySelectorAll(`[data-group-meter="${CSS.escape(group.name)}"]`).forEach((bar) => {
+      (meterNodeCache.byGroup.get(group.name) || []).forEach((bar) => {
         if (bar.style.height !== next) bar.style.height = next;
       });
     }
@@ -3166,8 +3402,17 @@
         if (event.shiftKey) storeEqMemory(slot);
         else recallEqMemory(slot);
       });
+      button.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" || !event.shiftKey) return;
+        event.preventDefault();
+        storeEqMemory(button.dataset.ab);
+      });
     });
 
+    on("eqBands", "focusin", (event) => {
+      const column = event.target.closest(".eq-band");
+      if (column) selectBand(Number(column.dataset.bandIndex));
+    });
     on("eqBands", "click", (event) => {
       const power = event.target.closest("[data-band-power]");
       if (power) {
@@ -3214,34 +3459,61 @@
       scheduleEqSave();
     });
 
-    let rowDrag = null;
     on("eqBands", "pointerdown", (event) => {
       const column = event.target.closest(".eq-band");
       if (!column || event.target.closest("button")) return;
       const index = Number(column.dataset.bandIndex);
       selectBand(index);
       const band = eqBands()[index];
-      rowDrag = { index, startX: event.clientX, startY: event.clientY, freq: band.freq, gain: Number(band.gain) || 0 };
+      state.eq.rowDrag = { index, startX: event.clientX, startY: event.clientY, freq: band.freq, gain: Number(band.gain) || 0 };
       event.preventDefault();
     });
-    window.addEventListener("pointermove", (event) => {
-      if (!rowDrag) return;
+    const applyRowDrag = () => {
+      const rowDrag = state.eq.rowDrag;
+      const saved = state.eq.rowEvent;
+      if (!rowDrag || !saved) return;
       const band = eqBands()[rowDrag.index];
       if (!band) return;
-      const fine = event.shiftKey ? 0.2 : 1;
-      band.freq = clamp(rowDrag.freq * Math.pow(2, ((event.clientX - rowDrag.startX) / 100) * fine), F_MIN, F_MAX);
+      const fine = saved.shiftKey ? 0.2 : 1;
+      band.freq = clamp(rowDrag.freq * Math.pow(2, ((saved.clientX - rowDrag.startX) / 100) * fine), F_MIN, F_MAX);
       if (bandAllowsGain(band)) {
-        band.gain = clamp(round1(rowDrag.gain + ((rowDrag.startY - event.clientY) / 12) * fine), -18, 18);
+        band.gain = clamp(round1(rowDrag.gain + ((rowDrag.startY - saved.clientY) / 12) * fine), -18, 18);
       }
       syncBandDom(rowDrag.index);
       renderEqControls();
       drawEq();
+    };
+    window.addEventListener("pointermove", (event) => {
+      if (!state.eq.rowDrag) return;
+      state.eq.rowEvent = { clientX: event.clientX, clientY: event.clientY, shiftKey: Boolean(event.shiftKey) };
+      if (typeof requestAnimationFrame !== "function") {
+        applyRowDrag();
+        return;
+      }
+      if (state.eq.rowFrame) return;
+      state.eq.rowFrame = requestAnimationFrame(() => {
+        state.eq.rowFrame = null;
+        applyRowDrag();
+      });
     });
-    window.addEventListener("pointerup", () => {
+    const endRowDrag = () => {
+      if (state.eq.rowFrame) {
+        if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(state.eq.rowFrame);
+        state.eq.rowFrame = null;
+        applyRowDrag();
+      }
+      const rowDrag = state.eq.rowDrag;
       if (!rowDrag) return;
-      rowDrag = null;
+      state.eq.rowDrag = null;
+      const band = eqBands()[rowDrag.index];
+      if (!band) return;
+      const gainChanged = (Number(band.gain) || 0) !== (Number(rowDrag.gain) || 0);
+      const freqChanged = Number(band.freq) !== Number(rowDrag.freq);
+      if (!gainChanged && !freqChanged) return;
       scheduleEqSave();
-    });
+    };
+    window.addEventListener("pointerup", endRowDrag);
+    window.addEventListener("pointercancel", endRowDrag);
 
     // EQ graph direct manipulation
     on("eqCanvas", "pointerdown", (event) => {
@@ -3250,6 +3522,7 @@
     });
     window.addEventListener("pointermove", moveEqDrag);
     window.addEventListener("pointerup", endEqDrag);
+    window.addEventListener("pointercancel", endEqDrag);
     on("eqCanvas", "contextmenu", (event) => event.preventDefault());
     on("eqCanvas", "dblclick", (event) => {
       const point = eqPoint(event);
@@ -3262,7 +3535,10 @@
     });
     on("eqCanvas", "wheel", eqWheel, { passive: false });
 
-    // EQ contextual knobs
+    // EQ contextual knobs. One step source for wheel and keyboard:
+    // freq/Q are multiplicative (per-step exponent), gain is additive.
+    const EQ_KNOB_STEPS = { freq: 0.08, gain: 0.5, q: 0.1 };
+    const eqKnobStep = (key, fine = 1) => (EQ_KNOB_STEPS[key] || 0) * fine;
     document.querySelectorAll(".eq-knob").forEach((knob) => {
       knob.addEventListener("pointerdown", (event) => {
         if (event.target.closest("output")) return;
@@ -3292,34 +3568,96 @@
         const key = knob.dataset.eqknob;
         event.preventDefault();
         const dir = event.deltaY < 0 ? 1 : -1;
-        if (key === "freq") band.freq = clamp(band.freq * Math.pow(2, dir * 0.08), F_MIN, F_MAX);
-        if (key === "gain") band.gain = clamp(round1(band.gain + dir * 0.5), -18, 18);
-        if (key === "q") band.q = clamp(round1(band.q * Math.pow(2, dir * 0.1)), 0.1, 18);
+        const step = eqKnobStep(key);
+        if (key === "freq") band.freq = clamp(band.freq * Math.pow(2, dir * step), F_MIN, F_MAX);
+        if (key === "gain") band.gain = clamp(round1(band.gain + dir * step), -18, 18);
+        if (key === "q") band.q = clamp(round1(band.q * Math.pow(2, dir * step)), 0.1, 18);
         syncBandDom(state.eq.selected);
         renderEqControls();
         drawEq();
         scheduleEqSave(260);
       }, { passive: false });
+      // Keyboard mirror of the wheel/drag steps (Dynamics knob map):
+      // arrows one step, Shift fine (x0.2), PageUp/PageDown ten steps,
+      // Home/End to the knob range ends.
+      knob.addEventListener("keydown", (event) => {
+        const key = knob.dataset.eqknob;
+        const band = currentBand();
+        if (!band) return;
+        const min = Number(knob.dataset.min);
+        const max = Number(knob.dataset.max);
+        let steps = 0;
+        if (event.key === "ArrowUp" || event.key === "ArrowRight") steps = 1;
+        else if (event.key === "ArrowDown" || event.key === "ArrowLeft") steps = -1;
+        else if (event.key === "PageUp") steps = 10;
+        else if (event.key === "PageDown") steps = -10;
+        else if (event.key === "Home" || event.key === "End") {
+          event.preventDefault();
+          if (key === "freq") band.freq = event.key === "Home" ? min : max;
+          else if (key === "gain") band.gain = event.key === "Home" ? min : max;
+          else band.q = event.key === "Home" ? min : max;
+          syncBandDom(state.eq.selected);
+          renderEqControls();
+          drawEq();
+          scheduleEqSave();
+          return;
+        } else return;
+        event.preventDefault();
+        const fine = event.shiftKey ? 0.2 : 1;
+        const step = eqKnobStep(key, fine) * steps;
+        if (key === "freq") band.freq = clamp(band.freq * Math.pow(2, step), min, max);
+        else if (key === "gain") band.gain = clamp(round1(band.gain + step), min, max);
+        else band.q = clamp(band.q * Math.pow(2, step), min, max);
+        syncBandDom(state.eq.selected);
+        renderEqControls();
+        drawEq();
+        scheduleEqSave();
+      });
     });
-    window.addEventListener("pointermove", (event) => {
+    const applyKnobDrag = () => {
       const drag = state.eq.knobDrag;
-      if (!drag) return;
+      const saved = state.eq.knobEvent;
+      if (!drag || !saved) return;
       const band = currentBand();
       if (!band) return;
-      const fine = event.shiftKey ? 0.2 : 1;
-      const delta = (drag.startY - event.clientY) * fine;
+      const fine = saved.shiftKey ? 0.2 : 1;
+      const delta = (drag.startY - saved.clientY) * fine;
       if (drag.key === "freq") band.freq = clamp(drag.value * Math.pow(2, delta / 90), F_MIN, F_MAX);
       if (drag.key === "gain") band.gain = clamp(round1(drag.value + (delta / 140) * 36), -18, 18);
       if (drag.key === "q") band.q = clamp(round1(drag.value * Math.pow(2, delta / 110)), 0.1, 18);
       syncBandDom(state.eq.selected);
       renderEqControls();
       drawEq();
-    });
-    window.addEventListener("pointerup", () => {
+    };
+    window.addEventListener("pointermove", (event) => {
       if (!state.eq.knobDrag) return;
-      state.eq.knobDrag = null;
-      scheduleEqSave();
+      state.eq.knobEvent = { clientY: event.clientY, shiftKey: Boolean(event.shiftKey) };
+      if (typeof requestAnimationFrame !== "function") {
+        applyKnobDrag();
+        return;
+      }
+      if (state.eq.knobFrame) return;
+      state.eq.knobFrame = requestAnimationFrame(() => {
+        state.eq.knobFrame = null;
+        applyKnobDrag();
+      });
     });
+    const endKnobDrag = () => {
+      if (state.eq.knobFrame) {
+        if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(state.eq.knobFrame);
+        state.eq.knobFrame = null;
+        applyKnobDrag();
+      }
+      const drag = state.eq.knobDrag;
+      if (!drag) return;
+      state.eq.knobDrag = null;
+      const band = currentBand();
+      if (!band) return;
+      if ((Number(band[drag.key]) || 0) === (Number(drag.value) || 0)) return;
+      scheduleEqSave();
+    };
+    window.addEventListener("pointerup", endKnobDrag);
+    window.addEventListener("pointercancel", endKnobDrag);
 
     // Compressor controls
     on("compPreset", "change", () => {
@@ -3376,6 +3714,7 @@
     if (!band) return;
     const input = document.createElement("input");
     input.className = "eq-num-input";
+    input.setAttribute?.("aria-label", `${{ freq: "Frequency", gain: "Gain", q: "Q" }[key] || key} for band ${state.eq.selected + 1}`);
     input.value = key === "freq" ? String(Math.round(band.freq)) : String(Number(band[key]).toFixed(2));
     anchor.append(input);
     input.focus();
@@ -3452,7 +3791,7 @@
       return;
     }
     if (event.target.closest?.("input, select, textarea, [contenteditable]")) return;
-    if (event.target.closest?.("button, a, [role='button'], [role='switch'], [role='tab']")) return;
+    if (event.target.closest?.("button, a, [role='button'], [role='switch'], [role='tab'], [role='slider'], .eq-knob")) return;
     const running = Boolean(state.snapshot?.session?.running);
     if (event.code === "Space") {
       event.preventDefault();
@@ -3529,6 +3868,8 @@
 
   let resizeTimer = 0;
   function scheduleCanvasRedraw() {
+    canvasCache.clear();
+    eqDrawKey = "";
     window.clearTimeout(resizeTimer);
     resizeTimer = window.setTimeout(() => {
       drawEq();
@@ -3560,6 +3901,7 @@
       dot.classList.add("tap");
     };
     const crazyEasterEgg = () => {
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       const now = Date.now();
       dotClicks = dotClicks.filter((stamp) => now - stamp < CRAZY_WINDOW);
       dotClicks.push(now);

@@ -12,8 +12,11 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import paths
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -44,6 +47,19 @@ class ParseTests(unittest.TestCase):
             with self.subTest(body=body):
                 with self.assertRaises(ValueError):
                     bridge.parse_lux(body)
+
+
+class PathTests(unittest.TestCase):
+    def test_bridge_uses_the_main_runtime_resolver(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(
+            os.environ, {"XDG_RUNTIME_DIR": tmp}, clear=True
+        ):
+            self.assertEqual(bridge.runtime_dir(), paths.runtime_dir())
+
+    def test_explicit_path_override_is_preserved(self):
+        path = Path(r"C:\lux data\lux.json")
+        args = bridge.parse_args(["--path", str(path)])
+        self.assertEqual(args.path, path)
 
 
 class WriteTests(unittest.TestCase):

@@ -17,9 +17,10 @@
 
         --script-opts=wiz_ambilight-autostart=yes,wiz_ambilight-output=/path/state.json
 
-    or, for an already running mpv (script installed in ~/.config/mpv/scripts),
-    by creating "$XDG_RUNTIME_DIR/wiz-ambilight/control.json". This makes it
-    safe to install globally.
+    or, for an already running mpv (script installed in the platform mpv
+    scripts folder), by creating "$XDG_RUNTIME_DIR/wiz-ambilight/control.json".
+    Without XDG_RUNTIME_DIR, Linux/macOS use /tmp/wiz-ambilight and Windows
+    uses %LOCALAPPDATA%/wiz-ambilight. This makes it safe to install globally.
 
     Options (--script-opts):
         wiz_ambilight-autostart=yes     start capturing right away
@@ -49,8 +50,60 @@
 local utils = require("mp.utils")
 local msg = require("mp.msg")
 
-local CONTROL_PATH = (os.getenv("XDG_RUNTIME_DIR") or "/tmp")
-    .. "/wiz-ambilight/control.json"
+local APP_NAME = "wiz-ambilight"
+local PATH_SEPARATOR = package.config:sub(1, 1)
+
+local function env(name)
+    local value = os.getenv(name)
+    if value and value ~= "" then
+        return value
+    end
+    return nil
+end
+
+local function normalize_path(path)
+    if PATH_SEPARATOR == "\\" then
+        return (path:gsub("\\", "/"))
+    end
+    return path
+end
+
+local function windows_home()
+    local userprofile = env("USERPROFILE")
+    if userprofile then
+        return userprofile
+    end
+    local drive = env("HOMEDRIVE")
+    local homepath = env("HOMEPATH")
+    if drive and homepath then
+        return drive .. homepath
+    end
+    return nil
+end
+
+local function runtime_dir()
+    local base = env("XDG_RUNTIME_DIR")
+    if not base or base == "" then
+        if PATH_SEPARATOR == "\\" then
+            base = env("LOCALAPPDATA")
+            if not base then
+                local home = windows_home()
+                if not home then
+                    error(
+                        "cannot resolve the Windows home directory: set "
+                        .. "USERPROFILE or both HOMEDRIVE and HOMEPATH"
+                    )
+                end
+                base = home .. "/AppData/Local"
+            end
+        else
+            base = "/tmp"
+        end
+    end
+    return normalize_path(base) .. "/" .. APP_NAME
+end
+
+local CONTROL_PATH = runtime_dir() .. "/control.json"
 local ENV_CONFIG = "WIZ_AMBILIGHT_CONFIG"
 local ENV_CONFIG_LEGACY = "WIZ_AMIBLIGHT_CONFIG" -- typo kept for old installs
 
@@ -88,6 +141,42 @@ local S = {
     ready_at = 0,
 }
 
+-- Windows' C runtime rename() refuses to replace an existing file, which
+-- would make every update after the first one fail. POSIX keeps the single
+-- atomic rename. On Windows we move the previous file aside, install the new
+-- one, and restore the old file if that fails: readers never see a partial
+-- document and a failed update leaves the last valid state in place. Strict
+-- atomic replacement would need MoveFileEx/ReplaceFile, which stock Lua does
+-- not expose; the brief gap is the price of supporting every mpv build.
+local function replace_file(tmp, path)
+    -- POSIX: one rename swaps the destination atomically.
+    if PATH_SEPARATOR ~= "\\" then
+        return os.rename(tmp, path) ~= nil
+    end
+    -- Windows: rename() cannot replace an existing file, so move the previous
+    -- document aside and roll back if the new one cannot be installed.
+    local info = utils.file_info(path)
+    if not info or not info.is_file then
+        -- Nothing to preserve yet: a single rename is enough.
+        if not os.rename(tmp, path) then
+            return false
+        end
+        os.remove(path .. ".bak") -- stale backup from an earlier attempt
+        return true
+    end
+    local backup = path .. ".bak"
+    os.remove(backup)
+    if not os.rename(path, backup) then
+        return false
+    end
+    if not os.rename(tmp, path) then
+        os.rename(backup, path) -- put the last valid state back
+        return false
+    end
+    os.remove(backup)
+    return true
+end
+
 local function write_json(path, text)
     if not path then
         return false
@@ -98,12 +187,12 @@ local function write_json(path, text)
         return false
     end
     local ok = f:write(text)
-    f:close()
-    if not ok then
+    local closed = f:close()
+    if not ok or not closed then
         os.remove(tmp)
         return false
     end
-    if not os.rename(tmp, path) then
+    if not replace_file(tmp, path) then
         os.remove(tmp)
         return false
     end
@@ -111,15 +200,14 @@ local function write_json(path, text)
 end
 
 local function ensure_parent_dir(path)
+    path = normalize_path(path)
     local dir = path:match("^(.*)/[^/]+$")
     if dir and dir ~= "" and not utils.file_info(dir) then
-        utils.subprocess({
-            args = { "mkdir", "-p", dir },
-            playback_only = false,
-            capture_stdout = true,
-            capture_stderr = true,
-        })
+        msg.error("output directory does not exist: " .. dir)
+        msg.error("start mpv_ambilight.py first so it can create the runtime directory")
+        return false
     end
+    return true
 end
 
 local function round(x)
@@ -669,6 +757,12 @@ local function emit(paused, eof, result, err)
             result.grid or 0,
             S.fps_now or S.fps
         )
+        if result.grid_stats then
+            local gs = result.grid_stats
+            parts[#parts + 1] = string.format(
+                ',"grid_stats":{"mean":%.6f,"std":%.6f,"p95":%d,"zero_frac":%.6f}',
+                gs.mean, gs.std, gs.p95, gs.zero_frac)
+        end
     end
     local audio = audio_json()
     if audio then
@@ -712,6 +806,33 @@ local function grab()
         res, err = mp.command_native({ "screenshot-raw", "video" })
     end
     return res, err
+end
+
+-- Finish the full sampled-grid luma statistics accumulated inline by
+-- analyze() (S3): population mean/std over every sampled cell (pre-crop,
+-- so letterbox bars count; zones themselves are unchanged), zero_frac =
+-- share of cells rounding to 0 in 8 bits (l < 0.5), and p95 by the
+-- nearest-rank method: the smallest bin whose cumulative count reaches
+-- ceil(0.95 * n). Returns nil for n == 0 (caller then omits the field;
+-- analyze() never actually reaches here with n == 0 because w/h < 4
+-- already returned an error above).
+local function grid_stats_finish(sum, sumsq, zeros, hist, n)
+    if not n or n <= 0 then
+        return nil
+    end
+    local mean = sum / n
+    local var = sumsq / n - mean * mean
+    if var < 0 then var = 0 end
+    local need = math.ceil(0.95 * n)
+    local acc, p95 = 0, 255
+    for b = 0, 255 do
+        acc = acc + (hist[b] or 0)
+        if acc >= need then
+            p95 = b
+            break
+        end
+    end
+    return { mean = mean, std = math.sqrt(var), p95 = p95, zero_frac = zeros / n }
 end
 
 -- Grab the current video frame and compute zone averages.
@@ -768,6 +889,10 @@ local function analyze()
 
     local R, G, B = {}, {}, {}
     local row_luma, col_luma = {}, {}
+    -- S3 grid stats accumulate here, in the same cell loop (no second
+    -- pass, no luma recomputation): 256-bin histogram + sum/sumsq/zeros
+    -- over the full sampled grid, pre-crop.
+    local ghist, gsum, gsumsq, gzeros, gn = {}, 0, 0, 0, 0
     local idx = 1
     local half = math.floor((block - 1) / 2)
 
@@ -814,6 +939,11 @@ local function analyze()
             end
             R[idx], G[idx], B[idx] = r0, g0, b0
             local l = 0.2126 * r0 + 0.7152 * g0 + 0.0722 * b0
+            local bin = math.floor(l + 0.5)
+            if bin < 0 then bin = 0 elseif bin > 255 then bin = 255 end
+            ghist[bin] = (ghist[bin] or 0) + 1
+            gsum, gsumsq, gn = gsum + l, gsumsq + l * l, gn + 1
+            if l < 0.5 then gzeros = gzeros + 1 end
             sum = sum + l
             col_luma[xx] = (col_luma[xx] or 0) + l
             idx = idx + 1
@@ -895,6 +1025,7 @@ local function analyze()
         h = h,
         rect = { x0 * stepx, y0 * stepy, math.min(w, (x1 + 1) * stepx), math.min(h, (y1 + 1) * stepy) },
         zones = zones,
+        grid_stats = grid_stats_finish(gsum, gsumsq, gzeros, ghist, gn),
         capture = S.capture == "video" and "source" or "scaled",
         grid = nx,
     }
@@ -1031,7 +1162,9 @@ local function start(cfg, from_control)
         msg.error("no output path for wiz-ambilight")
         return
     end
-    ensure_parent_dir(path)
+    if not ensure_parent_dir(path) then
+        return
+    end
 
     if S.active and S.path == path then
         -- Already running with this destination, just refresh the knobs.

@@ -80,7 +80,7 @@ involved.
 | --- | --- | --- |
 | Linux | Supported | All features, including the CPU/RAM lanes of the chart. |
 | macOS | Supported | Process checks use `ps`; the CPU/RAM lanes need `/proc`, so the chart shows the UDP lane only. |
-| Windows | Not yet | Runtime directory, Lua install path, file picker and a CI runner are missing; process control and PID verification are already platform-safe. See [Roadmap](#-roadmap). |
+| Windows | Beta | Core flows implemented and tested (shared paths, Lua install/launch, DACL-protected private files, PID adoption, file picker, CI runner). A real-mpv end-to-end run is still pending maintainer verification. See [Roadmap](#-roadmap). |
 
 ## 🚀 Getting Started
 
@@ -776,21 +776,19 @@ contract is in [`docs/design.md`](docs/design.md).
 
 ## 🗺️ Roadmap
 
-![Roadmap banner: what is missing — Windows, measured transport and a clearer panel](assets/roadmap.png)
+![Roadmap banner: what's left — Windows verification, release hygiene and a clearer panel](assets/roadmap.png)
 
-Four pieces are known to be missing, in the order they matter:
+Three pieces are known to be missing, in the order they matter:
 
-1. **Windows.** One resolver for the runtime directory (Python and Lua must
-   agree, or attach mode fails silently), `%APPDATA%\mpv\scripts` for
+1. **Windows verification.** The Windows flows (one resolver for the runtime
+   directory that Python and Lua agree on, `%APPDATA%\mpv\scripts` for
    `--install-script`, a cmdline source for PID adoption, a file picker that
-   exists there, and a `windows-latest` job in CI.
-2. **Measured transport.** A diagnostic run that records packets sent,
-   replies, latency and drops per bulb. "Fire and forget" is fine until a
-   datagram is lost; the numbers decide whether re-sending with backoff and
-   reconciling with `getPilot` are worth their complexity.
-3. **Release hygiene.** A `SECURITY.md` refresh and an antivirus scan of each
+   exists there, and `windows-latest` CI jobs) are implemented and tested; a
+   real-mpv end-to-end run on Windows is still pending maintainer
+   verification.
+2. **Release hygiene.** A `SECURITY.md` refresh and an antivirus scan of each
    release archive, recorded with its date.
-4. **UI/UX redesign.** The panel has grown control by control and now asks the
+3. **UI/UX redesign.** The panel has grown control by control and now asks the
    reader to hold too much in their head. Rework it around Apple's design
    principles — hierarchy, clarity, deference and depth — instead of adding
    another row: one obvious primary action per card, progressive disclosure for

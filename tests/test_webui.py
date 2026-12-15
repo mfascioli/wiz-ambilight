@@ -1,5 +1,6 @@
 """Tests for the local web panel (no bulbs, no browser)."""
 
+import ctypes
 import json
 import os
 import stat
@@ -16,6 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import mpv_ambilight as m  # noqa: E402
+import paths  # noqa: E402
 import webui  # noqa: E402
 
 
@@ -31,6 +33,145 @@ def make_config(**overrides):
     }
     config.update(overrides)
     return config
+
+
+class PathContractTests(unittest.TestCase):
+    def setUp(self):
+        self.env = mock.patch.dict(os.environ, {}, clear=True)
+        self.env.start()
+        self.windows = mock.patch.object(paths, "is_windows", return_value=True)
+        self.windows_mock = self.windows.start()
+        self.home = mock.patch.object(paths.Path, "home", return_value=Path("C:/Users/tester"))
+        self.home.start()
+        self.mkdir = mock.patch.object(paths.Path, "mkdir")
+        self.mkdir.start()
+        # Directory creation is a platform seam (POSIX mkdir / Windows
+        # ACLs); these tests assert resolved paths only.
+        self.ensure = mock.patch.object(
+            paths, "_ensure_app_directory", side_effect=lambda path: path
+        )
+        self.ensure.start()
+
+    def tearDown(self):
+        self.ensure.stop()
+        self.mkdir.stop()
+        self.home.stop()
+        self.windows.stop()
+        self.env.stop()
+
+    def test_windows_defaults_use_native_application_directories(self):
+        os.environ["APPDATA"] = r"C:\Users\tester\AppData\Roaming"
+        os.environ["LOCALAPPDATA"] = r"C:\Users\tester\AppData\Local"
+        self.assertEqual(
+            paths.config_dir(),
+            Path(r"C:\Users\tester\AppData\Roaming") / "wiz-ambilight",
+        )
+        self.assertEqual(
+            paths.runtime_dir(),
+            Path(r"C:\Users\tester\AppData\Local") / "wiz-ambilight",
+        )
+
+    def test_xdg_runtime_and_config_override_windows_defaults(self):
+        os.environ["XDG_CONFIG_HOME"] = r"C:\custom config"
+        os.environ["XDG_RUNTIME_DIR"] = r"C:\custom runtime"
+        os.environ["APPDATA"] = r"C:\ignored"
+        os.environ["LOCALAPPDATA"] = r"C:\ignored"
+        self.assertEqual(paths.config_dir(), Path(r"C:\custom config") / "wiz-ambilight")
+        self.assertEqual(paths.runtime_dir(), Path(r"C:\custom runtime") / "wiz-ambilight")
+
+    def test_empty_xdg_variables_fall_back_to_windows_defaults(self):
+        os.environ["XDG_CONFIG_HOME"] = ""
+        os.environ["XDG_RUNTIME_DIR"] = ""
+        os.environ["APPDATA"] = r"C:\Users\tester\AppData\Roaming"
+        os.environ["LOCALAPPDATA"] = r"C:\Users\tester\AppData\Local"
+        self.assertEqual(
+            paths.config_dir(),
+            Path(r"C:\Users\tester\AppData\Roaming") / "wiz-ambilight",
+        )
+        self.assertEqual(
+            paths.runtime_dir(),
+            Path(r"C:\Users\tester\AppData\Local") / "wiz-ambilight",
+        )
+
+    def test_posix_fallbacks_remain_unchanged(self):
+        self.windows_mock.return_value = False
+        self.assertEqual(paths.config_dir(), Path("C:/Users/tester") / ".config" / "wiz-ambilight")
+        self.assertEqual(paths.runtime_dir(), Path("/tmp") / "wiz-ambilight")
+
+    def test_empty_windows_variables_use_home_fallbacks(self):
+        os.environ["APPDATA"] = ""
+        os.environ["LOCALAPPDATA"] = ""
+        os.environ["USERPROFILE"] = r"C:\Users\tester"
+        expected = Path(r"C:\Users\tester") / "AppData"
+        self.assertEqual(paths.config_dir(), expected / "Roaming" / "wiz-ambilight")
+        self.assertEqual(paths.runtime_dir(), expected / "Local" / "wiz-ambilight")
+
+    def test_windows_home_drive_fallback_is_supported(self):
+        os.environ["LOCALAPPDATA"] = ""
+        os.environ["HOMEDRIVE"] = "C:"
+        os.environ["HOMEPATH"] = r"\Users\tester"
+        self.assertEqual(
+            paths.runtime_dir(),
+            Path(r"C:\Users\tester") / "AppData" / "Local" / "wiz-ambilight",
+        )
+
+    def test_windows_home_failure_is_explicit(self):
+        with self.assertRaisesRegex(RuntimeError, "cannot resolve the Windows home"):
+            paths.runtime_dir()
+
+    def test_runtime_creation_failure_identifies_the_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["LOCALAPPDATA"] = tmp
+            with mock.patch.object(
+                paths, "_ensure_app_directory", side_effect=OSError("denied")
+            ):
+                with self.assertRaisesRegex(
+                    RuntimeError, "could not create runtime directory"
+                ):
+                    paths.runtime_dir()
+
+    def test_panel_and_core_use_the_same_runtime_resolver(self):
+        os.environ["LOCALAPPDATA"] = r"C:\Users\tester\AppData\Local"
+        self.assertEqual(webui.runtime_dir(), m.runtime_dir())
+
+    def test_explicit_config_file_overrides_are_preserved(self):
+        os.environ["WIZ_AMBILIGHT_GUI_CONFIG"] = r"C:\private config\lights.json"
+        os.environ["WIZ_AMBILIGHT_SCENES_CONFIG"] = r"C:\private config\scenes.json"
+        self.assertEqual(webui.config_path(), Path(r"C:\private config\lights.json"))
+        self.assertEqual(webui.scenes_path(), Path(r"C:\private config\scenes.json"))
+
+    def test_runtime_directory_is_created(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["LOCALAPPDATA"] = tmp
+            self.ensure.stop()
+            self.mkdir.stop()
+            try:
+                path = paths.runtime_dir()
+                self.assertTrue(path.is_dir())
+            finally:
+                self.mkdir.start()
+                self.ensure.start()
+
+
+class LuaPathContractTests(unittest.TestCase):
+    def test_lua_mirrors_python_runtime_precedence(self):
+        source = (
+            Path(__file__).resolve().parents[1] / "lua" / "wiz_ambilight.lua"
+        ).read_text(encoding="utf-8")
+        for fragment in (
+            'local base = env("XDG_RUNTIME_DIR")',
+            'base = env("LOCALAPPDATA")',
+            '"/AppData/Local"',
+            '"/tmp"',
+            '"/" .. APP_NAME',
+            'gsub("\\\\", "/")',
+            'value ~= ""',
+            'cannot resolve the Windows home directory',
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, source)
+        self.assertNotIn('"mkdir", "-p"', source)
+        self.assertIn("output directory does not exist", source)
 
 
 class NormalizeTests(unittest.TestCase):
@@ -53,6 +194,91 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(config["layout"], "auto")
         self.assertEqual(config["mode"], "attach")
         self.assertEqual(config["brightness"], 100)
+
+    def test_director_defaults(self):
+        config = webui.normalize_config({}, m)
+        self.assertFalse(config["director_enabled"])
+        self.assertEqual(config["director_sensitivity"], 1.0)
+        self.assertEqual(config["director_rate_hz"], 2)
+        self.assertTrue(config["director_effects"])
+        for key in (
+            "director_effect_breathing",
+            "director_effect_candle",
+            "director_effect_heartbeat",
+            "director_effect_suspense",
+            "director_effect_beat",
+            "director_effect_flash",
+        ):
+            self.assertTrue(config[key], key)
+        self.assertEqual(config["video_source"], "mpv")
+        self.assertEqual(config["screen_monitor"], "")
+        self.assertEqual(config["screen_fps"], 2)
+        self.assertEqual(config["audio_source"], "mpv")
+        self.assertFalse(config["director_audio_analyzer"])
+
+    def test_director_sensitivity_clamps_like_other_floats(self):
+        # The file's float pattern clamps into range (2.5 -> 2.0);
+        # non-finite/non-numeric fall back to the neutral 1.0.
+        norm = lambda value: webui.normalize_config(
+            {"director_sensitivity": value}, m)["director_sensitivity"]
+        self.assertEqual(norm(2.5), 2.0)
+        self.assertEqual(norm(-1), 0.0)
+        self.assertEqual(norm(1.5), 1.5)
+        self.assertEqual(norm(float("nan")), 1.0)
+        self.assertEqual(norm(float("inf")), 1.0)
+        self.assertEqual(norm(float("-inf")), 1.0)
+        self.assertEqual(norm("bad"), 1.0)
+        self.assertEqual(norm(None), 1.0)
+
+    def test_director_rate_and_screen_fps_clamp(self):
+        norm_rate = lambda value: webui.normalize_config(
+            {"director_rate_hz": value}, m)["director_rate_hz"]
+        self.assertEqual(norm_rate(0), 1)
+        self.assertEqual(norm_rate(99), 5)
+        self.assertEqual(norm_rate("x"), 2)
+        norm_fps = lambda value: webui.normalize_config(
+            {"screen_fps": value}, m)["screen_fps"]
+        self.assertEqual(norm_fps(0), 1)
+        self.assertEqual(norm_fps(99), 5)
+        self.assertEqual(norm_fps(None), 2)
+
+    def test_screen_monitor_rules(self):
+        norm = lambda value: webui.normalize_config(
+            {"screen_monitor": value}, m)["screen_monitor"]
+        self.assertEqual(norm("-foo"), "")            # leading dash rejected
+        self.assertEqual(norm("x" * 65), "")          # > 64 rejected, not truncated
+        self.assertEqual(norm("y" * 64), "y" * 64)    # exactly 64 kept
+        self.assertEqual(norm("DP-1"), "DP-1")
+        self.assertEqual(norm("My Monitor 1"), "My Monitor 1")  # spaces kept
+        self.assertEqual(norm("bad\tname"), "")       # non-printable rejected
+        self.assertEqual(norm(None), "")
+        self.assertEqual(norm(3), "3")
+        # S5a review trim: surrounding whitespace goes before validation.
+        self.assertEqual(norm("  DISPLAY1  "), "DISPLAY1")
+        self.assertEqual(norm("  -foo "), "")         # dash after trim rejected
+
+    def test_source_enums_fall_back_to_defaults(self):
+        config = webui.normalize_config(
+            {"video_source": "projector", "audio_source": "microphone"}, m)
+        self.assertEqual(config["video_source"], "mpv")
+        self.assertEqual(config["audio_source"], "mpv")
+        config = webui.normalize_config(
+            {"video_source": "screen", "audio_source": "system"}, m)
+        self.assertEqual(config["video_source"], "screen")
+        self.assertEqual(config["audio_source"], "system")
+
+    def test_director_bools_and_old_config_migration(self):
+        # Old saved config without any S5a keys: defaults, nothing broken.
+        old = {"style": "hue", "lights": {"192.0.2.11": {"enabled": True}}}
+        config = webui.normalize_config(old, m)
+        self.assertFalse(config["director_enabled"])
+        self.assertEqual(config["video_source"], "mpv")
+        config = webui.normalize_config(
+            {"director_enabled": 1, "director_effect_beat": 0,
+             "director_audio_analyzer": 1}, m)
+        self.assertTrue(config["director_enabled"])
+        self.assertFalse(config["director_effect_beat"])
+        self.assertTrue(config["director_audio_analyzer"])
 
     def test_clamps_brightness(self):
         self.assertEqual(webui.normalize_config({"brightness": 2}, m)["brightness"], 10)
@@ -172,6 +398,10 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(config["react_color_mode"], "bands")
         self.assertEqual(config["react_color_a"], m.DEFAULT_AUDIO_COLOR_A)
         self.assertEqual(config["react_color_b"], m.DEFAULT_AUDIO_COLOR_B)
+        self.assertEqual(
+            config["react_color_range"],
+            [color.lower() for color in m.DEFAULT_AUDIO_COLOR_RANGE],
+        )
 
         bad = webui.normalize_config(
             {
@@ -186,6 +416,7 @@ class NormalizeTests(unittest.TestCase):
                 "react_color_mode": "neon",
                 "react_color_a": "nope",
                 "react_color_b": "#ABCDEF",
+                "react_color_range": ["#FF0000", "nope", "#00FF00"],
             },
             m,
         )
@@ -204,6 +435,16 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(bad["react_color_mode"], "bands")
         self.assertEqual(bad["react_color_a"], m.DEFAULT_AUDIO_COLOR_A)
         self.assertEqual(bad["react_color_b"], "#abcdef")
+        self.assertEqual(bad["react_color_range"][0], "#ff0000")
+        self.assertEqual(
+            bad["react_color_range"][1],
+            m.DEFAULT_AUDIO_COLOR_RANGE[1].lower(),
+        )
+        self.assertEqual(bad["react_color_range"][2], "#00ff00")
+        self.assertEqual(
+            bad["react_color_range"][3:],
+            [color.lower() for color in m.DEFAULT_AUDIO_COLOR_RANGE[3:]],
+        )
 
         self.assertEqual(
             webui.normalize_config({"react_amount": -3}, m)["react_amount"], 0.0
@@ -307,6 +548,23 @@ class NormalizeTests(unittest.TestCase):
 
 
 class DiscoveryMergeTests(unittest.TestCase):
+    def test_range_order_migrates_old_and_invalid_entries(self):
+        config = webui.normalize_config(
+            {
+                "lights": {
+                    "10.0.0.8": {},
+                    "10.0.0.2": {"range_order": 4},
+                    "10.0.0.3": {"range_order": 4},
+                    "10.0.0.4": {"range_order": "bad"},
+                }
+            },
+            m,
+        )
+        orders = [entry["range_order"] for entry in config["lights"].values()]
+        self.assertEqual(config["lights"]["10.0.0.2"]["range_order"], 4)
+        self.assertEqual(len(orders), len(set(orders)))
+        self.assertTrue(all(isinstance(order, int) and order >= 0 for order in orders))
+
     def test_new_bulb_is_added(self):
         config = make_config()
         webui.merge_discovered(
@@ -326,6 +584,7 @@ class DiscoveryMergeTests(unittest.TestCase):
                     "model": "",
                     "mac": "d8a01154f818",
                     "firmware": "",
+                    "range_order": 3,
                 }
             }
         )
@@ -338,6 +597,22 @@ class DiscoveryMergeTests(unittest.TestCase):
         self.assertEqual(moved["name"], "Sofa")
         self.assertEqual(moved["zone"], "left")
         self.assertFalse(moved["enabled"])
+        self.assertEqual(moved["range_order"], 3)
+
+    def test_new_bulb_is_appended_without_reordering_existing_lights(self):
+        config = make_config(
+            lights={
+                "10.0.0.2": {"range_order": 7},
+                "10.0.0.1": {"range_order": 2},
+            }
+        )
+        webui.merge_discovered(
+            config,
+            {"10.0.0.9": {"model": "ESP24", "mac": "aabbccddeeff"}},
+        )
+        self.assertEqual(config["lights"]["10.0.0.1"]["range_order"], 2)
+        self.assertEqual(config["lights"]["10.0.0.2"]["range_order"], 7)
+        self.assertEqual(config["lights"]["10.0.0.9"]["range_order"], 8)
 
 
 class ZoneTests(unittest.TestCase):
@@ -389,6 +664,26 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--zones") + 1], "left,right")
         self.assertEqual(argv[argv.index("--sampling") + 1], "auto")
 
+    def test_range_order_is_transmitted_without_reordering_normal_lights(self):
+        config = make_config(
+            react_color_mode="range",
+            lights={
+                "10.0.0.2": {"enabled": True, "range_order": 1},
+                "10.0.0.1": {"enabled": True, "range_order": 0},
+            },
+        )
+        argv, ips, _zones = webui.build_command(config, m, demo=True)
+        self.assertEqual(ips, ["10.0.0.2", "10.0.0.1"])
+        self.assertEqual(
+            json.loads(argv[argv.index("--react-range-order") + 1]),
+            ["10.0.0.1", "10.0.0.2"],
+        )
+
+        config["react_color_mode"] = "single"
+        argv, ips, _zones = webui.build_command(config, m, demo=True)
+        self.assertEqual(ips, ["10.0.0.2", "10.0.0.1"])
+        self.assertNotIn("--react-range-order", argv)
+
     def test_device_power_flags(self):
         base = make_config(lights={"10.0.0.1": {"enabled": True}})
         argv, _ips, _zones = webui.build_command(base, m, demo=True)
@@ -402,6 +697,62 @@ class CommandTests(unittest.TestCase):
         argv, _ips, _zones = webui.build_command(off, m, demo=True)
         self.assertIn("--no-react-eq", argv)
         self.assertIn("--no-react-comp", argv)
+
+    def test_director_flags_only_when_enabled(self):
+        config = make_config(
+            lights={"10.0.0.1": {"enabled": True}},
+            director_enabled=True,
+            director_sensitivity=1.5,
+            director_rate_hz=3,
+        )
+        argv, _ips, _zones = webui.build_command(config, m, demo=True)
+        self.assertIn("--director", argv)
+        self.assertEqual(argv[argv.index("--director-sensitivity") + 1], "1.5")
+        self.assertEqual(argv[argv.index("--director-rate-hz") + 1], "3")
+
+        off = make_config(lights={"10.0.0.1": {"enabled": True}})
+        argv, _ips, _zones = webui.build_command(off, m, demo=True)
+        self.assertNotIn("--director", argv)
+        self.assertNotIn("--director-sensitivity", argv)
+        self.assertNotIn("--director-rate-hz", argv)
+
+    def test_source_flags_travel_effects_gated_by_director(self):
+        # S6: source flags always travel; effect tokens only with the
+        # Director on. director_audio_analyzer stays flagless (D3).
+        config = make_config(
+            lights={"10.0.0.1": {"enabled": True}},
+            director_enabled=True,
+            video_source="screen",
+            screen_monitor="DP-1",
+            screen_fps=4,
+            audio_source="system",
+            director_effects=True,
+            director_effect_beat=False,
+            director_effect_flash=True,
+            director_audio_analyzer=True,
+        )
+        argv, _ips, _zones = webui.build_command(config, m, demo=True)
+        self.assertEqual(argv[argv.index("--video-source") + 1], "screen")
+        self.assertEqual(argv[argv.index("--audio-source") + 1], "system")
+        self.assertEqual(argv[argv.index("--screen-fps") + 1], "4")
+        self.assertEqual(argv[argv.index("--screen-monitor") + 1], "DP-1")
+        self.assertIn("--director-effects", argv)
+        self.assertIn("--no-director-effect-beat", argv)
+        self.assertIn("--director-effect-flash", argv)
+        self.assertIn("--director-effect-breathing", argv)
+        self.assertNotIn("--director-audio-analyzer", " ".join(argv))
+
+    def test_source_defaults_travel_director_off_has_no_effect_tokens(self):
+        config = make_config(lights={"10.0.0.1": {"enabled": True}})
+        argv, _ips, _zones = webui.build_command(config, m, demo=True)
+        self.assertEqual(argv[argv.index("--video-source") + 1], "mpv")
+        self.assertEqual(argv[argv.index("--audio-source") + 1], "mpv")
+        self.assertEqual(argv[argv.index("--screen-fps") + 1], "2")
+        self.assertNotIn("--screen-monitor", argv)
+        self.assertNotIn("--director", argv)
+        self.assertNotIn("--director-effects", argv)
+        self.assertNotIn("--no-director-effects", argv)
+        self.assertFalse([a for a in argv if "director-effect" in a])
 
     def test_white_leds_flag(self):
         config = make_config(
@@ -501,6 +852,10 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(argv[argv.index("--react-color-mode") + 1], "rainbow")
         self.assertEqual(argv[argv.index("--react-color-a") + 1], "#112233")
         self.assertEqual(argv[argv.index("--react-color-b") + 1], "#445566")
+        self.assertEqual(
+            json.loads(argv[argv.index("--react-color-range") + 1]),
+            [color.lower() for color in m.DEFAULT_AUDIO_COLOR_RANGE],
+        )
         self.assertEqual(argv[argv.index("--react-threshold") + 1], "-24")
         self.assertEqual(argv[argv.index("--react-attack") + 1], "2")
         self.assertEqual(argv[argv.index("--react-release") + 1], "60")
@@ -594,6 +949,10 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(
             argv[argv.index("--react-color-b") + 1], m.DEFAULT_AUDIO_COLOR_B
         )
+        self.assertEqual(
+            json.loads(argv[argv.index("--react-color-range") + 1]),
+            [color.lower() for color in m.DEFAULT_AUDIO_COLOR_RANGE],
+        )
         self.assertEqual(argv[argv.index("--react-threshold") + 1], "-18")
         self.assertEqual(argv[argv.index("--react-attack") + 1], "1")
         self.assertEqual(argv[argv.index("--react-release") + 1], "55")
@@ -668,6 +1027,92 @@ class DemoPanelTests(unittest.TestCase):
         else:
             os.environ["XDG_RUNTIME_DIR"] = self.old_runtime
         self.tmp.cleanup()
+
+    def test_range_colors_round_trip_through_disk(self):
+        colors = [
+            "#101010",
+            "#202020",
+            "#303030",
+            "#404040",
+            "#505050",
+            "#606060",
+            "#707070",
+            "#808080",
+        ]
+        saved = webui.save_config(
+            make_config(react_color_mode="range", react_color_range=colors),
+            m,
+        )
+        self.assertEqual(saved["react_color_range"], colors)
+        path = Path(os.environ["WIZ_AMBILIGHT_GUI_CONFIG"])
+        on_disk = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(on_disk["react_color_range"], colors)
+        panel = webui.Panel(m, demo=True)
+        self.assertEqual(
+            panel.snapshot()["config"]["react_color_range"], colors
+        )
+
+    def test_old_lights_config_persists_range_order_migration(self):
+        path = Path(os.environ["WIZ_AMBILIGHT_GUI_CONFIG"])
+        path.write_text(
+            json.dumps(
+                {
+                    "lights": {
+                        "10.0.0.2": {"name": "Second"},
+                        "10.0.0.1": {"name": "First"},
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        config = webui.load_config(m)
+        self.assertEqual(config["lights"]["10.0.0.2"]["range_order"], 0)
+        self.assertEqual(config["lights"]["10.0.0.1"]["range_order"], 1)
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["lights"]["10.0.0.2"]["range_order"], 0)
+        self.assertEqual(saved["lights"]["10.0.0.1"]["range_order"], 1)
+
+    def test_range_order_reorders_and_persists_without_changing_light_keys(self):
+        webui.save_config(
+            make_config(
+                lights={
+                    "10.0.0.1": {"range_order": 0},
+                    "10.0.0.2": {"range_order": 1},
+                    "10.0.0.3": {"range_order": 2},
+                }
+            ),
+            m,
+        )
+        panel = webui.Panel(m)
+        original = list(panel.config["lights"])
+        order = list(reversed(original))
+        panel.reorder_range(order)
+        self.assertEqual(
+            [
+                ip
+                for ip, entry in sorted(
+                    panel.config["lights"].items(),
+                    key=lambda item: item[1]["range_order"],
+                )
+            ],
+            order,
+        )
+        self.assertEqual(list(panel.config["lights"]), original)
+        saved = json.loads(
+            Path(os.environ["WIZ_AMBILIGHT_GUI_CONFIG"]).read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            [
+                ip
+                for ip, entry in sorted(
+                    saved["lights"].items(),
+                    key=lambda item: item[1]["range_order"],
+                )
+            ],
+            order,
+        )
+        with self.assertRaises(ValueError):
+            panel.reorder_range([order[0], order[0], order[2]])
 
     def test_snapshot_shape(self):
         panel = webui.Panel(m, demo=True)
@@ -813,6 +1258,16 @@ class DemoPanelTests(unittest.TestCase):
                     "react_color_mode": "level",
                     "react_color_a": "#224466",
                     "react_color_b": "#88aacc",
+                    "react_color_range": [
+                        "#101010",
+                        "#202020",
+                        "#303030",
+                        "#404040",
+                        "#505050",
+                        "#606060",
+                        "#707070",
+                        "#808080",
+                    ],
                 }
             ),
             encoding="utf-8",
@@ -836,6 +1291,19 @@ class DemoPanelTests(unittest.TestCase):
         self.assertEqual(snapshot["config"]["react_color_mode"], "level")
         self.assertEqual(snapshot["config"]["react_color_a"], "#224466")
         self.assertEqual(snapshot["config"]["react_color_b"], "#88aacc")
+        self.assertEqual(
+            snapshot["config"]["react_color_range"],
+            [
+                "#101010",
+                "#202020",
+                "#303030",
+                "#404040",
+                "#505050",
+                "#606060",
+                "#707070",
+                "#808080",
+            ],
+        )
 
     def test_mpv_pid_comes_from_a_fresh_state_file(self):
         panel = webui.Panel(m, demo=True)
@@ -940,6 +1408,49 @@ class DemoPanelTests(unittest.TestCase):
         self.assertEqual(resources["network_bps"], 0.0)
         self.assertEqual(resources["udp_kbps"], 0.0)
         self.assertTrue(resources["network_ready"])
+
+    def test_snapshot_director_demo_synthesis(self):
+        panel = webui.Panel(m, demo=True)
+        block = panel.snapshot()["director"]
+        self.assertIsNotNone(block)
+        known_moods = {"calm", "action", "party", "horror", "romance",
+                       "drama", "suspense", "idle", "comedy", "sad"}
+        self.assertIn(block["mood"], known_moods)
+        for key in ("confidence", "intensity", "amount_scale",
+                    "reaction_pref", "continuous_effect", "transient",
+                    "video_valid", "audio_valid"):
+            self.assertIn(key, block)
+
+    def test_snapshot_director_null_without_sync_or_demo(self):
+        panel = webui.Panel(m, demo=False)
+        self.assertIsNone(panel.snapshot()["director"])
+
+    def test_snapshot_director_passthrough_from_fresh_stats(self):
+        panel = webui.Panel(m, demo=False)
+        pid = 424242
+        director = {
+            "mood": "party", "confidence": 0.9, "intensity": 0.8,
+            "amount_scale": 1.1, "reaction_pref": "equalize",
+            "continuous_effect": "heartbeat", "transient": ["beat_pulse"],
+            "video_valid": True, "audio_valid": True,
+        }
+        stats_path = webui.runtime_dir() / f"stats-{pid}.json"
+        stats_path.write_text(json.dumps(
+            {"pid": pid, "at": time.time(), "director": director}),
+            encoding="utf-8")
+        panel.session.snapshot = lambda: {"running": True, "pid": pid}
+        self.assertEqual(panel.snapshot()["director"], director)
+
+    def test_snapshot_director_stale_stats_read_as_null(self):
+        panel = webui.Panel(m, demo=False)
+        pid = 424243
+        stats_path = webui.runtime_dir() / f"stats-{pid}.json"
+        stats_path.write_text(json.dumps({
+            "pid": pid, "at": time.time() - 30.0,
+            "director": {"mood": "party"},
+        }), encoding="utf-8")
+        panel.session.snapshot = lambda: {"running": True, "pid": pid}
+        self.assertIsNone(panel.snapshot()["director"])
 
     def test_light_update_is_in_memory_only(self):
         panel = webui.Panel(m, demo=True)
@@ -1168,6 +1679,752 @@ class DemoPanelTests(unittest.TestCase):
         self.assertIsNone(rows["192.0.2.13"]["power"])
 
 
+class MixPanelTests(unittest.TestCase):
+    """Stage 0: the panel writes the bus and exposes one track per lamp."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old = os.environ.get("WIZ_AMBILIGHT_GUI_CONFIG")
+        self.old_scenes = os.environ.get("WIZ_AMBILIGHT_SCENES_CONFIG")
+        self.old_runtime = os.environ.get("XDG_RUNTIME_DIR")
+        os.environ["WIZ_AMBILIGHT_GUI_CONFIG"] = str(
+            Path(self.tmp.name) / "lights.json"
+        )
+        os.environ["WIZ_AMBILIGHT_SCENES_CONFIG"] = str(
+            Path(self.tmp.name) / "scenes.json"
+        )
+        os.environ["XDG_RUNTIME_DIR"] = self.tmp.name
+
+    def tearDown(self):
+        if self.old is None:
+            os.environ.pop("WIZ_AMBILIGHT_GUI_CONFIG", None)
+        else:
+            os.environ["WIZ_AMBILIGHT_GUI_CONFIG"] = self.old
+        if self.old_scenes is None:
+            os.environ.pop("WIZ_AMBILIGHT_SCENES_CONFIG", None)
+        else:
+            os.environ["WIZ_AMBILIGHT_SCENES_CONFIG"] = self.old_scenes
+        if self.old_runtime is None:
+            os.environ.pop("XDG_RUNTIME_DIR", None)
+        else:
+            os.environ["XDG_RUNTIME_DIR"] = self.old_runtime
+        self.tmp.cleanup()
+
+    def make_panel(self):
+        panel = webui.Panel(m)
+        panel.config["lights"] = {
+            "10.0.0.2": {"name": "Desk", "enabled": True, "zone": "left"},
+            "10.0.0.3": {"name": "Sofa", "enabled": False, "zone": "right"},
+        }
+        panel.config["groups"] = {"Desk": ["10.0.0.2"]}
+        return panel
+
+    def mix_file(self) -> Path:
+        return Path(self.tmp.name) / "wiz-ambilight" / "mix.json"
+
+    def test_snapshot_has_one_track_per_light(self):
+        panel = self.make_panel()
+        snapshot = panel.snapshot()
+        self.assertEqual(
+            [track["ip"] for track in snapshot["tracks"]],
+            ["10.0.0.2", "10.0.0.3"],
+        )
+        track = snapshot["tracks"][0]
+        self.assertEqual(track["name"], "Desk")
+        self.assertEqual(track["group"], "Desk")
+        self.assertEqual(track["zone"], "left")
+        self.assertTrue(track["enabled"])
+        self.assertEqual(track["level"], 100)
+        self.assertIsNone(track["hold"])
+        self.assertFalse(track["mute"])
+        self.assertFalse(track["solo"])
+        self.assertIsNone(snapshot["mix_error"])
+
+    def test_group_dyn_round_trips_through_the_mix(self):
+        panel = self.make_panel()
+        dyn = {
+            "threshold": -30.0,
+            "attack": 10.0,
+            "release": 250.0,
+            "punch": 2.0,
+            "auto": "off",
+            "enabled": True,
+        }
+        panel.update_mix({"groups": {"Desk": {"dyn": dyn}}})
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["groups"]["Desk"]["dyn"], dyn)
+        on_disk = json.loads(self.mix_file().read_text(encoding="utf-8"))
+        self.assertEqual(on_disk["groups"]["Desk"]["dyn"], dyn)
+
+    def test_group_dyn_null_returns_to_inheriting_global(self):
+        panel = self.make_panel()
+        complete = {
+            "threshold": -30.0,
+            "attack": 1.0,
+            "release": 55.0,
+            "punch": 3.0,
+            "auto": "off",
+            "enabled": True,
+        }
+        panel.update_mix({"groups": {"Desk": {"dyn": complete}}})
+        panel.update_mix({"groups": {"Desk": {"dyn": None}}})
+        self.assertIsNone(panel.get_mix()["mix"]["groups"]["Desk"]["dyn"])
+
+    def test_invalid_group_dyn_is_rejected(self):
+        panel = self.make_panel()
+        complete = {
+            "threshold": -30.0,
+            "attack": 1.0,
+            "release": 55.0,
+            "punch": 3.0,
+            "auto": "off",
+            "enabled": True,
+        }
+        with self.assertRaises(ValueError):
+            panel.update_mix({"groups": {"Desk": {"dyn": {**complete, "threshold": 5}}}})
+        with self.assertRaises(ValueError):
+            panel.update_mix({"groups": {"Desk": {"dyn": {**complete, "auto": "bogus"}}}})
+        # Incomplete objects are rejected, never merged with global values.
+        with self.assertRaises(ValueError):
+            panel.update_mix({"groups": {"Desk": {"dyn": {"threshold": -30.0}}}})
+        # A dyn write for a group that no longer exists is rejected too:
+        # a late flush can never resurrect a renamed/deleted group here.
+        with self.assertRaises(ValueError):
+            panel.update_mix({"groups": {"Nope": {"dyn": complete}}})
+
+    def test_concurrent_group_dyn_updates_both_survive(self):
+        # Server side of write ordering: update_mix is a locked
+        # read-modify-write, so overlapping requests for different
+        # groups cannot lose each other's update.
+        panel = self.make_panel()
+        panel.config["groups"]["Studio"] = ["10.0.0.3"]
+        base = {
+            "threshold": -30.0,
+            "attack": 10.0,
+            "release": 250.0,
+            "punch": 2.0,
+            "auto": "off",
+            "enabled": True,
+        }
+        barrier = threading.Barrier(2)
+        errors = []
+
+        def write(name, dyn):
+            try:
+                barrier.wait(timeout=5)
+                panel.update_mix({"groups": {name: {"dyn": dyn}}})
+            except Exception as exc:  # collected and asserted below
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=write, args=("Desk", base)),
+            threading.Thread(
+                target=write, args=("Studio", {**base, "threshold": -12.0})
+            ),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        self.assertEqual(errors, [])
+        groups = panel.get_mix()["mix"]["groups"]
+        self.assertEqual(groups["Desk"]["dyn"], base)
+        self.assertEqual(groups["Studio"]["dyn"]["threshold"], -12.0)
+
+    def test_group_rename_preserves_dyn_and_delete_prunes_it(self):
+        panel = self.make_panel()
+        complete = {
+            "threshold": -30.0,
+            "attack": 1.0,
+            "release": 55.0,
+            "punch": 3.0,
+            "auto": "off",
+            "enabled": True,
+        }
+        panel.update_mix({"groups": {"Desk": {"dyn": complete}}})
+        panel.set_group({"name": "Office", "previous": "Desk"})
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["groups"]["Office"]["dyn"], complete)
+        self.assertNotIn("Desk", mix["groups"])
+        panel.set_group({"name": "Office", "delete": True})
+        self.assertEqual(panel.get_mix()["mix"]["groups"], {})
+
+    def test_group_eq_round_trips_through_the_mix(self):
+        panel = self.make_panel()
+        eq = {"scale": 150.0, "gains": {"f247.00|bell|24|1.40": -3.5}}
+        panel.update_mix({"groups": {"Desk": {"eq": eq}}})
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["groups"]["Desk"]["eq"], eq)
+        on_disk = json.loads(self.mix_file().read_text(encoding="utf-8"))
+        self.assertEqual(on_disk["groups"]["Desk"]["eq"], eq)
+
+    def test_group_eq_null_returns_to_inheriting_global(self):
+        panel = self.make_panel()
+        eq = {"scale": 90.0, "gains": {}}
+        panel.update_mix({"groups": {"Desk": {"eq": eq}}})
+        panel.update_mix({"groups": {"Desk": {"eq": None}}})
+        self.assertIsNone(panel.get_mix()["mix"]["groups"]["Desk"]["eq"])
+
+    def test_invalid_group_eq_is_rejected(self):
+        panel = self.make_panel()
+        complete = {"scale": 100.0, "gains": {"f247.00|bell|24|1.40": -3.5}}
+        with self.assertRaises(ValueError):
+            panel.update_mix({"groups": {"Desk": {"eq": {}}}})
+        with self.assertRaises(ValueError):
+            panel.update_mix(
+                {"groups": {"Desk": {"eq": {**complete, "scale": 201}}}}
+            )
+        with self.assertRaises(ValueError):
+            panel.update_mix(
+                {
+                    "groups": {
+                        "Desk": {
+                            "eq": {
+                                "scale": 100.0,
+                                "gains": {"f247.00|bell|24|1.40": 99.0},
+                            }
+                        }
+                    }
+                }
+            )
+        # An eq write for a group that no longer exists is rejected too.
+        with self.assertRaises(ValueError):
+            panel.update_mix({"groups": {"Nope": {"eq": complete}}})
+
+    def test_concurrent_group_eq_updates_both_survive(self):
+        panel = self.make_panel()
+        panel.config["groups"]["Studio"] = ["10.0.0.3"]
+        base = {"scale": 120.0, "gains": {"f247.00|bell|24|1.40": -3.5}}
+        barrier = threading.Barrier(2)
+        errors = []
+
+        def write(name, eq):
+            try:
+                barrier.wait(timeout=5)
+                panel.update_mix({"groups": {name: {"eq": eq}}})
+            except Exception as exc:  # collected and asserted below
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=write, args=("Desk", base)),
+            threading.Thread(
+                target=write, args=("Studio", {**base, "scale": 60.0})
+            ),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        self.assertEqual(errors, [])
+        groups = panel.get_mix()["mix"]["groups"]
+        self.assertEqual(groups["Desk"]["eq"], base)
+        self.assertEqual(groups["Studio"]["eq"]["scale"], 60.0)
+
+    def test_group_rename_preserves_eq_and_delete_prunes_it(self):
+        panel = self.make_panel()
+        eq = {"scale": 130.0, "gains": {"f247.00|bell|24|1.40": 2.5}}
+        panel.update_mix({"groups": {"Desk": {"eq": eq}}})
+        panel.set_group({"name": "Office", "previous": "Desk"})
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["groups"]["Office"]["eq"], eq)
+        self.assertNotIn("Desk", mix["groups"])
+        panel.set_group({"name": "Office", "delete": True})
+        self.assertEqual(panel.get_mix()["mix"]["groups"], {})
+
+    def test_eq_and_dynamics_config_changes_restart_a_running_sync(self):
+        panel = self.make_panel()
+        panel.session.running = lambda: True
+        with mock.patch.object(panel, "restart") as restart:
+            panel.update_config(
+                {
+                    "react_eq_scale": 150,
+                    "react_eq_adaptive": False,
+                    "react_eq_enabled": False,
+                    "react_threshold": -24,
+                    "react_attack": 8,
+                    "react_release": 120,
+                    "react_punch": 3.5,
+                    "react_comp_enabled": False,
+                }
+            )
+        restart.assert_called_once_with()
+        self.assertEqual(panel.config["react_eq_scale"], 150.0)
+        self.assertFalse(panel.config["react_eq_adaptive"])
+        self.assertFalse(panel.config["react_eq_enabled"])
+        self.assertEqual(panel.config["react_threshold"], -24.0)
+        self.assertEqual(panel.config["react_attack"], 8.0)
+        self.assertEqual(panel.config["react_release"], 120.0)
+        self.assertEqual(panel.config["react_punch"], 3.5)
+        self.assertFalse(panel.config["react_comp_enabled"])
+
+    def test_update_mix_writes_a_valid_file(self):
+        panel = self.make_panel()
+        result = panel.update_mix({"tracks": {"10.0.0.2": {"gain": 0.5}}})
+        self.assertIsNone(result["error"])
+        mix = m.read_mix(self.mix_file())
+        entry = mix["tracks"]["10.0.0.2"]
+        self.assertEqual(entry["gain"], 0.5)
+        self.assertEqual(entry["group"], "Desk")
+        # Every configured lamp is present, so a group fader reaches lamps
+        # whose track was never touched.
+        self.assertIn("10.0.0.3", mix["tracks"])
+
+    def test_the_engine_bus_sees_the_panel_write(self):
+        panel = self.make_panel()
+        panel.update_mix({"tracks": {"10.0.0.2": {"gain": 0.5}}})
+        bus = m.MixBus(self.mix_file())
+        bus.refresh(0.0)
+        self.assertEqual(bus.mix["tracks"]["10.0.0.2"]["gain"], 0.5)
+
+    def test_corrupt_mix_keeps_the_last_valid_panel_bus(self):
+        panel = self.make_panel()
+        panel.update_mix(
+            {
+                "tracks": {"10.0.0.2": {"gain": 0.5}},
+                "master": {"gain": 0.75},
+            }
+        )
+        path = self.mix_file()
+        path.write_text("{not valid json", encoding="utf-8")
+        broken = panel.get_mix()
+        self.assertIsNotNone(broken["error"])
+        self.assertEqual(broken["mix"]["tracks"]["10.0.0.2"]["gain"], 0.5)
+        self.assertEqual(broken["mix"]["master"]["gain"], 0.75)
+
+        panel.update_mix({"tracks": {"10.0.0.3": {"gain": 0.25}}})
+        recovered = m.read_mix(path)
+        self.assertEqual(recovered["tracks"]["10.0.0.2"]["gain"], 0.5)
+        self.assertEqual(recovered["tracks"]["10.0.0.3"]["gain"], 0.25)
+        self.assertEqual(recovered["master"]["gain"], 0.75)
+
+    def test_update_mix_persists_master_and_the_engine_reads_it(self):
+        panel = self.make_panel()
+        result = panel.update_mix({"master": {"gain": 0.5, "mute": True}})
+        self.assertIsNone(result["error"])
+        bus = m.MixBus(self.mix_file())
+        bus.refresh(0.0)
+        self.assertEqual(bus.mix["master"], {"gain": 0.5, "mute": True})
+
+    def test_a_rejected_patch_leaves_the_file_untouched(self):
+        panel = self.make_panel()
+        panel.update_mix({"tracks": {"10.0.0.2": {"gain": 0.5}}})
+        before = self.mix_file().read_text(encoding="utf-8")
+        with self.assertRaises(ValueError):
+            panel.update_mix({"tracks": {"10.0.0.2": {"gain": 9}}})
+        self.assertEqual(self.mix_file().read_text(encoding="utf-8"), before)
+
+    def test_update_mix_keeps_a_hold_when_the_fader_moves(self):
+        panel = self.make_panel()
+        panel.update_mix(
+            {"tracks": {"10.0.0.2": {"hold": {"rgb": [232, 163, 92], "dim": 62}}}}
+        )
+        panel.update_mix({"tracks": {"10.0.0.2": {"gain": 0.5}}})
+        entry = panel.get_mix()["mix"]["tracks"]["10.0.0.2"]
+        self.assertEqual(entry["hold"], {"rgb": [232, 163, 92], "dim": 62})
+        self.assertEqual(entry["gain"], 0.5)
+
+    def test_update_mix_labels_the_held_track_and_clears_it_on_release(self):
+        panel = self.make_panel()
+        panel.update_mix(
+            {
+                "tracks": {
+                    "10.0.0.2": {
+                        "hold": {"rgb": [1, 2, 3], "dim": 50},
+                        "clip": "Gel",
+                    }
+                }
+            }
+        )
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["tracks"]["10.0.0.2"]["clip"], "Gel")
+        self.assertEqual(mix["clip"], {"name": "Gel", "native": False})
+        track = next(
+            item for item in panel.snapshot()["tracks"] if item["ip"] == "10.0.0.2"
+        )
+        self.assertEqual(track["clip"], "Gel")
+        panel.update_mix({"tracks": {"10.0.0.2": {"hold": None}}})
+        mix = panel.get_mix()["mix"]
+        self.assertIsNone(mix["tracks"]["10.0.0.2"]["clip"])
+        self.assertIsNone(mix["clip"])
+
+    def test_a_clip_without_a_hold_never_reaches_the_bus(self):
+        panel = self.make_panel()
+        panel.update_mix({"tracks": {"10.0.0.2": {"clip": "Ghost"}}})
+        mix = panel.get_mix()["mix"]
+        self.assertIsNone(mix["tracks"]["10.0.0.2"]["clip"])
+        self.assertIsNone(mix["clip"])
+
+    def test_the_global_clip_from_an_older_client_labels_the_holds(self):
+        panel = self.make_panel()
+        panel.update_mix(
+            {
+                "tracks": {"10.0.0.2": {"hold": {"rgb": [1, 2, 3], "dim": 50}}},
+                "clip": {"name": "Legacy", "native": False},
+            }
+        )
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["tracks"]["10.0.0.2"]["clip"], "Legacy")
+        self.assertEqual(mix["clip"], {"name": "Legacy", "native": False})
+
+    def test_update_mix_rejects_invalid_input(self):
+        panel = self.make_panel()
+        cases = [
+            {"tracks": {"8.8.8.8": {"gain": 0.5}}},
+            {"tracks": {"10.0.0.2": {"gain": 9}}},
+            {"tracks": {"10.0.0.2": {"hold": {"rgb": [1, 2, 3], "dim": 1}}}},
+            {"groups": {"Nope": {"gain": 0.5}}},
+            {"groups": {"Desk": {"gain": "loud"}}},
+            {"tracks": []},
+            "not an object",
+        ]
+        for patch in cases:
+            with self.subTest(patch=patch):
+                with self.assertRaises(ValueError):
+                    panel.update_mix(patch)
+
+    def test_group_fader_reaches_every_member(self):
+        panel = self.make_panel()
+        panel.config["groups"] = {"Desk": ["10.0.0.2", "10.0.0.3"]}
+        panel.update_mix({"groups": {"Desk": {"gain": 0.5}}})
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["groups"]["Desk"]["gain"], 0.5)
+        for ip in ("10.0.0.2", "10.0.0.3"):
+            self.assertEqual(mix["tracks"][ip]["group"], "Desk")
+
+    def test_group_bus_values_persist_without_touching_tracks(self):
+        panel = self.make_panel()
+        panel.update_mix(
+            {
+                "tracks": {
+                    "10.0.0.2": {
+                        "hold": {"rgb": [10, 20, 30], "dim": 60},
+                        "clip": "Cinema",
+                        "gain": 0.5,
+                    }
+                },
+                "groups": {
+                    "Desk": {
+                        "gain": 0.5,
+                        "hue": 120,
+                        "mute": True,
+                        "solo": True,
+                    }
+                },
+            }
+        )
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(
+            mix["groups"]["Desk"],
+            {
+                "gain": 0.5,
+                "hue": 120.0,
+                "sat": 1.0,
+                "mute": True,
+                "solo": True,
+                "dyn": None,
+                "eq": None,
+            },
+        )
+        self.assertEqual(mix["tracks"]["10.0.0.2"]["hold"]["rgb"], [10, 20, 30])
+        self.assertEqual(mix["tracks"]["10.0.0.2"]["clip"], "Cinema")
+        self.assertEqual(mix["tracks"]["10.0.0.2"]["gain"], 0.5)
+
+    def test_color_shaper_values_persist_on_the_track(self):
+        panel = self.make_panel()
+        panel.update_mix(
+            {
+                "tracks": {
+                    "10.0.0.2": {
+                        "hue": 120,
+                        "sat": 1.5,
+                        "gain": 0.4,
+                    }
+                }
+            }
+        )
+        track = panel.get_mix()["mix"]["tracks"]["10.0.0.2"]
+        self.assertEqual(track["hue"], 120.0)
+        self.assertEqual(track["sat"], 1.5)
+        self.assertEqual(track["gain"], 0.4)
+
+    def test_group_rename_carries_the_bus_values(self):
+        panel = self.make_panel()
+        panel.update_mix({"groups": {"Desk": {"gain": 0.5}}})
+        panel.set_group({"name": "Studio", "previous": "Desk"})
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["groups"]["Studio"]["gain"], 0.5)
+        self.assertNotIn("Desk", mix["groups"])
+        self.assertEqual(mix["tracks"]["10.0.0.2"]["group"], "Studio")
+
+    def test_reassigning_a_light_updates_its_bus_group(self):
+        panel = self.make_panel()
+        panel.config["groups"] = {"Desk": ["10.0.0.2"], "Shelf": ["10.0.0.3"]}
+        panel.update_mix({})
+        panel.assign_light_group({"ip": "10.0.0.3", "group": "Desk"})
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["tracks"]["10.0.0.3"]["group"], "Desk")
+        self.assertNotIn("Shelf", mix["groups"])
+
+    def test_invalid_mix_file_is_reported_not_applied(self):
+        panel = self.make_panel()
+        self.mix_file().parent.mkdir(parents=True, exist_ok=True)
+        self.mix_file().write_text(
+            '{"tracks": {"10.0.0.2": {"gain": "loud"}}}', encoding="utf-8"
+        )
+        snapshot = panel.snapshot()
+        self.assertIsNotNone(snapshot["mix_error"])
+        self.assertEqual(snapshot["tracks"][0]["level"], 100)
+
+    def test_apply_scene_targets_one_light(self):
+        panel = webui.Panel(m, demo=True)
+        first, second = sorted(panel.config["lights"])[:2]
+        panel.control(first, {"hex": "#00ff00", "brightness": 70})
+        panel.control(second, {"hex": "#0000ff", "brightness": 40})
+        panel.save_scene("Split")
+        panel.control("all", {"hex": "#ffffff"})
+        snapshot = panel.apply_scene("Split", first)
+        rows = {row["ip"]: row for row in snapshot["lights"]}
+        self.assertEqual(rows[first]["hex"], "#00ff00")
+        self.assertEqual(rows[second]["hex"], "#ffffff")
+        with self.assertRaises(ValueError):
+            panel.apply_scene("Split", "8.8.8.8")
+
+    def test_apply_scene_sends_directly_while_the_sync_runs(self):
+        panel = webui.Panel(m, demo=True)
+        ip = sorted(panel.config["lights"])[0]
+        panel.control(ip, {"hex": "#00ff00", "brightness": 70})
+        panel.save_scene("Clip")
+        panel.control(ip, {"hex": "#0000ff", "brightness": 100})
+        panel.session.running = lambda: True
+        snapshot = panel.apply_scene("Clip", ip)
+        rows = {row["ip"]: row for row in snapshot["lights"]}
+        self.assertEqual(rows[ip]["hex"], "#00ff00")
+        self.assertEqual(panel.live[ip]["g"], 255)
+        self.assertEqual(panel.live[ip]["b"], 0)
+        # No clip hold is written: the v1.13 panel applies scenes directly.
+        mix = panel.get_mix()["mix"]
+        self.assertIsNone(mix["clip"])
+        self.assertEqual(mix["tracks"], {})
+
+    def test_native_scene_applies_directly_while_the_sync_runs(self):
+        panel = webui.Panel(m, demo=True)
+        ip = sorted(panel.config["lights"])[0]
+        panel.control(ip, {"scene": 4, "speed": 80})
+        panel.save_scene("Native")
+        panel.session.running = lambda: True
+        panel.apply_scene("Native", ip)
+        self.assertEqual(panel.live[ip]["sceneId"], 4)
+        self.assertIsNone(panel.get_mix()["mix"]["clip"])
+
+    def test_white_scene_applies_directly_while_the_sync_runs(self):
+        panel = webui.Panel(m, demo=True)
+        ip = sorted(panel.config["lights"])[0]
+        panel.control(ip, {"temp": 3000, "brightness": 40})
+        panel.save_scene("White")
+        panel.session.running = lambda: True
+        panel.apply_scene("White", ip)
+        self.assertEqual(panel.live[ip]["temp"], 3000)
+
+    def test_a_mixed_scene_applies_whole_while_the_sync_runs(self):
+        panel = webui.Panel(m, demo=True)
+        ip = sorted(panel.config["lights"])[0]
+        panel.control(ip, {"hex": "#00ff00", "brightness": 70})
+        # The demo set includes white-only lamps, so this scene mixes both.
+        panel.save_scene("Mixed")
+        panel.session.running = lambda: True
+        snapshot = panel.apply_scene("Mixed", "all")
+        self.assertTrue(snapshot["lights"])
+        mix = panel.get_mix()["mix"]
+        self.assertIsNone(mix["clip"])
+        self.assertEqual(mix["tracks"], {})
+
+    def test_releasing_one_clip_leaves_the_other_lamps_held(self):
+        panel = webui.Panel(m, demo=True)
+        first, second = sorted(panel.config["lights"])[:2]
+        panel.update_mix(
+            {
+                "tracks": {
+                    first: {"hold": {"rgb": [0, 255, 0], "dim": 70}},
+                    second: {"hold": {"rgb": [0, 0, 255], "dim": 40}},
+                },
+                "clip": {"name": "Both", "native": False},
+            }
+        )
+        panel.update_mix({"tracks": {first: {"hold": None}}})
+        mix = panel.get_mix()["mix"]
+        self.assertIsNone(mix["tracks"][first]["hold"])
+        self.assertEqual(
+            mix["tracks"][second]["hold"], {"rgb": [0, 0, 255], "dim": 40}
+        )
+        self.assertIsNotNone(mix["clip"])
+        panel.update_mix({"tracks": {second: {"hold": None}}})
+        self.assertIsNone(panel.get_mix()["mix"]["clip"])
+
+    def test_saving_a_scene_does_not_touch_the_holds(self):
+        panel = webui.Panel(m, demo=True)
+        ip = sorted(panel.config["lights"])[0]
+        panel.control(ip, {"hex": "#00ff00", "brightness": 70})
+        panel.update_mix(
+            {
+                "tracks": {ip: {"hold": {"rgb": [0, 255, 0], "dim": 70}}},
+                "clip": {"name": "Clip", "native": False},
+            }
+        )
+        # The live source moves on while the clip keeps the hold.
+        panel.control(ip, {"hex": "#0000ff", "brightness": 100})
+        before = panel.get_mix()["mix"]
+        panel.save_scene("Later")
+        self.assertEqual(panel.get_mix()["mix"], before)
+        # Capture is WYSIWYG: the held green, not the source blue.
+        captured = panel.scenes["Later"][ip]
+        self.assertEqual(
+            (captured["r"], captured["g"], captured["b"]), (0, 255, 0)
+        )
+        self.assertEqual(captured["dimming"], 70)
+
+    def test_capture_recomputes_hold_with_shaper_group_and_master(self):
+        panel = webui.Panel(m, demo=True)
+        panel.config["lights"] = {
+            "10.0.0.2": {"name": "Desk", "enabled": True, "zone": "left"},
+            "10.0.0.3": {"name": "Sofa", "enabled": False, "zone": "right"},
+        }
+        panel.config["groups"] = {"Desk": ["10.0.0.2"]}
+        ip = "10.0.0.2"
+        panel.control(ip, {"hex": "#112233", "brightness": 90})
+        panel.update_mix(
+            {
+                "tracks": {
+                    ip: {
+                        "hold": {"rgb": [200, 80, 20], "dim": 80},
+                        "hue": 30,
+                        "sat": 1.4,
+                        "gain": 0.5,
+                    }
+                },
+                "groups": {"Desk": {"hue": 60, "sat": 0.8, "gain": 0.5}},
+                "master": {"gain": 0.5, "mute": False},
+            }
+        )
+        before = json.loads(json.dumps(panel.get_mix()["mix"]))
+        panel.save_scene("Effective")
+        captured = panel.scenes["Effective"][ip]
+        track = before["tracks"][ip]
+        group = before["groups"]["Desk"]
+        expected = m.apply_mix(
+            tuple(track["hold"]["rgb"]),
+            track["hold"]["dim"],
+            track,
+            group,
+            before["master"],
+        )
+        self.assertEqual(
+            (captured["r"], captured["g"], captured["b"], captured["dimming"]),
+            (*expected[0], expected[1]),
+        )
+        self.assertEqual(panel.get_mix()["mix"], before)
+
+    def test_capture_of_master_or_group_silence_saves_an_off_scene(self):
+        panel = webui.Panel(m, demo=True)
+        panel.config["lights"] = {
+            "10.0.0.2": {"name": "Desk", "enabled": True, "zone": "left"},
+            "10.0.0.3": {"name": "Sofa", "enabled": False, "zone": "right"},
+        }
+        panel.config["groups"] = {"Desk": ["10.0.0.2"]}
+        ip = "10.0.0.2"
+        panel.control(ip, {"hex": "#112233", "brightness": 90})
+        panel.update_mix(
+            {
+                "tracks": {ip: {"hold": {"rgb": [200, 80, 20], "dim": 80}}},
+                "groups": {"Desk": {"mute": True}},
+            }
+        )
+        before = json.loads(json.dumps(panel.get_mix()["mix"]))
+        panel.save_scene("Muted")
+        self.assertEqual(panel.scenes["Muted"][ip], {"state": False})
+        self.assertEqual(panel.get_mix()["mix"], before)
+
+    def test_capture_of_an_unheld_lamp_keeps_the_processed_reading(self):
+        panel = webui.Panel(m, demo=True)
+        ip = sorted(panel.config["lights"])[0]
+        # The sync already applied the gain; the live reading is post-mix.
+        panel.control(ip, {"hex": "#00ff00", "brightness": 25})
+        panel.update_mix({"tracks": {ip: {"gain": 0.5}}})
+        panel.save_scene("Live")
+        captured = panel.scenes["Live"][ip]
+        self.assertEqual(captured["dimming"], 25)
+        self.assertEqual(
+            (captured["r"], captured["g"], captured["b"]), (0, 255, 0)
+        )
+
+    def test_applying_scenes_per_lamp_leaves_the_other_lamp_alone(self):
+        panel = webui.Panel(m, demo=True)
+        first, second = sorted(panel.config["lights"])[:2]
+        panel.control(first, {"hex": "#00ff00", "brightness": 70})
+        panel.save_scene("First")
+        panel.control(second, {"hex": "#0000ff", "brightness": 40})
+        panel.save_scene("Second")
+        panel.session.running = lambda: True
+        panel.apply_scene("First", first)
+        panel.apply_scene("Second", second)
+        self.assertEqual(panel.live[first]["g"], 255)
+        self.assertEqual(panel.live[second]["b"], 255)
+        # Direct applies write no clip references into the bus.
+        mix = panel.get_mix()["mix"]
+        self.assertEqual(mix["tracks"], {})
+        self.assertIsNone(mix["clip"])
+
+    def test_direct_scene_releases_the_clip_hold(self):
+        panel = webui.Panel(m, demo=True)
+        ip = sorted(panel.config["lights"])[0]
+        panel.control(ip, {"hex": "#00ff00", "brightness": 70})
+        panel.save_scene("Clip")
+        panel.update_mix(
+            {
+                "tracks": {ip: {"hold": {"rgb": [0, 255, 0], "dim": 70}}},
+                "clip": {"name": "Clip", "native": False},
+            }
+        )
+        self.assertIsNotNone(panel.get_mix()["mix"]["clip"])
+        panel.session.running = lambda: True
+        panel.apply_scene("Clip", ip)
+        mix = panel.get_mix()["mix"]
+        self.assertIsNone(mix["tracks"][ip]["hold"])
+        self.assertIsNone(mix["clip"])
+
+    def test_direct_scene_keeps_a_hold_on_another_lamp(self):
+        panel = webui.Panel(m, demo=True)
+        first, second = sorted(panel.config["lights"])[:2]
+        panel.control(first, {"hex": "#00ff00", "brightness": 70})
+        panel.control(second, {"hex": "#0000ff", "brightness": 40})
+        panel.save_scene("Both")
+        panel.update_mix(
+            {
+                "tracks": {
+                    first: {"hold": {"rgb": [0, 255, 0], "dim": 70}},
+                    second: {"hold": {"rgb": [0, 0, 255], "dim": 40}},
+                },
+                "clip": {"name": "Both", "native": False},
+            }
+        )
+        panel.session.running = lambda: True
+        panel.apply_scene("Both", first)
+        mix = panel.get_mix()["mix"]
+        self.assertIsNone(mix["tracks"][first]["hold"])
+        self.assertIsNotNone(mix["tracks"][second]["hold"])
+        self.assertIsNotNone(mix["clip"])
+
+    def test_apply_scene_rejects_a_light_missing_from_the_scene(self):
+        panel = webui.Panel(m, demo=True)
+        first, second = sorted(panel.config["lights"])[:2]
+        saved = panel.live.pop(second)
+        panel.save_scene("Partial")
+        panel.live[second] = saved
+        with self.assertRaises(ValueError):
+            panel.apply_scene("Partial", second)
+        snapshot = panel.apply_scene("Partial", first)
+        self.assertTrue(snapshot["lights"])
+
+
 class PowerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -1273,6 +2530,7 @@ class SceneNormalizeTests(unittest.TestCase):
         self.assertEqual(clean["Partial"]["192.168.1.6"], {"temp": 2700})
         self.assertEqual(clean["Stringy"]["192.168.1.7"], {"dimming": 40})
 
+    @unittest.skipIf(os.name == "nt", "Windows privacy is asserted through DACLs")
     def test_round_trip_is_private(self):
         with tempfile.TemporaryDirectory() as tmp:
             old = os.environ.get("WIZ_AMBILIGHT_SCENES_CONFIG")
@@ -1440,8 +2698,10 @@ class HttpTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.old = os.environ.get("WIZ_AMBILIGHT_GUI_CONFIG")
         self.old_scenes = os.environ.get("WIZ_AMBILIGHT_SCENES_CONFIG")
+        self.old_runtime = os.environ.get("XDG_RUNTIME_DIR")
         os.environ["WIZ_AMBILIGHT_GUI_CONFIG"] = str(Path(self.tmp.name) / "lights.json")
         os.environ["WIZ_AMBILIGHT_SCENES_CONFIG"] = str(Path(self.tmp.name) / "scenes.json")
+        os.environ["XDG_RUNTIME_DIR"] = self.tmp.name
         self.panel = webui.Panel(m, demo=True)
         self.server = webui.make_server(self.panel, 0)
         self.port = self.server.server_address[1]
@@ -1461,6 +2721,10 @@ class HttpTests(unittest.TestCase):
             os.environ.pop("WIZ_AMBILIGHT_SCENES_CONFIG", None)
         else:
             os.environ["WIZ_AMBILIGHT_SCENES_CONFIG"] = self.old_scenes
+        if self.old_runtime is None:
+            os.environ.pop("XDG_RUNTIME_DIR", None)
+        else:
+            os.environ["XDG_RUNTIME_DIR"] = self.old_runtime
         self.tmp.cleanup()
 
     def request(self, path, payload=None, headers=None):
@@ -1499,6 +2763,7 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(response.status, 200)
         self.assertEqual(response.headers["Content-Type"], "font/ttf")
         self.assertGreater(len(body), 50_000)
+        self.assertEqual(body[:4], b"\x00\x01\x00\x00")
 
     def test_stylesheet_uses_the_mpv_config_palette(self):
         with self.request("/style.css") as response:
@@ -1575,6 +2840,39 @@ class HttpTests(unittest.TestCase):
         caught.exception.close()
         self.assertEqual(caught.exception.code, 400)
 
+    def test_mix_endpoint(self):
+        ip = sorted(self.panel.config["lights"])[0]
+        with self.request("/api/mix") as response:
+            payload = json.loads(response.read())
+        self.assertEqual(payload["mix"]["version"], m.MIX_VERSION)
+        self.assertIsNone(payload["error"])
+        with self.request(
+            "/api/mix",
+            {"tracks": {ip: {"gain": 0.5}}},
+            self.auth_headers(),
+        ) as response:
+            payload = json.loads(response.read())
+        self.assertEqual(payload["mix"]["tracks"][ip]["gain"], 0.5)
+        self.assertEqual(payload["mix"]["tracks"][ip]["group"], "Walls")
+
+    def test_mix_endpoint_needs_a_token(self):
+        headers = {"Content-Type": "application/json", "Origin": self.base}
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.request("/api/mix", {"tracks": {}}, headers)
+        caught.exception.close()
+        self.assertEqual(caught.exception.code, 403)
+
+    def test_mix_endpoint_rejects_invalid_values(self):
+        ip = sorted(self.panel.config["lights"])[0]
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.request(
+                "/api/mix",
+                {"tracks": {ip: {"gain": 9}}},
+                self.auth_headers(),
+            )
+        caught.exception.close()
+        self.assertEqual(caught.exception.code, 400)
+
     def test_group_and_color_endpoints(self):
         ips = sorted(self.panel.config["lights"])[:2]
         with self.request(
@@ -1635,7 +2933,43 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(caught.exception.code, 404)
 
 
+@unittest.skipUnless(os.name == "nt", "Windows file picker")
+class WindowsPickerTests(unittest.TestCase):
+    def test_dialog_struct_is_the_win32_layout(self):
+        # The ctypes mirror must match OPENFILENAMEW (152 bytes on
+        # 64-bit Windows); a wrong layout would corrupt the call.
+        captured = {}
+
+        def fake(dialog):
+            captured["size"] = dialog.lStructSize
+            captured["sizeof"] = ctypes.sizeof(dialog)
+            captured["flags"] = dialog.Flags
+            captured["filter"] = dialog.lpstrFilter
+            return False
+
+        with mock.patch.object(webui, "_get_open_file_name", fake):
+            self.assertEqual(webui.pick_file(), "")
+        self.assertEqual(captured["size"], captured["sizeof"])
+        self.assertGreaterEqual(captured["sizeof"], 88)
+        self.assertTrue(captured["flags"] & 0x00001000)  # FILEMUSTEXIST
+        self.assertTrue(captured["flags"] & 0x00080000)  # EXPLORER
+        self.assertIn("Video files", captured["filter"])
+        self.assertIn("*.mkv", captured["filter"])
+
+    def test_selected_path_is_returned(self):
+        def fake(dialog):
+            chosen = ctypes.create_unicode_buffer(r"C:\videos\movie.mkv")
+            ctypes.memmove(
+                dialog.lpstrFile, chosen, (len(r"C:\videos\movie.mkv")) * 2
+            )
+            return True
+
+        with mock.patch.object(webui, "_get_open_file_name", fake):
+            self.assertEqual(webui.pick_file(), r"C:\videos\movie.mkv")
+
+
 class ConfigPermissionTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Windows privacy is asserted through DACLs")
     def test_config_file_is_private(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "sub" / "lights.json"

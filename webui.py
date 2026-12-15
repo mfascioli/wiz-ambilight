@@ -24,12 +24,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+from paths import config_dir as shared_config_dir
+from paths import runtime_dir as shared_runtime_dir
+
 HERE = Path(__file__).resolve().parent
 WEB_DIR = HERE / "web"
 SCRIPT = HERE / "mpv_ambilight.py"
 DEFAULT_PORT = 8765
-APP_NAME = "wiz-ambilight"
-
 # Crazy mode streams a rainbow straight to the bulbs for a short burst. WiZ
 # firmware starts dropping datagrams when you go much faster than this, so 20
 # updates/s is the practical ceiling, not an arbitrary limit.
@@ -58,6 +59,7 @@ CONFIG_KEYS = (
     "react_color_mode",
     "react_color_a",
     "react_color_b",
+    "react_color_range",
     "react_threshold",
     "react_attack",
     "react_release",
@@ -77,6 +79,25 @@ CONFIG_KEYS = (
     "group_colors",
     "group_dims",
     "colors",
+    # Director + signal sources (S5a). Old configs migrate by defaults in
+    # normalize_config; an older webui that does not know these keys drops
+    # them on its next save (the CONFIG_KEYS filter below) — declared, the
+    # same as every key added before.
+    "director_enabled",
+    "director_sensitivity",
+    "director_rate_hz",
+    "director_effects",
+    "director_effect_breathing",
+    "director_effect_candle",
+    "director_effect_heartbeat",
+    "director_effect_suspense",
+    "director_effect_beat",
+    "director_effect_flash",
+    "video_source",
+    "screen_monitor",
+    "screen_fps",
+    "audio_source",
+    "director_audio_analyzer",
 )
 DEFAULT_CONFIG = {
     "layout": "auto",
@@ -99,6 +120,16 @@ DEFAULT_CONFIG = {
     "react_color_mode": "bands",
     "react_color_a": "#fcbe11",
     "react_color_b": "#38bdf8",
+    "react_color_range": [
+        "#e53935",
+        "#fb8c00",
+        "#fdd835",
+        "#7cb342",
+        "#00acc1",
+        "#1e88e5",
+        "#5e35b1",
+        "#8e24aa",
+    ],
     "react_threshold": -18.0,
     "react_attack": 1.0,
     "react_release": 55.0,
@@ -119,6 +150,21 @@ DEFAULT_CONFIG = {
     "group_dims": {},
     "colors": [],
     "lights": {},
+    "director_enabled": False,
+    "director_sensitivity": 1.0,
+    "director_rate_hz": 2,
+    "director_effects": True,
+    "director_effect_breathing": True,
+    "director_effect_candle": True,
+    "director_effect_heartbeat": True,
+    "director_effect_suspense": True,
+    "director_effect_beat": True,
+    "director_effect_flash": True,
+    "video_source": "mpv",
+    "screen_monitor": "",
+    "screen_fps": 2,
+    "audio_source": "mpv",
+    "director_audio_analyzer": False,
 }
 
 # Power metering is optional per device: newer firmware puts `pc` in the
@@ -289,8 +335,7 @@ DEMO_SCENES = {
 
 
 def config_dir() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / APP_NAME
+    return shared_config_dir()
 
 
 def config_path() -> Path:
@@ -304,10 +349,7 @@ def scenes_path() -> Path:
 
 
 def runtime_dir() -> Path:
-    base = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
-    path = Path(base) / APP_NAME
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    return path
+    return shared_runtime_dir()
 
 
 def read_json(path: Path, default):
@@ -328,17 +370,70 @@ def display_path(path: Path) -> str:
 
 
 def write_json(path: Path, payload) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    text = json.dumps(payload, indent=2, sort_keys=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
-    try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
+    if os.name == "nt":
+        # Windows modes are ignored by the OS, so the temporary file is
+        # created with a protected DACL before any data is written;
+        # os.replace then installs that same file object (and DACL).
+        # The parent is never re-ACLed here: a missing leaf directory is
+        # created protected, an existing custom one is left alone.
+        import platform_acl
+
+        platform_acl.ensure_directory_for_write(path.parent)
+        with platform_acl.open_private_temp_file(tmp) as handle:
+            handle.write(text.encode("utf-8"))
+        tmp.replace(path)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp.write_text(text, encoding="utf-8")
+    # Not best-effort: if the private mode cannot be established the
+    # write must fail instead of leaving a world-readable config behind.
+    os.chmod(tmp, 0o600)
     tmp.replace(path)
 
 
+def secure_known_files_on_windows() -> None:
+    """Tighten existing config/runtime files at panel startup (Windows).
+
+    Only application-owned files are touched, ownership is preserved,
+    and anything that cannot be verified is reported on stderr instead
+    of being claimed private. A no-op on POSIX, where the mode bits
+    written by ``write_json`` already carry the guarantee.
+    """
+    if os.name != "nt":
+        return
+    import platform_acl
+
+    try:
+        config = shared_config_dir()
+        if config.is_dir():
+            platform_acl.ensure_app_directory(config)
+        platform_acl.secure_existing_files(config, platform_acl.CONFIG_FILE_NAMES)
+        platform_acl.secure_existing_files(
+            shared_runtime_dir(), platform_acl.RUNTIME_FILE_PATTERNS
+        )
+    except OSError as error:
+        print(f"warning: could not verify private files: {error}", file=sys.stderr)
+
+
 _IP_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
+
+
+def _valid_range_order(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _range_order_needs_migration(raw_lights) -> bool:
+    if not isinstance(raw_lights, dict) or not raw_lights:
+        return False
+    seen = set()
+    for entry in raw_lights.values():
+        value = entry.get("range_order") if isinstance(entry, dict) else None
+        if not _valid_range_order(value) or value in seen:
+            return True
+        seen.add(value)
+    return False
 
 
 def normalize_config(raw, core) -> dict:
@@ -408,6 +503,18 @@ def normalize_config(raw, core) -> dict:
         config[key] = core.rgb_to_hex(
             core.normalize_audio_color(config.get(key), fallback)
         )
+    raw_range = config.get("react_color_range")
+    if not isinstance(raw_range, (list, tuple)):
+        raw_range = []
+    config["react_color_range"] = [
+        core.rgb_to_hex(
+            core.normalize_audio_color(
+                raw_range[index] if index < len(raw_range) else None,
+                core.DEFAULT_AUDIO_COLOR_RANGE[index],
+            )
+        )
+        for index in range(core.AUDIO_COLOR_RANGE_STOPS)
+    ]
     try:
         config["react_threshold"] = max(
             -36.0, min(0.0, float(config["react_threshold"]))
@@ -461,8 +568,62 @@ def normalize_config(raw, core) -> dict:
     if config["sampling_capture"] not in ("auto", "scaled", "source"):
         config["sampling_capture"] = "auto"
 
+    # Director + sources (S5a). Effect-gate name mapping to director.py
+    # (S6 consumes these): breathing -> continuous "breathing",
+    # candle -> "candle_flicker", heartbeat -> "heartbeat",
+    # suspense -> "suspense_swell" (the PERSISTENT_EFFECTS set);
+    # beat -> transient "beat_pulse"; flash -> the shared flash-budget
+    # transients "jump_scare" + "cut". director_effects is the master
+    # gate and is inert while director_enabled is False.
+    config["director_enabled"] = bool(config.get("director_enabled", False))
+    # Sensitivity mirrors clamp_director_sensitivity in mpv_ambilight
+    # (duplicated minimally: webui does not import the core module for
+    # this). The file's float pattern clamps (2.5 -> 2.0); non-finite or
+    # non-numeric values fall back to the neutral 1.0 instead of letting
+    # min()/max() propagate NaN.
+    try:
+        _sens = float(config.get("director_sensitivity", 1.0))
+    except (TypeError, ValueError):
+        _sens = 1.0
+    if not math.isfinite(_sens):
+        _sens = 1.0
+    config["director_sensitivity"] = max(0.0, min(2.0, _sens))
+    try:
+        config["director_rate_hz"] = max(1, min(5, int(config["director_rate_hz"])))
+    except (TypeError, ValueError):
+        config["director_rate_hz"] = 2
+    for _effect_key in (
+        "director_effects",
+        "director_effect_breathing",
+        "director_effect_candle",
+        "director_effect_heartbeat",
+        "director_effect_suspense",
+        "director_effect_beat",
+        "director_effect_flash",
+    ):
+        config[_effect_key] = bool(config.get(_effect_key, True))
+    if config.get("video_source") not in ("mpv", "screen"):
+        config["video_source"] = "mpv"
+    # Monitor names travel as argv in S6, so they obey the media-path
+    # rule: printable, <= 64 chars, never a leading '-'. A violation
+    # becomes "" (backend default) — never truncated silently.
+    _monitor = str(config.get("screen_monitor") or "").strip()
+    if (len(_monitor) > 64 or _monitor.startswith("-")
+            or any(not ch.isprintable() for ch in _monitor)):
+        _monitor = ""
+    config["screen_monitor"] = _monitor
+    try:
+        config["screen_fps"] = max(1, min(5, int(config["screen_fps"])))
+    except (TypeError, ValueError):
+        config["screen_fps"] = 2
+    if config.get("audio_source") not in ("mpv", "system"):
+        config["audio_source"] = "mpv"
+    config["director_audio_analyzer"] = bool(
+        config.get("director_audio_analyzer", False))
+
     lights = {}
     raw_lights = raw.get("lights") if isinstance(raw.get("lights"), dict) else {}
+    pending_lights = []
     for ip, entry in raw_lights.items():
         ip = str(ip).strip()
         if not _IP_RE.match(ip):
@@ -471,6 +632,25 @@ def normalize_config(raw, core) -> dict:
         zone = entry.get("zone") or ""
         if zone not in core.ZONE_NAMES:
             zone = ""
+        pending_lights.append((ip, entry, zone))
+
+    used_orders = {
+        entry.get("range_order")
+        for _ip, entry, _zone in pending_lights
+        if _valid_range_order(entry.get("range_order"))
+    }
+    next_order = max(used_orders, default=-1) + 1
+    assigned_orders = set()
+    for ip, entry, zone in pending_lights:
+        requested_order = entry.get("range_order")
+        if _valid_range_order(requested_order) and requested_order not in assigned_orders:
+            range_order = requested_order
+        else:
+            while next_order in assigned_orders:
+                next_order += 1
+            range_order = next_order
+            next_order += 1
+        assigned_orders.add(range_order)
         lights[ip] = {
             "name": "".join(ch for ch in str(entry.get("name") or "") if ch.isprintable())[:40],
             "enabled": bool(entry.get("enabled", True)),
@@ -478,6 +658,7 @@ def normalize_config(raw, core) -> dict:
             "model": str(entry.get("model") or "")[:40],
             "mac": re.sub(r"[^0-9a-f]", "", str(entry.get("mac") or "").lower())[:12],
             "firmware": str(entry.get("firmware") or "")[:20],
+            "range_order": range_order,
         }
     config["lights"] = lights
 
@@ -548,7 +729,12 @@ def normalize_config(raw, core) -> dict:
 
 
 def load_config(core) -> dict:
-    return normalize_config(read_json(config_path(), {}), core)
+    raw = read_json(config_path(), {})
+    clean = normalize_config(raw, core)
+    raw_lights = raw.get("lights") if isinstance(raw, dict) else None
+    if _range_order_needs_migration(raw_lights):
+        write_json(config_path(), clean)
+    return clean
 
 
 def save_config(config: dict, core) -> dict:
@@ -624,6 +810,14 @@ def merge_discovered(config: dict, found: dict) -> dict:
         if entry.get("mac"):
             by_mac[entry["mac"]] = ip
 
+    next_order = max(
+        (
+            entry.get("range_order", -1)
+            for entry in config["lights"].values()
+            if _valid_range_order(entry.get("range_order"))
+        ),
+        default=-1,
+    ) + 1
     for ip, info in found.items():
         mac = re.sub(r"[^0-9a-f]", "", str(info.get("mac") or "").lower())[:12]
         old_ip = by_mac.get(mac) if mac else None
@@ -640,8 +834,11 @@ def merge_discovered(config: dict, found: dict) -> dict:
                 "model": "",
                 "mac": "",
                 "firmware": "",
+                "range_order": next_order,
             },
         )
+        if entry.get("range_order") == next_order:
+            next_order += 1
         entry["model"] = str(info.get("model") or entry.get("model") or "")[:40]
         entry["firmware"] = str(info.get("firmware") or entry.get("firmware") or "")[:20]
         if mac:
@@ -660,6 +857,18 @@ def enabled_lights(config: dict):
         for ip, entry in config["lights"].items()
         if entry.get("enabled", True)
     ]
+
+
+def range_lights(config: dict):
+    """Enabled bulbs in the user-defined order used only by `range`."""
+    indexed = list(enumerate(enabled_lights(config)))
+    indexed.sort(
+        key=lambda item: (
+            item[1][1].get("range_order", item[0]),
+            item[0],
+        )
+    )
+    return [pair[0] for _index, pair in indexed]
 
 
 def effective_zones(config: dict, core):
@@ -691,6 +900,30 @@ def build_command(config: dict, core, demo: bool = False):
             config.get("react_bands"), len(eq_bands)
         )
     ]
+    # S6 effect-gate tokens (only gathered when the Director is on, the
+    # same guard as the other --director* flags below). director_audio_
+    # analyzer deliberately gets NO flag: it stays inert until an
+    # analyser build exists for the Director (D3 deferred, declared).
+    _effect_flags = []
+    if config.get("director_enabled"):
+        _effect_flags.append(
+            "--director-effects"
+            if config.get("director_effects", True)
+            else "--no-director-effects"
+        )
+        for _effect_name, _effect_key in (
+            ("breathing", "director_effect_breathing"),
+            ("candle", "director_effect_candle"),
+            ("heartbeat", "director_effect_heartbeat"),
+            ("suspense", "director_effect_suspense"),
+            ("beat", "director_effect_beat"),
+            ("flash", "director_effect_flash"),
+        ):
+            _effect_flags.append(
+                f"--director-effect-{_effect_name}"
+                if config.get(_effect_key, True)
+                else f"--no-director-effect-{_effect_name}"
+            )
     argv = [
         sys.executable,
         str(SCRIPT),
@@ -738,6 +971,20 @@ def build_command(config: dict, core, demo: bool = False):
         config.get("react_color_a") or core.DEFAULT_AUDIO_COLOR_A,
         "--react-color-b",
         config.get("react_color_b") or core.DEFAULT_AUDIO_COLOR_B,
+        "--react-color-range",
+        json.dumps(
+            config.get("react_color_range")
+            or [color.lower() for color in core.DEFAULT_AUDIO_COLOR_RANGE],
+            separators=(",", ":"),
+        ),
+        *(
+            [
+                "--react-range-order",
+                json.dumps(range_lights(config), separators=(",", ":")),
+            ]
+            if config.get("react_color_mode") == "range"
+            else []
+        ),
         "--react-threshold",
         f"{config.get('react_threshold', -18.0):g}",
         "--react-attack",
@@ -749,6 +996,35 @@ def build_command(config: dict, core, demo: bool = False):
         "--vibrance",
         f"{config.get('vibrance', 1.0):g}",
         *(["--white-leds"] if config.get("white_leds") else []),
+        # S6: source selection always travels (defaults mpv/mpv keep the
+        # sync on today's paths); the monitor name only when set.
+        # Effect gates travel only with --director (see _effect_flags
+        # above). Changing any of these keys restarts the sync by the
+        # existing patch rule (keys outside groups/colors restart);
+        # that logic is intentionally not touched.
+        "--video-source",
+        config.get("video_source", "mpv"),
+        "--audio-source",
+        config.get("audio_source", "mpv"),
+        "--screen-fps",
+        str(int(config.get("screen_fps", 2))),
+        *(
+            ["--screen-monitor", config["screen_monitor"]]
+            if config.get("screen_monitor")
+            else []
+        ),
+        *(
+            [
+                "--director",
+                "--director-sensitivity",
+                f"{config.get('director_sensitivity', 1.0):g}",
+                "--director-rate-hz",
+                str(int(config.get("director_rate_hz", 2))),
+            ]
+            if config.get("director_enabled")
+            else []
+        ),
+        *_effect_flags,
         "--brightness",
         str(config["brightness"]),
         "--sampling",
@@ -794,6 +1070,35 @@ def build_command(config: dict, core, demo: bool = False):
 def _pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
+    if os.name == "nt":
+        # os.kill(pid, 0) does not report liveness reliably on Windows.
+        # Ask the kernel for the exit code instead: STILL_ACTIVE (259)
+        # means running. Access denied means the process exists but is
+        # not ours to inspect, which still counts as alive here; the
+        # cmdline check downstream stays fail-closed.
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.GetExitCodeProcess.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        kernel32.GetExitCodeProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED
+        if not handle:
+            return ctypes.get_last_error() == 5  # ERROR_ACCESS_DENIED
+        try:
+            code = wintypes.DWORD()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except OSError:
@@ -801,13 +1106,134 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+def _windows_cmdline(pid: int) -> str:
+    """Read another process's command line on Windows, or ``""``.
+
+    There is no ``ps`` there and no shell may be spawned for this, so the
+    command line is read from the target's process parameters
+    (``NtQueryInformationProcess`` gives the PEB, ``ReadProcessMemory``
+    reads its ``CommandLine`` UNICODE_STRING). Standard library only.
+    Every failure — no access, a dead PID, an unexpected architecture —
+    returns ``""``, which downstream means "do not adopt".
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    ntdll = ctypes.WinDLL("ntdll", use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.ReadProcessMemory.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_size_t),
+    ]
+    kernel32.ReadProcessMemory.restype = wintypes.BOOL
+    kernel32.IsWow64Process2.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.WORD),
+        ctypes.POINTER(wintypes.WORD),
+    ]
+    kernel32.IsWow64Process2.restype = wintypes.BOOL
+    ntdll.NtQueryInformationProcess.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    ntdll.NtQueryInformationProcess.restype = wintypes.LONG
+
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    PROCESS_VM_READ = 0x0010
+
+    class _BasicInformation(ctypes.Structure):
+        _fields_ = [
+            ("Reserved1", ctypes.c_void_p),
+            ("PebBaseAddress", ctypes.c_void_p),
+            ("Reserved2", ctypes.c_void_p * 2),
+            ("UniqueProcessId", ctypes.c_void_p),
+            ("InheritedFromUniqueId", ctypes.c_void_p),
+        ]
+
+    def _read(handle, address, size):
+        buffer = ctypes.create_string_buffer(size)
+        read = ctypes.c_size_t(0)
+        if not kernel32.ReadProcessMemory(
+            handle, address, buffer, size, ctypes.byref(read)
+        ):
+            return None
+        return buffer.raw[: read.value]
+
+    def _read_pointer(handle, address, size):
+        raw = _read(handle, address, size)
+        if raw is None or len(raw) < size:
+            return None
+        return int.from_bytes(raw, "little")
+
+    handle = kernel32.OpenProcess(
+        PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, False, pid
+    )
+    if not handle:
+        return ""
+    try:
+        process_machine = wintypes.WORD()
+        native_machine = wintypes.WORD()
+        if not kernel32.IsWow64Process2(
+            handle, ctypes.byref(process_machine), ctypes.byref(native_machine)
+        ):
+            return ""
+        # IMAGE_FILE_MACHINE_I386 is the only 32-bit case that matters
+        # here; everything else follows the native pointer size.
+        is_32bit = process_machine.value == 0x014C
+        info = _BasicInformation()
+        if ntdll.NtQueryInformationProcess(
+            handle, 0, ctypes.byref(info), ctypes.sizeof(info), None
+        ) != 0:
+            return ""
+        peb = info.PebBaseAddress
+        if not peb:
+            return ""
+        if is_32bit:
+            params = _read_pointer(handle, peb + 0x10, 4)
+            header = _read(handle, params + 0x40, 8) if params else None
+            if header is None or len(header) < 8:
+                return ""
+            length = int.from_bytes(header[0:2], "little")
+            buffer_address = int.from_bytes(header[4:8], "little")
+        else:
+            params = _read_pointer(handle, peb + 0x20, 8)
+            header = _read(handle, params + 0x70, 16) if params else None
+            if header is None or len(header) < 16:
+                return ""
+            length = int.from_bytes(header[0:2], "little")
+            buffer_address = int.from_bytes(header[8:16], "little")
+        if not buffer_address or length == 0 or length > 128 * 1024:
+            return ""
+        data = _read(handle, buffer_address, length)
+        if not data or len(data) < length:
+            return ""
+        return data.decode("utf-16-le", "replace")
+    except (OSError, ctypes.ArgumentError):
+        return ""
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def _read_cmdline(pid: int) -> str:
     """Best effort command line for pid, without trusting the PID file.
 
     Linux exposes ``/proc/<pid>/cmdline``. macOS and the BSDs do not, so fall
-    back to ``ps`` with an argument list (never a shell). On Windows there is
-    no ``ps``; the empty result means the process is not adopted.
+    back to ``ps`` with an argument list (never a shell). Windows reads the
+    target's process parameters directly (see ``_windows_cmdline``); any
+    failure returns ``""`` and the process is not adopted.
     """
+    if os.name == "nt":
+        return _windows_cmdline(pid)
     proc = Path(f"/proc/{pid}/cmdline")
     if Path("/proc").exists():
         try:
@@ -1179,6 +1605,41 @@ def _pilot_watts(info: dict):
     return _milliwatts_to_watts((info or {}).get("pc"))
 
 
+# Demo Director synthesis (S5a): one mood per 20 s slice, constants per
+# mood, mirroring the deterministic waveform resources() feeds when the
+# process table is missing. Keys mirror director_stats_block
+# (mpv_ambilight.py): mood/confidence/intensity/amount_scale/
+# reaction_pref/continuous_effect/transient/video_valid/audio_valid.
+DEMO_DIRECTOR_MOODS = (
+    ("calm", 0.82, 0.35, "breathing", ()),
+    ("action", 0.74, 0.80, None, ("beat_pulse",)),
+    ("party", 0.88, 0.95, "heartbeat", ("beat_pulse",)),
+    ("horror", 0.69, 0.65, None, ("jump_scare",)),
+    ("romance", 0.79, 0.30, "breathing", ()),
+    ("drama", 0.71, 0.45, "candle_flicker", ()),
+    ("suspense", 0.66, 0.55, "suspense_swell", ()),
+    ("idle", 0.40, 0.05, None, ()),
+)
+
+
+def _demo_director_block() -> dict:
+    """Deterministic demo director block (mood cycles by monotonic time)."""
+    mood, confidence, intensity, effect, transient = DEMO_DIRECTOR_MOODS[
+        int(time.monotonic() // 20) % len(DEMO_DIRECTOR_MOODS)
+    ]
+    return {
+        "mood": mood,
+        "confidence": confidence,
+        "intensity": intensity,
+        "amount_scale": 1.0,
+        "reaction_pref": None,
+        "continuous_effect": effect,
+        "transient": list(transient),
+        "video_valid": True,
+        "audio_valid": True,
+    }
+
+
 class Panel:
     def __init__(self, core, port: int = DEFAULT_PORT, demo: bool = False):
         self.core = core
@@ -1186,6 +1647,7 @@ class Panel:
         self.demo = demo
         self.token = secrets.token_urlsafe(24)
         self.lock = threading.RLock()
+        secure_known_files_on_windows()
         self.config = load_config(core)
         self.scenes = load_scenes()
         self.live = {}
@@ -1207,6 +1669,10 @@ class Panel:
         self._crazy_restore = {}
         self._crazy_resume = False
         self._closing = False
+        self._mix_cache = None
+        self._mix_stamp = None
+        self._mix_error = None
+        self._mix_memory = None
         self.session = Session(self)
         self.session.adopt()
         if demo:
@@ -1225,7 +1691,7 @@ class Panel:
             self.config["colors"] = json.loads(json.dumps(DEMO_COLORS))
             self.scenes = normalize_scenes(DEMO_SCENES)
             self._prune_group_meta()
-            for ip, info in self.live.items():
+            for range_order, (ip, info) in enumerate(self.live.items()):
                 self.config["lights"][ip] = {
                     "name": info.get("name") or "",
                     "enabled": True,
@@ -1233,6 +1699,7 @@ class Panel:
                     "model": info.get("model") or "",
                     "mac": info.get("mac") or "",
                     "firmware": info.get("firmware") or "",
+                    "range_order": range_order,
                 }
 
     # -- discovery -------------------------------------------------------- #
@@ -1363,6 +1830,7 @@ class Panel:
                         "ip": ip,
                         "name": entry.get("name") or "",
                         "enabled": bool(entry.get("enabled", True)),
+                        "range_order": entry.get("range_order", 0),
                         "zone": entry.get("zone") or "",
                         "effective_zone": zones.get(ip, "all"),
                         "model": info.get("model") or entry.get("model") or "",
@@ -1387,18 +1855,11 @@ class Panel:
             return rows
 
     def lua_status(self) -> dict:
-        destination = self.core.installed_script_path()
-        installed = destination.exists()
-        stale = False
-        if installed:
-            try:
-                stale = destination.read_bytes() != self.core.LUA_SCRIPT.read_bytes()
-            except OSError:
-                stale = False
+        installed, stale = self.core.lua_script_status()
         return {
             "installed": installed,
             "stale": stale,
-            "path": str(destination),
+            "path": str(self.core.installed_script_path()),
         }
 
     def meter(self) -> dict:
@@ -1617,6 +2078,25 @@ class Panel:
             "fresh": age <= self.core.LUX_STALE_SECONDS,
         }
 
+    def _director_block(self):
+        """Snapshot `director` block (S5a), or None.
+
+        Live sync: the `director` block of the freshest stats-<pid>.json
+        via _sync_stats (stale >6 s already reads as None there). Demo:
+        the deterministic synthesis above, so the panel shows a mood
+        without any sync. No sync and no demo: None. The key is not
+        mandatory — older clients ignore it.
+        """
+        session = self.session.snapshot()
+        pid = session.get("pid") if session.get("running") else None
+        stats = self._sync_stats(pid) if isinstance(pid, int) else None
+        block = stats.get("director") if isinstance(stats, dict) else None
+        if isinstance(block, dict):
+            return dict(block)
+        if self.demo:
+            return _demo_director_block()
+        return None
+
     def snapshot(self) -> dict:
         with self.lock:
             config = json.loads(json.dumps(self.config))
@@ -1634,11 +2114,18 @@ class Panel:
                 config.get("react_bands"), len(eq_bands)
             )
         ]
+        lights = self.light_rows()
+        mix, mix_error = self._read_mix()
         return {
             "version": self.core.VERSION,
             "demo": self.demo,
             "config": config,
-            "lights": self.light_rows(),
+            "lights": lights,
+            "tracks": self._tracks(lights, mix),
+            # The Session and the Device View read the clip name and the group
+            # buses from here; ``tracks`` already carries the per-lamp state.
+            "mix": {"clip": mix.get("clip"), "groups": mix["groups"]},
+            "mix_error": mix_error,
             "zones": sorted(self.core.ZONE_NAMES),
             "layouts": ["auto", *self.core.LAYOUTS],
             "styles": list(self.core.STYLES),
@@ -1734,6 +2221,7 @@ class Panel:
                 for scene_id, name in sorted(self.core.WIZ_SCENES.items())
             ],
             "session": self.session.snapshot(),
+            "director": self._director_block(),
             "lua": self.lua_status(),
             "lux": self.lux_status(),
             "scanned": self.scanned,
@@ -1746,6 +2234,205 @@ class Panel:
             "config_path": str(config_path()),
             "config_display": display_path(config_path()),
         }
+
+    # -- mix bus ---------------------------------------------------------- #
+
+    def _read_mix(self):
+        """Return (mix, error). A missing file is identity; a bad one is flagged.
+
+        The panel never keeps half a mix: an invalid document falls back to
+        identity here (and is reported) while the sync keeps its last valid
+        copy, so the two never apply a partial bus.
+        """
+        if self.demo:
+            return self._mix_memory or self.core.empty_mix(), None
+        path = self.core.mix_path()
+        try:
+            stat = path.stat()
+        except OSError:
+            self._mix_cache = None
+            self._mix_stamp = None
+            self._mix_error = None
+            return self.core.empty_mix(), None
+        stamp = (stat.st_mtime_ns, stat.st_size)
+        if stamp != self._mix_stamp:
+            self._mix_stamp = stamp
+            try:
+                self._mix_cache = self.core.read_mix(path)
+                self._mix_error = None
+            except (OSError, ValueError) as exc:
+                # Keep the last complete bus, matching MixBus's all-or-nothing
+                # behaviour. A later panel write must not overwrite valid
+                # state merely because a transient or corrupt document was
+                # observed.
+                self._mix_error = str(exc) or "invalid mix.json"
+        return self._mix_cache or self.core.empty_mix(), self._mix_error
+
+    def get_mix(self) -> dict:
+        with self.lock:
+            mix, error = self._read_mix()
+        return {"mix": mix, "path": str(self.core.mix_path()), "error": error}
+
+    def _group_map(self) -> dict:
+        with self.lock:
+            mapping = {}
+            for name, ips in self.config["groups"].items():
+                for ip in ips:
+                    mapping[ip] = name
+            return mapping
+
+    def update_mix(self, patch: dict) -> dict:
+        """Merge a partial mix, validate the whole document and write it.
+
+        Only the fields the caller sends change, so a fader can post
+        ``{"tracks": {ip: {"gain": 0.5}}}`` without clobbering a clip hold.
+        """
+        if not isinstance(patch, dict):
+            raise ValueError("expected a JSON object")
+        with self.lock:
+            current, _error = self._read_mix()
+            merged = json.loads(json.dumps(current))
+            # A clip sent alongside holds labels every lamp it touches. Older
+            # clients that only knew the global name keep working this way.
+            applied_clip = None
+            if patch.get("clip") is not None:
+                applied_clip = self.core._normalize_clip(patch["clip"])["name"]
+            raw_tracks = patch.get("tracks")
+            if raw_tracks is not None:
+                if not isinstance(raw_tracks, dict):
+                    raise ValueError("tracks must be an object")
+                for ip, entry in raw_tracks.items():
+                    ip = self._known_ip(ip)
+                    if ip not in self.config["lights"]:
+                        raise ValueError("light is not configured")
+                    if entry is None:
+                        merged["tracks"].pop(ip, None)
+                        continue
+                    if not isinstance(entry, dict):
+                        raise ValueError("each track must be an object")
+                    target = merged["tracks"].setdefault(ip, {})
+                    for field in ("gain", "hue", "sat", "hold", "clip", "mute", "solo"):
+                        if field in entry:
+                            target[field] = entry[field]
+                    if "hold" in entry:
+                        if entry["hold"] is None:
+                            # The reference only exists while the lamp is held.
+                            target["clip"] = None
+                        elif "clip" not in entry and applied_clip:
+                            target["clip"] = applied_clip
+            raw_groups = patch.get("groups")
+            if raw_groups is not None:
+                if not isinstance(raw_groups, dict):
+                    raise ValueError("groups must be an object")
+                for name, entry in raw_groups.items():
+                    name = str(name)
+                    if name not in self.config["groups"]:
+                        raise ValueError("unknown group")
+                    if entry is None:
+                        merged["groups"].pop(name, None)
+                        continue
+                    if not isinstance(entry, dict):
+                        raise ValueError("each group must be an object")
+                    target = merged["groups"].setdefault(name, {})
+                    for field in ("gain", "hue", "sat", "mute", "solo"):
+                        if field in entry:
+                            target[field] = entry[field]
+                    if "dyn" in entry:
+                        # Stage 6.1: per-group Dynamics. null returns the
+                        # group to inheriting the global configuration.
+                        if entry["dyn"] is None:
+                            target.pop("dyn", None)
+                        else:
+                            target["dyn"] = entry["dyn"]
+                    if "eq" in entry:
+                        # Stage 6.2 (Tier P): per-group EQ gains. null
+                        # returns the group to inheriting the global curve.
+                        # Orphan band keys are preserved verbatim here; the
+                        # backend normalizer keeps structurally valid
+                        # overrides (panel pruning arrives with the 6.2c UI).
+                        if entry["eq"] is None:
+                            target.pop("eq", None)
+                        else:
+                            target["eq"] = entry["eq"]
+            if "master" in patch:
+                entry = patch["master"]
+                if not isinstance(entry, dict):
+                    raise ValueError("master must be an object")
+                target = merged.setdefault("master", {})
+                for field in ("gain", "mute"):
+                    if field in entry:
+                        target[field] = entry[field]
+            if "clip" in patch:
+                merged.pop("clip", None)
+            # The panel config owns membership, so every write stamps it and
+            # keeps one entry per configured lamp: a group fader must reach
+            # lamps whose track was never touched.
+            membership = self._group_map()
+            merged["tracks"] = {
+                ip: merged["tracks"].get(ip, {}) for ip in self.config["lights"]
+            }
+            for ip, entry in merged["tracks"].items():
+                entry["group"] = membership.get(ip)
+            merged["groups"] = {
+                name: merged["groups"].get(name, {}) for name in self.config["groups"]
+            }
+            # normalize_mix enforces the invariant (no clip without a hold)
+            # and derives the global summary from the per-track references.
+            merged = self.core.normalize_mix(merged)
+            if self.demo:
+                self._mix_memory = merged
+            else:
+                write_json(self.core.mix_path(), merged)
+                self._mix_stamp = None
+        return self.get_mix()
+
+    def _tracks(self, lights, mix) -> list:
+        membership = self._group_map()
+        tracks = []
+        for row in lights:
+            ip = row["ip"]
+            entry = mix["tracks"].get(ip) or {}
+            tracks.append(
+                {
+                    "ip": ip,
+                    "name": row["name"] or ip,
+                    "group": membership.get(ip),
+                    "zone": row["zone"] or row["effective_zone"],
+                    "enabled": row["enabled"],
+                    "online": row["online"],
+                    "level": int(round(float(entry.get("gain", 1.0)) * 100)),
+                    "on": row["state"],
+                    "mute": bool(entry.get("mute")),
+                    "solo": bool(entry.get("solo")),
+                    "hold": entry.get("hold"),
+                    "clip": entry.get("clip"),
+                    "color": row["hex"],
+                    "dimming": row["dimming"],
+                    "scene": (self.live.get(ip) or {}).get("sceneId"),
+                }
+            )
+        return tracks
+
+    def _stamp_mix_groups(self, rename=None) -> None:
+        """Keep the bus metadata in step when group membership changes.
+
+        The engine resolves a group bus through ``tracks[ip].group``, so a
+        reassignment or a rename has to reach the file even when no fader
+        moved. A missing file stays missing: identity is the same either way.
+        """
+        if self.demo:
+            if self._mix_memory is None:
+                return
+        elif not self.core.mix_path().exists():
+            return
+        patch = {}
+        if rename:
+            old, new = rename
+            if old and old != new:
+                mix, _error = self._read_mix()
+                if old in mix["groups"]:
+                    patch["groups"] = {new: mix["groups"][old]}
+        self.update_mix(patch)
 
     # -- mutations -------------------------------------------------------- #
 
@@ -1768,9 +2455,29 @@ class Panel:
                             if field in entry:
                                 merged["lights"][ip][field] = entry[field]
             self.config = normalize_config(merged, self.core)
+            if (
+                "react_color_range" not in patch
+                and ("react_color_a" in patch or "react_color_b" in patch)
+            ):
+                # The v1.13 panel edits the range palette as two colours;
+                # rebuild the eight-stop gradient from the merged pair so
+                # its Low/High row keeps driving range mode.
+                first = self.core.hex_to_rgb(self.config["react_color_a"])
+                second = self.core.hex_to_rgb(self.config["react_color_b"])
+                stops = self.core.AUDIO_COLOR_RANGE_STOPS
+                self.config["react_color_range"] = [
+                    self.core.rgb_to_hex(
+                        self.core.blend_oklab(
+                            first, second, index / (stops - 1)
+                        )
+                    )
+                    for index in range(stops)
+                ]
             if self.demo:
                 self.config["dry_run"] = True
             self._persist()
+        if "groups" in patch:
+            self._stamp_mix_groups()
         if self.session.running() and (
             "lights" in patch
             or any(k in patch for k in CONFIG_KEYS if k not in ("groups", "colors"))
@@ -1785,6 +2492,23 @@ class Panel:
             for field in ("name", "enabled", "zone"):
                 if field in fields:
                     self.config["lights"][ip][field] = fields[field]
+            self._persist()
+        if self.session.running():
+            self.restart()
+        return self.snapshot()
+
+    def reorder_range(self, order) -> dict:
+        """Persist the complete range order without changing normal light order."""
+        if not isinstance(order, list):
+            raise ValueError("range order must be a list")
+        if any(not isinstance(ip, str) for ip in order):
+            raise ValueError("range order must contain bulb IP strings")
+        with self.lock:
+            known = set(self.config["lights"])
+            if len(order) != len(known) or set(order) != known:
+                raise ValueError("range order must contain every known bulb once")
+            for index, ip in enumerate(order):
+                self.config["lights"][ip]["range_order"] = index
             self._persist()
         if self.session.running():
             self.restart()
@@ -1816,6 +2540,7 @@ class Panel:
             self._no_power.discard(ip)
             self._power_misses.pop(ip, None)
             self._persist()
+        self._stamp_mix_groups()
         label = entry.get("name") or ip
         self.session.write_log(f"forgot light {label} ({ip})")
         if self.session.running():
@@ -1923,6 +2648,7 @@ class Panel:
             self.config["group_colors"] = colors
             self.config["group_dims"] = dims
             self._persist()
+        self._stamp_mix_groups((previous, name))
         return self.snapshot()
 
     def assign_light_group(self, payload: dict) -> dict:
@@ -1963,6 +2689,7 @@ class Panel:
             self.config["group_colors"] = colors
             self.config["group_dims"] = dims
             self._persist()
+        self._stamp_mix_groups()
         return self.snapshot()
 
     def save_color(self, payload: dict) -> dict:
@@ -2274,28 +3001,67 @@ class Panel:
         return snapshot
 
     def _scene_from_live(self):
+        """Capture the colour the bulbs are actually showing (WYSIWYG).
+
+        The hold and the track/group shaper run before the capture, so a scene
+        saved while a clip plays stores the visible RGB and dimming. The mix is
+        only read here: capturing never releases or rewrites a hold.
+        """
         entries = {}
         with self.lock:
+            mix, _error = self._read_mix()
+            membership = self._group_map()
             for ip in self.config["lights"]:
                 info = self.live.get(ip)
                 if not info:
                     continue
+                track = mix["tracks"].get(ip) or {}
+                bus = mix["groups"].get(membership.get(ip) or "") or {}
+                hold = track.get("hold") or {}
                 params = {}
-                if "state" in info:
+                silenced = bool(mix["master"].get("mute")) or self.core.mix_silenced(
+                    track, bus, mix["tracks"], mix["groups"]
+                )
+                if silenced or hold.get("off"):
+                    params = {"state": False}
+                elif "state" in info:
                     params["state"] = bool(info["state"])
-                if info.get("sceneId") is not None:
+                if silenced or hold.get("off"):
+                    pass
+                elif info.get("sceneId") is not None and not hold:
                     params["sceneId"] = int(info["sceneId"])
                     if info.get("speed") is not None:
                         params["speed"] = max(20, min(200, int(info["speed"])))
+                    if info.get("dimming") is not None:
+                        params["dimming"] = max(10, min(100, int(info["dimming"])))
                 else:
-                    rgb = self.core.pilot_rgb(info)
+                    if hold:
+                        # Recompute from the hold so a capture is correct even
+                        # before the next poll refreshes the live reading.
+                        rgb, dimming, _silent = self.core.apply_mix(
+                            tuple(hold["rgb"]),
+                            float(hold["dim"]),
+                            track,
+                            bus,
+                            mix["master"],
+                        )
+                    else:
+                        # The live reading already carries the track and bus
+                        # shaper; applying them again would compound them.
+                        rgb = self.core.pilot_rgb(info)
+                        dimming = float(info.get("dimming") or 100)
                     if rgb:
                         for channel, value in zip(("r", "g", "b"), rgb):
-                            params[channel] = value
+                            params[channel] = max(0, min(255, int(round(value))))
+                        params["dimming"] = max(10, min(100, int(round(dimming))))
                     elif info.get("temp") is not None:
                         params["temp"] = max(2200, min(6500, int(info["temp"])))
-                if info.get("dimming") is not None:
-                    params["dimming"] = max(10, min(100, int(info["dimming"])))
+                        if info.get("dimming") is not None:
+                            params["dimming"] = max(
+                                10, min(100, int(info["dimming"]))
+                            )
+                    elif info.get("dimming") is not None:
+                        params["dimming"] = max(10, min(100, int(info["dimming"])))
                 if len(params) > 1 or params.get("state") is False:
                     entries[ip] = params
         return entries
@@ -2332,13 +3098,32 @@ class Panel:
                 }
                 if not entries:
                     raise ValueError("no saved colours for that group")
+            elif target == "enabled":
+                enabled = {ip for ip, _ in enabled_lights(self.config)}
+                entries = {
+                    ip: params
+                    for ip, params in entries.items()
+                    if ip in enabled
+                }
+                if not entries:
+                    raise ValueError("no saved colours for the enabled lights")
+            elif target != "all":
+                ip = self._known_ip(target)
+                if ip not in entries:
+                    raise ValueError("that scene has no saved colour for this light")
+                entries = {ip: entries[ip]}
             known = set(self.config["lights"]) | set(self.live)
+            entries = {
+                ip: params for ip, params in entries.items() if ip in known
+            }
+            if not entries:
+                raise ValueError("no saved colours for those lights")
             white_leds = bool(self.config.get("white_leds"))
+        # The v1.13 panel applies scenes directly, even while the sync runs;
+        # mix-bus clip holds stay available through /api/mix.
         sender = self.core.WizSender(dry_run=self.demo, white_leds=white_leds)
         try:
             for ip, params in entries.items():
-                if ip not in known:
-                    continue
                 if params.get("state") is False:
                     sender.set_power(ip, False)
                     self._apply_live(ip, {}, power=False)
@@ -2347,6 +3132,73 @@ class Panel:
                     self._apply_live(ip, params)
         finally:
             sender.close()
+        self._release_holds(list(entries))
+        return self.snapshot()
+
+    def _release_holds(self, ips) -> None:
+        """A scene played directly replaces the clip held on those lamps.
+
+        Without this a hold left over from an earlier clip would come back the
+        next time the sync starts, silently overriding what the user just set.
+        """
+        mix, _error = self._read_mix()
+        with self.lock:
+            configured = set(self.config["lights"])
+        held = [
+            ip
+            for ip in ips
+            if ip in configured and (mix["tracks"].get(ip) or {}).get("hold")
+        ]
+        if not held:
+            return
+        # Clearing the last hold also clears the clip name in update_mix.
+        self.update_mix({"tracks": {ip: {"hold": None} for ip in held}})
+
+    def _hold_scene(self, name: str, entries: dict) -> dict:
+        """Turn a scene into per-lamp holds the running sync will respect.
+
+        All or nothing: if any targeted lamp cannot be expressed as an RGB
+        hold, the clip is refused instead of playing a partial look.
+        """
+        with self.lock:
+            configured = set(self.config["lights"])
+        # The sync only drives configured lamps, so a hold on anything else
+        # would sit in the bus without a consumer.
+        entries = {
+            ip: params for ip, params in entries.items() if ip in configured
+        }
+        if not entries:
+            raise ValueError("that scene has no colours the shaper can hold")
+        if any("sceneId" in params for params in entries.values()):
+            raise ValueError("native WiZ scene: stop the sync to play it")
+        for params in entries.values():
+            if params.get("state") is False:
+                continue
+            if all(channel in params for channel in ("r", "g", "b")):
+                continue
+            if "temp" in params:
+                raise ValueError(
+                    "white-temperature scene: the shaper holds RGB colours "
+                    "only; stop the sync to play it"
+                )
+            raise ValueError(
+                "that scene has no colour the shaper can hold; "
+                "stop the sync to play it"
+            )
+        tracks = {}
+        for ip, params in entries.items():
+            if params.get("state") is False:
+                tracks[ip] = {"hold": {"off": True}, "clip": name}
+                continue
+            dim = int(params.get("dimming") or 100)
+            tracks[ip] = {
+                "hold": {
+                    "rgb": [int(params["r"]), int(params["g"]), int(params["b"])],
+                    "dim": max(10, min(100, dim)),
+                },
+                "clip": name,
+            }
+        self.update_mix({"tracks": tracks})
         return self.snapshot()
 
     def delete_scene(self, name: str) -> dict:
@@ -2497,6 +3349,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/meter":
             self._json(self.panel.meter())
             return
+        if path == "/api/mix":
+            self._json(self.panel.get_mix())
+            return
         target = STATIC_FILES.get(path)
         if target is None:
             self._error("not found", 404)
@@ -2541,10 +3396,14 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/config":
                 self._json(self.panel.update_config(payload))
+            elif path == "/api/mix":
+                self._json(self.panel.update_mix(payload))
             elif path == "/api/light":
                 self._json(
                     self.panel.set_light(str(payload.get("ip") or ""), payload)
                 )
+            elif path == "/api/range-order":
+                self._json(self.panel.reorder_range(payload.get("order")))
             elif path == "/api/light/delete":
                 self._json(self.panel.delete_light(str(payload.get("ip") or "")))
             elif path == "/api/group":
@@ -2627,7 +3486,91 @@ def make_server(panel: Panel, port: int = DEFAULT_PORT):
 # --------------------------------------------------------------------------- #
 
 
+def _get_open_file_name(open_file_name) -> bool:
+    """Call the Win32 common file dialog (split out for tests)."""
+    import ctypes
+
+    comdlg32 = ctypes.WinDLL("comdlg32", use_last_error=True)
+    comdlg32.GetOpenFileNameW.argtypes = [ctypes.c_void_p]
+    comdlg32.GetOpenFileNameW.restype = ctypes.c_bool
+    return bool(comdlg32.GetOpenFileNameW(ctypes.byref(open_file_name)))
+
+
+def _windows_pick_file() -> str:
+    """Native Windows file dialog via GetOpenFileNameW, or ``""``.
+
+    Standard library ctypes only: no subprocess and no shell. The dialog
+    runs modally in the calling thread; cancelling it returns ``""`` and
+    the manual Video file field stays the way to type a path.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    class OPENFILENAMEW(ctypes.Structure):
+        _fields_ = [
+            ("lStructSize", wintypes.DWORD),
+            ("hwndOwner", wintypes.HWND),
+            ("hInstance", ctypes.c_void_p),
+            ("lpstrFilter", wintypes.LPCWSTR),
+            ("lpstrCustomFilter", wintypes.LPWSTR),
+            ("nMaxCustFilter", wintypes.DWORD),
+            ("nFilterIndex", wintypes.DWORD),
+            ("lpstrFile", ctypes.c_void_p),
+            ("nMaxFile", wintypes.DWORD),
+            ("lpstrFileTitle", wintypes.LPWSTR),
+            ("nMaxFileTitle", wintypes.DWORD),
+            ("lpstrInitialDir", wintypes.LPCWSTR),
+            ("lpstrTitle", wintypes.LPCWSTR),
+            ("Flags", wintypes.DWORD),
+            ("nFileOffset", wintypes.WORD),
+            ("nFileExtension", wintypes.WORD),
+            ("lpstrDefExt", wintypes.LPCWSTR),
+            ("lCustData", ctypes.c_void_p),
+            ("lpfnHook", ctypes.c_void_p),
+            ("lpTemplateName", wintypes.LPCWSTR),
+            ("pvReserved", ctypes.c_void_p),
+            ("dwReserved", wintypes.DWORD),
+            ("FlagsEx", wintypes.DWORD),
+        ]
+
+    OFN_HIDEREADONLY = 0x00000004
+    OFN_NOCHANGEDIR = 0x00000008
+    OFN_PATHMUSTEXIST = 0x00000800
+    OFN_FILEMUSTEXIST = 0x00001000
+    OFN_EXPLORER = 0x00080000
+
+    extensions = "*.mkv;*.mp4;*.webm;*.avi;*.mov;*.m4v;*.ts;*.m2ts"
+    file_filter = (
+        f"Video files ({extensions})\x00{extensions}\x00"
+        "All files (*.*)\x00*.*\x00\x00"
+    )
+    buffer = ctypes.create_unicode_buffer(4096)
+    dialog = OPENFILENAMEW()
+    dialog.lStructSize = ctypes.sizeof(dialog)
+    dialog.lpstrFilter = file_filter
+    dialog.nFilterIndex = 1
+    dialog.lpstrFile = ctypes.cast(buffer, ctypes.c_void_p).value
+    dialog.nMaxFile = len(buffer)
+    dialog.lpstrInitialDir = str(Path.home())
+    dialog.lpstrTitle = "Choose a video for Ambilight"
+    dialog.Flags = (
+        OFN_HIDEREADONLY
+        | OFN_NOCHANGEDIR
+        | OFN_PATHMUSTEXIST
+        | OFN_FILEMUSTEXIST
+        | OFN_EXPLORER
+    )
+    try:
+        if not _get_open_file_name(dialog):
+            return ""
+    except (OSError, ctypes.ArgumentError):
+        return ""
+    return buffer.value or ""
+
+
 def pick_file() -> str:
+    if os.name == "nt":
+        return _windows_pick_file()
     candidates = []
     if sys.platform == "darwin":
         candidates.append(

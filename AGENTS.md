@@ -17,8 +17,9 @@ hand and can start or stop the sync.
   instead of repeating commands.
 - Python **3.9+**, standard library only. One Lua script inside mpv, one web
   panel with no build step.
-- Linux and macOS are the supported targets. Windows is roadmap work (see the
-  README), so do not document it as working yet.
+- Linux and macOS are the supported targets. Windows is beta (see the README):
+  core flows are implemented and tested, but a real-mpv end-to-end run is
+  still pending maintainer verification.
 - `VERSION` in `mpv_ambilight.py` is the single version string: the panel
   footer, `--version` and the README banner chip all follow it.
 
@@ -393,9 +394,12 @@ Before calling a change done:
 | --- | --- |
 | `mpv_ambilight.py` | CLI, discovery, style/layout/reaction resolution, fade loop, UDP sender, `--discover`, `--set`, `--attach`, `--install-script` |
 | `webui.py` | panel server, session control, bulb control, scenes, config, file picker |
+| `director.py` | heuristic mood Director core (pure computation; wired into the sync, off by default) |
+| `paths.py` | shared config/runtime/script paths for Python and Lua (Linux, macOS, Windows) |
+| `platform_acl.py` | Windows DACLs for private config/runtime files (no-op elsewhere) |
 | `web/index.html` `web/style.css` `web/app.js` | panel UI, no build step |
 | `web/fonts/` | Merriweather Bold + SIL OFL licence, served to the panel |
-| `lua/wiz_ambilight.lua` | runs inside mpv, samples the frame, manages the optional audio analyser and writes the state file, including mpv's pid |
+| `lua/wiz_ambilight.lua` | runs inside mpv, samples the frame, manages the optional audio analyser and writes the state file, including mpv's pid and grid stats |
 | `tests/test_design.py` | pins the design tokens, the transport/workspace/mixer shell, Groups, the EQ → COMP → MAPPER rack, CSP-safe markup, responsive rules and the activity chart |
 | `tests/test_security.py` | pins loopback, process and architecture-doc invariants |
 | `tests/test_mpv_ambilight.py` | CLI, parsing, colors, discovery helpers |
@@ -409,7 +413,7 @@ Before calling a change done:
 | `docs/design.md` | panel design language, layout and chart contract |
 | `docs/development.md` | repository layout, runtime/config files, reactions and audio internals |
 | `docs/gui.png` | the one panel screenshot in the README |
-| `contrib/` | optional systemd units and env examples, the lux bridge, and the ESP32 sensor sketch (BH1750, VEML7700, MAX44009, OPT3001, TSL2591) |
+| `contrib/` | optional systemd units and env examples, the lux bridge, the ESP32 sensor sketch (BH1750, VEML7700, MAX44009, OPT3001, TSL2591), and the screen/system-audio sidecars (`screen-analyzer.py`, `audio-analyzer.py`, `portal-helper.py`) |
 | `upstream/` | original wiz-hack toolkit, reference only, never imported |
 | `SECURITY.md` | trust model, guarantees, review status, limits |
 | `CHANGELOG.md` | one entry per release, grouped by feature |
