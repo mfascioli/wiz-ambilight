@@ -4,6 +4,70 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
 
 ## Unreleased
 
+## 2.0.0-beta.4 - 2026-12-15
+
+- **Design contract for screen and system audio:** `docs/screen-director.md`
+  defines the decoupled signal sources this release ships: the
+  `VisualSignal`/`AudioSignal` file contract (`visual-signal.json` /
+  `audio-signal.json`, monotone `seq`, `ttl_s`, `null` never `0`),
+  platform capture backends in Linux > Windows > macOS order, one shared
+  loopback analyser, and the exact seam where the sync may substitute
+  sidecar signals.
+- **Heuristic Director core (no AI/ML):** `director.py` is pure stdlib
+  computation over signals — persistent moods (hysteresis, dwell,
+  triple-confirmed idle exit) kept separate from immediate transient
+  events, a black-frame detector over full-grid statistics, and a
+  tested canonical-vector suite. No model, no inference, no new
+  dependency.
+- **Director wired into the engine, default off:** `--director` (lazy,
+  graceful when the module is unavailable), sensitivity 0–2 with
+  non-finite values falling back to neutral 1.0, persistent plane at a
+  1–5 Hz install rate, transient plane per fresh sample, and amount-0
+  vetoing everything. With the flag off the shipped behaviour is
+  unchanged and nothing is imported or polled.
+- **Freshness by valid signal, grid stats end to end:** the Lua analyser
+  accumulates full sampled-grid luma statistics inline (256-bin
+  histogram, population mean/std, nearest-rank p95, zero fraction) at
+  6-decimal emission precision so threshold-adjacent scenes are never
+  rounded into the black detector; the Director's staleness clock
+  advances only on usable samples for the active family, so heartbeats
+  without zones/audio neutralize instead of holding stale overrides.
+- **Screen sidecars:** `contrib/screen-analyzer.py` captures the desktop
+  locally per platform — Linux `grim` (with best-effort wlroots monitor
+  enumeration), the XDG portal ScreenCast helper
+  (`contrib/portal-helper.py`, system python + PyGObject/GStreamer,
+  `0600` restore token, never in argv/logs), ffmpeg `x11grab` preferred
+  over a ctypes per-cell X11 grabber; Windows Pillow ImageGrab
+  (optional, lazily detected) else ffmpeg `gdigrab`; macOS
+  `screencapture` BMP parsed with the stdlib, else ffmpeg AVFoundation.
+  Frames never leave the machine and no sidecar opens a network
+  connection.
+- **System-audio loopback sidecar:** `contrib/audio-analyzer.py` runs
+  one biquad analyser mirroring the Lua EQ band graph for every route —
+  Linux `parec` on the default sink monitor (reconnect on sink change)
+  else `pw-cat`; Windows PyAudioWPatch (optional, lazy) else ffmpeg
+  `dshow` Stereo Mix; macOS unsupported in auto, AVFoundation only with
+  an explicit virtual-driver device. Digital silence publishes as
+  invalid (`null` levels), never as zeros.
+- **Panel backend and surface:** normalized config keys for the
+  Director, its per-effect gates and the signal sources; mood readouts
+  (Now chip + Source tag) driven by directed snapshot updates with the
+  `director` block as a volatile path; the 00 Source terrace carries
+  the Director switch, sensitivity, rate, six effect gates and the
+  source selects. Screen/system lighting stays opt-in: selection is
+  explicit, stale payloads read as absent, and there is never a silent
+  fallback between sources.
+- **Source consumption in the sync:** with `--video-source screen` /
+  `--audio-source system` the sync substitutes sidecar zones/audio at
+  the existing seam (polling only on state-file changes, freshness by
+  payload ttl against file mtime); with the `mpv`/`mpv` defaults no new
+  file is read. Effect gates force only effect multipliers to neutral.
+- **Docs and security aligned:** exhaustive CLI reference for the new
+  flags, the shipped Director wiring in `docs/design.md`, and the
+  sidecar surface in `SECURITY.md` (separate user-launched processes,
+  argv lists without a shell, no network, portal token at `0600`; the
+  Lua still opens no microphone or capture device).
+
 ## 2.0.0-beta.3 - 2026-12-15
 
 - **Complete redesign from tournament ZERO:** the beta.2 synthesis is
