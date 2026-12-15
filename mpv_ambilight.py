@@ -3693,6 +3693,7 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
     video_source = getattr(args, "video_source", "mpv") or "mpv"
     audio_source = getattr(args, "audio_source", "mpv") or "mpv"
     _sf = getattr(args, "screen_fps", 2)
+    # screen_fps is informational here: capture pacing is the screen sidecar's own --fps, and this sync polls signals only when the state file changes (with mpv closed there are no heartbeats to trigger a poll).
     screen_fps = max(1, min(5, int(2 if _sf is None else _sf)))
     _signal_cache = {"visual": (None, None), "audio": (None, None)}
 

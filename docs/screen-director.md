@@ -173,7 +173,7 @@ and `mix.json`), each written atomically like `write_lux()`.
 
 ### 2.2 Combination matrix and precedence
 
-Video source: `mpv | screen`. Audio source: `mpv | system | none`.
+Video source: `mpv | screen`. Audio source: `mpv | system` (shipped values; there is no `off`/`none` setting).
 Precedence: **mpv wins whenever it is the selected source and fresh.**
 Screen/system only fill in when selected, or automatically when the mpv
 signal expires (§7 fallback is explicit, never silent invention).
@@ -194,6 +194,13 @@ dict shape the Lua emits** (`all/left/right/top/bottom/thirds`), and
 the fade pipeline cannot tell where zones came from. When neither mpv nor
 screen produces zones but audio exists, today's audio-only path
 (`has_audio`, `:3473`) already carries the tick.
+
+Shipped note (S6): the substitution is applied to the effective state
+before the Director sample clock, the frame gate and the Director
+observation. The poll runs only on state-file changes, so with mpv
+closed (no heartbeats) no new signal is consumed until the state file
+changes again; in screen mode the analysis cadence is set by the
+sidecar's own `--fps`, not by the sync.
 
 ## 3. Screen capture backends (Linux > Windows > macOS)
 
@@ -300,6 +307,12 @@ The analyser emits the §2.1 `AudioSignal` (`rms_db`, `peak_db`, `crest_db`,
 ≥20–30 Hz** (chunk cadence); if onsets cannot be tracked (source gaps),
 `beat_phase` is `None` with confidence 0 — a fabricated phase is worse
 than none (§4.4 of the Director contract).
+
+Shipped reconciliation (S6/D2): the sync synthesizes the Lua-shaped audio
+dict (`rms/peak/crest/bands/band_peaks`) from the sidecar payload and the
+Director re-derives flux/onset from that band sequence in `audio_from_lua`;
+the sidecar's own `flux`/`onset`/`beat_phase_s` fields remain published
+telemetry available to other consumers, not the Director's input.
 
 ### 4.3 Calibration and precedence
 
@@ -499,9 +512,9 @@ vote for any mood and no colour is invented from it. Surface rules:
 New controls live **only in the 00 Source terrace** (Mode/Reaction selects
 stay only in Now — shipped contract): a Director switch, sensitivity
 slider, analysis-rate selector (1–5 Hz), per-effect gates,
-`video_source` (`mpv|screen|off`), `screen_monitor` (name/index where the
+`video_source` (`mpv|screen`), `screen_monitor` (name/index where the
 backend exposes one; free-text otherwise), and `audio_source`
-(`mpv|system|none`) — all using the terrace's existing switch/select
+(`mpv|system`) — all using the terrace's existing switch/select
 idioms. Readouts: mood word as a chip beside the Now sentence title and a
 `DIRECTOR · <mood>` tag in Studio (same readout pattern as the EQ scope
 word). Director state enters the snapshot through the volatile path —
@@ -509,22 +522,24 @@ word). Director state enters the snapshot through the volatile path —
 `["resources", "lux"]`) and updates via directed writes in the lux style;
 a confidence tick must never re-render a view.
 
-Proposed config keys (added via `CONFIG_KEYS`/`DEFAULT_CONFIG`/
-`normalize_config()`, `webui.py:41/83/405` — old files migrate by defaults,
-range-checked like every shipped key):
+Shipped config keys (added via `CONFIG_KEYS`/`DEFAULT_CONFIG`/
+`normalize_config()` — old files migrate by defaults, range-checked like
+every shipped key). These shipped names prevail over the originally
+proposed ones (`screen_source`, `screen_director`, `screen_analysis_hz`,
+`screen_effects`, `screen_effect_flicker`, …):
 
 | Key | Type / range | Default |
 | --- | --- | --- |
-| `screen_source` | `mpv` / `screen` | `mpv` |
+| `director_enabled` | bool | `false` |
+| `director_sensitivity` | 0.0–2.0 (non-finite → 1.0) | 1.0 |
+| `director_rate_hz` | 1–5 | 2 |
+| `director_effects` | bool (master gate) | `true` |
+| `director_effect_breathing` / `_candle` / `_heartbeat` / `_suspense` / `_beat` / `_flash` | bool each | `true` |
+| `video_source` | `mpv` / `screen` | `mpv` |
 | `screen_monitor` | string (backend name/index, no leading `-`) | `""` (backend default/primary) |
-| `audio_source` | `mpv` / `system` / `none` | `mpv` |
-| `audio_trim_db` | −24…+24 dB | 0 |
-| `screen_director` | bool | `false` |
-| `screen_director_sensitivity` | 0.0–2.0 | 1.0 |
-| `screen_analysis_hz` | 1–5 | 2 |
-| `screen_effects` | bool | `true` |
-| `screen_effect_flicker` / `_heartbeat` / `_breathing` / `_beat` / `_flash` | bool each | `true` |
-| `screen_fallback_audio_led` | bool | `true` |
+| `screen_fps` | 1–5 | 2 |
+| `audio_source` | `mpv` / `system` | `mpv` |
+| `director_audio_analyzer` | bool (config-only, inert) | `false` |
 
 Changing any source key restarts the sync by the existing rule
 (keys outside `groups`/`colors` restart, `webui.py:2270`) — declared, not
@@ -597,7 +612,7 @@ stage is independently revertible by deleting its writer set.
 | **S5a** | Panel backend (`webui.py`): normalized config keys (`director_enabled/sensitivity/rate_hz`, per-effect gates, `video_source/screen_monitor/screen_fps/audio_source`, `director_audio_analyzer`) + `--director*` flags in `build_command` when enabled + snapshot `director` block (live stats passthrough, deterministic demo synthesis); source/effect keys are persisted but **not yet passed** (they travel in S6) | config surface only | revert the backend hunks; keys ignored by older builds |
 | **S5b** | Panel surface (§8, done): 00 Source terrace Director/source controls (switches, sensitivity/rate, per-effect gates, video/screen/audio source selects, monitor text) + mood readouts (Now chip + Source tag) updated by directed writes (`director` joins the volatile snapshot paths; idle ticks mutate nothing) | config surface only | revert panel hunks; keys ignored by older builds |
 | **S6** | Source consumption in `run_sync` (done): `visual-signal.json`/`audio-signal.json` substituted at the §2.3 seam only when screen/system is selected (freshness by payload ttl vs file mtime, age == ttl is stale; nothing polled at mpv/mpv defaults), per-effect gates on the Director multipliers in `Reaction.set_director`, and the new source/effect flags passed by `build_command`; `director_audio_analyzer` stays inert (D3 deferred). Real DRM verification rides the release check. | screen/audio source modes only | flip the source flags back to mpv / revert the seam hunks |
-| **S7** | Docs polish: `docs/cli.md` exhaustive flags, `design.md`, `SECURITY.md` same-commit per shipped phase | docs only | revert docs |
+| **S7** | Docs polish (done): `docs/cli.md` exhaustive flags incl. Director/sources + sidecar launches, `design.md` Director-wiring section, `SECURITY.md` sidecar surface, shipped key names in §8, AGENTS pointers/file map — aligned with S1–S6 as shipped | docs only | revert docs |
 
 `SECURITY.md`/`design.md` updates land **in the same commit** as the first
 stage that ships each new surface (S4a frames-local promise, S4b loopback

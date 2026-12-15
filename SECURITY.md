@@ -7,13 +7,14 @@ the same model visually, including the trust boundaries.
 
 ## Trust model
 
-Three pieces run as you, none of them as root:
+Four pieces run as you, none of them as root:
 
 | Piece | Runs as | Reaches |
 | --- | --- | --- |
 | `mpv_ambilight.py` | a normal process | UDP `38899` to bulb IPs, LAN broadcast, loopback HTTP for the panel |
 | `lua/wiz_ambilight.lua` | inside mpv | reads frames, writes one JSON state file |
 | the web panel (`webui.py`) | a normal process | `127.0.0.1` only; spawns the sync as a child |
+| the `contrib/` sidecars (`screen-analyzer.py`, `portal-helper.py`, `audio-analyzer.py`) | only when you launch them | capture the local screen/system audio and write small JSON level/zone files in the runtime dir; no network |
 
 The only persistent install is `--install-script`, which **copies** the Lua
 file into mpv's scripts folder (`~/.config/mpv/scripts/`, or
@@ -65,12 +66,35 @@ downloads code, and no installer fetches anything at all.
   slices and adds an all-pass phase shift. It reads the levels from
   `af-metadata` and removes all three labels on exit. It never opens a
   microphone, a capture device or a file and never adds a dependency. With any
-  other reaction the audio chain is untouched.
+  other reaction the audio chain is untouched. System-audio capture exists
+  only as the separate `contrib/audio-analyzer.py` process below, never
+  inside mpv or the Lua script.
+- **Screen and system-audio sidecars.** `contrib/screen-analyzer.py` (and
+  its `contrib/portal-helper.py` child for generic Wayland) and
+  `contrib/audio-analyzer.py` are standalone processes you launch
+  yourself; nothing in the sync, the panel or the Lua script starts them.
+  When run, they capture the local screen or the machine's own audio
+  output and write only JSON zone colours / dB levels to
+  `visual-signal.json` / `audio-signal.json` in the runtime directory —
+  no frame and no audio samples ever leave the machine, and the sidecars
+  open no network connection at all (only local subprocesses such as
+  `grim`, `ffmpeg` or `parec`, and local X11/D-Bus/PipeWire sockets where
+  applicable). Every subprocess runs with an argv list and no shell. The
+  portal restore token lives in a `0600` file in the runtime directory,
+  persists between runs by design (so a session resumes without
+  re-picking), and is never passed in argv or printed. The sync reads these files
+  only when you select the screen/system source; a dead sidecar reads as
+  an invalid signal, never as a crash. Pillow is an optional, lazily
+  detected import confined to the Windows ImageGrab route of the screen
+  sidecar; PyAudioWPatch likewise only on its Windows audio route.
 - **Files written.** The state file (`state-<pid>.json` in launch mode,
   `state.json` in attach), `stats-<pid>.json` and `control.json` under
   `$XDG_RUNTIME_DIR/wiz-ambilight/` (`/tmp` fallback on Linux/macOS,
   `%LOCALAPPDATA%/wiz-ambilight` on Windows), the optional `lux.json`
-  written by the bridge beside them, the `gui-daemon.json` PID file,
+  written by the bridge beside them, `visual-signal.json` /
+  `audio-signal.json` written by the sidecars only while they run, the
+  portal `portal-token.json` (`0600`, persists between helper runs by
+  design), the `gui-daemon.json` PID file,
   `lights.json` and `scenes.json` in the platform config directory
   (`~/.config/wiz-ambilight/` on Linux/macOS, `%APPDATA%/wiz-ambilight/` on
   Windows), and the Lua copy in mpv's scripts folder. On Linux/macOS the
@@ -91,9 +115,13 @@ Every surface is listed here; if it is not in this table, it does not exist.
 | the state file (`state-<pid>.json` launch, `state.json` attach), `control.json` | during sync | hand zone colors, mpv's pid and the optional audio levels from mpv to Python | runtime dir `0700` / protected DACL on Windows |
 | `stats-<pid>.json` | during sync, once a second | let the panel graph capture rate and real UDP traffic | runtime dir `0700` / protected DACL, removed on exit, ignored when older than 6 s or owned by another PID |
 | `lights.json`, `scenes.json` | panel | names, zones, rooms, saved colors and saved looks | files `0600` / protected DACL; values range-checked |
+| `visual-signal.json`, `audio-signal.json` | only while a `contrib/` sidecar runs | hand screen zones / system-audio levels from the sidecar to the sync | runtime dir `0700` / protected DACL; read only when that source is selected; stale (`ttl_s` vs mtime) or invalid reads as absent |
+| `portal-token.json` | persists between portal-helper runs by design | resume a ScreenCast session without re-picking | `0600`, atomic replace, never logged and never passed in argv |
 
-There is no inbound TCP service other than the optional panel, no UDP listener
-started by design, and no internet endpoint.
+There is no inbound TCP service other than the optional panel (loopback
+only) and the optional lux bridge (bind it to `127.0.0.1` with `--host`
+to keep it loopback; see above), no UDP listener started by design, and
+no internet endpoint.
 
 ## Windows private files
 
@@ -166,7 +194,8 @@ establishes the equivalent guarantee with real DACLs:
 ## Provenance
 
 `mpv_ambilight.py`, `webui.py`, `paths.py`, `platform_acl.py` (Windows
-DACLs), `lua/wiz_ambilight.lua`, `web/`, `tests/` and
+DACLs), `director.py`, `lua/wiz_ambilight.lua`, `web/`, `tests/`,
+the `contrib/` sidecars and bridges, and
 the `assets/` generators are ours. `upstream/` is
 [wiz-hack](https://github.com/myselfshravan/wiz-hack) (MIT), kept for reference
 and never imported. The white-LED mapping and the `getPower`/`pc` metering

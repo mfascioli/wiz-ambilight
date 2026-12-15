@@ -394,6 +394,11 @@ lamps and colours elsewhere.
   **Setup** opens the dialog for the advanced fields (layout, reaction profile
   and target, manual sampling, Auto Lux target); the readout shows the live lux
   beside its target. Rows stay flat key/value pairs, never nested boxes.
+  Below Dry Run, the **Director** block (S5b) carries the Director switch,
+  sensitivity and analysis-rate controls, the master effects switch, six
+  compact per-effect gates and the source selects (`video_source`,
+  `screen_monitor`, `screen_fps`, `audio_source`); switching any of them
+  restarts the sync by the existing patch rule.
 - **04 · Group bus** carries the selected group's trim and tint, its mute/solo
   and the per-lamp offsets, with an explicit group scope so a bus edit never
   leaks into another group.
@@ -410,6 +415,54 @@ lamps and colours elsewhere.
 Direct bulb control — power, colour, white temperature, WiZ scene and speed,
 group move, sync inclusion, **Forget**, metered watts and RSSI — lives in the
 track popover, which the browser and the session board select.
+
+### Director and signal sources
+
+The Director core (`director.py`) is pure computation over two signal
+families; outside demo mode the panel never computes a mood (in demo it
+synthesizes a deterministic director block instead). Its shipped wiring:
+
+- **Signal files.** `visual-signal.json` (screen sidecar) and
+  `audio-signal.json` (loopback sidecar) live in the shared runtime dir,
+  written atomically with a monotone `seq`, a `ttl_s`, and `valid` plus
+  `error` fields. Missing data is `null`, never `0`: absent ≠ silence ≠
+  black. The snapshot's `director` block (mood, confidence, intensity,
+  amount scale, continuous effect, transients, validity) comes from the
+  sync's stats payload — it is not part of `/api/meter`; in demo mode the
+  panel synthesizes a deterministic cycling block instead.
+- **Substitution seam.** With `video_source=screen` or
+  `audio_source=system`, `run_sync` substitutes zones/grid-stats/audio
+  from the sidecar payloads into the effective state **before** the
+  Director sample clock, the frame gate and the Director observation, so
+  substituted signals count exactly like Lua signals. The poll happens
+  only when the state file changes (see the design contract), and with
+  `mpv`/`mpv` defaults no sidecar file is read at all. Freshness is the
+  payload `ttl_s` (clamped 1–10 s) against the file's mtime age; an age
+  exactly equal to the ttl is stale. Stale/invalid means absent — never a
+  silent fallback to the other source.
+- **Signal clock.** The Director's own clock advances only on a usable
+  sample (`director_sample_clock_updates`: zones count for any reaction,
+  audio only for audio reactions), never on mere state-file activity: heartbeats
+  without a usable sample stop renewing overrides, which neutralize
+  after 3 s and re-baseline on recovery without fabricated events.
+- **Effect gates.** Per-effect gates resolved from args force only the
+  effect multipliers to neutral (master, continuous effect, beat, flash
+  budget); amount scale, mood and reaction preference are ungated, and
+  a base amount of `0` vetoes everything before any gate is consulted.
+- **Sidecars are separate processes.** The user launches
+  `contrib/screen-analyzer.py` and `contrib/audio-analyzer.py`;
+  `contrib/portal-helper.py` is spawned as a child of the screen
+  analyzer. The sync, panel and Lua never start any of them; the sync
+  only reads their JSON. A dying or hung sidecar
+  reads as an invalid/expired signal — it can never crash the core,
+  whose loop keeps the last word on every bulb through the existing
+  smoother and mix bus.
+- **Deferred, declared.** `director_audio_analyzer` is config-only and
+  inert. Unverified on the development host (evidence gates, not
+  promises): the portal helper against a live compositor, ffmpeg
+  `x11grab`/`gdigrab`/AVFoundation streaming, PyAudioWPatch against a
+  real WASAPI device, `pw-cat`, and capture on macOS. ImageGrab on the
+  Windows development host and the pure parsers/builders are tested.
 
 ### Mixer
 

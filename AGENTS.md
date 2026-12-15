@@ -40,6 +40,12 @@ can load them without `npx`:
   interaction rules. Load it for any `web/` change.
 - **panel-review** — the accessibility, visual, responsive, CSP and performance
   audit.
+- The **Director / signal-sources contract** (visual/audio signal files,
+  screen and loopback backends, seams, gates, panel keys) lives in
+  `docs/screen-director.md` (§2–§5, §8); shipped state is S1–S7. `director.py`
+  is the pure core, `contrib/screen-analyzer.py` + `contrib/portal-helper.py`
+  and `contrib/audio-analyzer.py` are the separate sidecars, and `run_sync`
+  only consumes their JSON when the selected source asks for it.
 
 The long-form context is `docs/design/ableton-reference.md`; `docs/design.md`
 and `tests/test_design.py` remain the contract. The skills are distilled notes
@@ -51,10 +57,15 @@ third-party assets.
 - **Zero dependencies.** No `pip install`, no vendored library, no `pywizlight`
   or similar. The protocol is a few JSON datagrams; keep it that way. Pillow
   and numpy are allowed for `assets/banner.py` only, which never runs at
-  playback time.
+  playback time. The two declared optional exceptions live only in the
+  `contrib/` sidecars and are detected lazily there, never imported by the
+  core: Pillow (Windows ImageGrab route of `screen-analyzer.py`) and
+  PyAudioWPatch (Windows route of `audio-analyzer.py`).
 - **Local only.** The only traffic is UDP `38899` to bulb IPs, LAN broadcast
   for discovery, and loopback HTTP for the panel. No HTTP client, no DNS, no
-  account, no telemetry, no update check.
+  account, no telemetry, no update check. The screen/audio sidecars open no
+  network connection at all; they capture locally and write JSON levels/zones
+  into the runtime directory.
 - **Nothing downloads and runs.** `--install-script` copies a file from the
   checkout into mpv's scripts folder. Do not add a self-updater.
 - **GUI first in the docs.** The README may show only the command that starts
@@ -286,7 +297,10 @@ third-party assets.
   transparent;
   configs without an EQ keep the `acrossover` fallback, which recombines slices
   and adds an all-pass phase shift. Never describe either graph as
-  bit-identical. No audio dependency, no separate process, no microphone.
+  bit-identical. The Lua itself adds no audio dependency and opens no
+  microphone; system-audio capture, when used, is only the separate
+  `contrib/audio-analyzer.py` process the user launches (`--audio-source
+  system`, S4b/S6).
   **Auto Lux** is an optional measured-light layer over every reaction, on by a
   checkbox in **00 Source** or `--auto-lux`: `contrib/lux-bridge.py` writes
   `lux.json`, and `--lux-file` / `--lux-target` consume it only while the file
@@ -500,7 +514,14 @@ Before calling a change done:
 | `docs/design.md` | panel design language, layout, clips and the device chain contract |
 | `docs/development.md` | repository layout, runtime/config files, reactions and audio internals |
 | `docs/gui.png` | the one panel screenshot in the README |
-| `contrib/` | optional systemd units and env examples, the lux bridge, and the ESP32 sensor sketch (BH1750, VEML7700, MAX44009, OPT3001, TSL2591) |
+| `director.py` | pure heuristic Director core (signals in, Decision out); imported lazily by the sync only with `--director` |
+| `contrib/screen-analyzer.py` | screen sidecar: writes `visual-signal.json` (grim/portal/X11 ctypes, Windows ImageGrab/gdigrab, macOS screencapture/AVFoundation) |
+| `contrib/portal-helper.py` | Wayland ScreenCast helper for the screen sidecar (system python + PyGObject/GStreamer, `0600` restore token) |
+| `contrib/audio-analyzer.py` | system-audio loopback sidecar: writes `audio-signal.json` (parec/pw-cat, PyAudioWPatch/dshow, AVFoundation) |
+| `tests/test_director.py` | Director core vectors, blockers, active-time and timing budgets |
+| `tests/test_screen_analyzer.py` | screen sidecar: frame processing, parsers, session/backend selection, atomic write |
+| `tests/test_audio_analyzer.py` | audio sidecar: biquad bank, flux/onset, parsers/builders, selection, atomic write |
+| `contrib/` | optional systemd units and env examples, the lux bridge, the screen/audio sidecars above, and the ESP32 sensor sketch (BH1750, VEML7700, MAX44009, OPT3001, TSL2591) |
 | `upstream/` | original wiz-hack toolkit, reference only, never imported |
 | `SECURITY.md` | trust model, guarantees, review status, limits |
 | `CHANGELOG.md` | one entry per release, grouped by feature |

@@ -86,6 +86,8 @@ from `--style`; the style table is in the [README](../README.md#-styles).
 | `--react-eq-bands` | `8` | 2–16 | Number of graphic-EQ bands. |
 | `--react-eq` | log-spaced 32 Hz-16 kHz | JSON array | Per-band `{freq,type,slope,gain,q,lamp,solo}`; `type` is `bell`, `bandpass`, `lowpass`, `highpass`, `notch` or `flat`, `slope` is 12, 24 or 48 dB/oct, `lamp` is a 0-based enabled-bulb index or `-1` for auto, and `solo` makes every bulb follow that band. |
 | `--no-react-eq` | EQ on | flag | Bypass the graphic EQ analysis: the band plan, colors and assignments stay, but every band sees the full mix. |
+| `--react-eq-scale` | `100` | 0–200 | Audio EQ gain scale in percent (`EQ_SCALE_DEFAULT`/`EQ_SCALE_MIN`/`EQ_SCALE_MAX` in `mpv_ambilight.py`). |
+| `--no-react-eq-adaptive` | adaptive on | flag (`store_false`, dest `react_eq_adaptive`) | Keep the base Q instead of narrowing bands as gain rises. |
 | `--react-auto` | `off` | `off`, `ssl`, `api`, `hybrid` | Light-envelope auto release; `ssl` uses dual program-dependent release, `api` adds a soft knee and low-end thrust. Lives in the Dynamics strip, not the EQ. |
 | `--react-active-bands` | off | flag | Only bands above their own noise floor (4 dB, 180 ms hold) light a bulb. |
 | `--react-color-mode` | `bands` | `bands`, `spectrum`, `rainbow`, `range`, `level`, `single` | Where audio bulb colors come from. |
@@ -131,6 +133,59 @@ overall mix. A soloed band overrides every lamp assignment until you clear it.
 | `--sample-grid` | `auto`: Lua decides; `manual`: `80` | 24–240 | Sample columns. Profiles use 48 (`lean`), 80 (`balanced`) or 120 (`quality`). |
 | `--sample-block` | `auto`: Lua decides; `manual`: `1` | 1–4 | Average an N×N block per cell. Profiles use 1, 2 or 3. |
 | `--capture` | `scaled` (`quality`: `source`) | `auto`, `scaled`, `source` | `scaled` copies the window; `source` copies the decoded frame. An explicit value wins over the profile. |
+
+### Director and signal sources
+
+| Flag | Default | Values | Effect |
+| --- | --- | --- | --- |
+| `--director` | off | flag | Enable the heuristic mood Director (S2): it observes the current signals and modulates amount/effects within the active reaction family. |
+| `--director-sensitivity` | `1.0` | 0–2 | Modulation depth; `0` is fully neutral and never switches mode. Non-finite/non-numeric values fall back to `1.0` in use. |
+| `--director-rate-hz` | `2` | 1–5 | Persistent-plane install rate in Hz (amount, continuous effect, mode switches); transients still evaluate per fresh sample. |
+| `--director-effects` / `--no-director-effects` | on | flag pair | Master gate for Director effect multipliers. |
+| `--director-effect-breathing` / `--no-director-effect-breathing` | on | flag pair | Gate the breathing continuous effect. |
+| `--director-effect-candle` / `--no-director-effect-candle` | on | flag pair | Gate the candle-flicker continuous effect. |
+| `--director-effect-heartbeat` / `--no-director-effect-heartbeat` | on | flag pair | Gate the heartbeat continuous effect. |
+| `--director-effect-suspense` / `--no-director-effect-suspense` | on | flag pair | Gate the suspense-swell continuous effect. |
+| `--director-effect-beat` / `--no-director-effect-beat` | on | flag pair | Gate the beat-pulse transient. |
+| `--director-effect-flash` / `--no-director-effect-flash` | on | flag pair | Gate the flash transients (jump-scare and cut). |
+
+The effect gates only force effect multipliers back to neutral; they never
+change the amount scale, the mood, or a reaction preference. A base reaction
+amount of `0` still vetoes every Director modulation first.
+
+| Flag | Default | Values | Effect |
+| --- | --- | --- | --- |
+| `--video-source` | `mpv` | `mpv`, `screen` | Zone source. `screen` reads `runtime/visual-signal.json` from the screen sidecar instead of the mpv Lua state; with no fresh valid payload there are no zones (never a silent fallback to mpv). |
+| `--screen-monitor` | `""` | text | Monitor name/index for the screen sidecar (empty = its primary/default). Informational in the sync today: `run_sync` does not read it — the real monitor is fixed by the screen sidecar's own `--monitor` when you launch it. |
+| `--screen-fps` | `2` | 1–5 | Declared screen rate. The real capture cadence is the sidecar's own `--fps`; the sync polls the signal when the state file changes. |
+| `--audio-source` | `mpv` | `mpv`, `system` | Audio levels source. `system` reads `runtime/audio-signal.json` from the loopback sidecar instead of the mpv Lua analyser; stale/invalid payload means no audio (never a silent fallback to mpv). |
+
+With the defaults (`mpv`/`mpv`) no sidecar file is read at all. Freshness is
+the file's age against its `ttl_s` (clamped 1–10 s, default 2.0 s video /
+1.0 s audio as stamped by each sidecar); stale or `valid: false` reads as
+absent. Launch the sidecars separately, in the same user session:
+
+| Platform | Screen sidecar (`contrib/screen-analyzer.py`) | Audio sidecar (`contrib/audio-analyzer.py`) |
+| --- | --- | --- |
+| Linux | `--backend grim` (wlroots), `--backend x11` (ffmpeg `x11grab`, else ctypes), `--backend portal` (generic Wayland) | `--backend parec` (default sink monitor), `--backend pw-cat` |
+| Windows | `--backend windows` (Pillow ImageGrab if importable, else ffmpeg `gdigrab`) | `--backend pyaudiowpatch`, else `--backend dshow` (Stereo Mix device) |
+| macOS | `--backend macos` (`screencapture` BMP first, ffmpeg AVFoundation second) | unsupported in auto; `--backend avfoundation --device '<name>'` with a virtual driver such as BlackHole |
+
+Both sidecars accept `--monitor` (screen) / `--device` (audio), `--out`,
+and `--once` (one grab or one publish, then exit 0 valid / 2 invalid); the
+screen sidecar alone takes `--fps` (capture rate 1–5, default 2) — the
+audio sidecar paces itself with `--publish-hz`/`--rate` below. The audio
+sidecar also takes
+`--trim-db` (calibration offset added to published dB levels, default
+`0.0`), `--rate` (8000–48000, default `32000`), `--publish-hz` (1–10,
+default `5`) and `--eq-plan <path>` (a JSON band plan of
+`{freq,type,slope,q,enabled}` objects mirroring the panel EQ). Example:
+
+```bash
+python3 contrib/screen-analyzer.py --backend grim --fps 2
+python3 contrib/audio-analyzer.py --backend parec --trim-db -3
+./mpv_ambilight.py --director --video-source screen --audio-source system movie.mkv
+```
 
 ### Direct control
 
