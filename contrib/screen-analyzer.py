@@ -9,18 +9,21 @@ analyser emits) plus full-grid luma statistics, so a future consumer
 (§2.3 seam in `run_sync`, stage S6) cannot tell whether zones came from
 mpv or from the screen. This helper is NOT wired into the core yet.
 
-Backends (this sub-stage only):
+Backends:
   * `grim`  — wlroots Wayland, one `grim -t ppm -` subprocess per grab
-    with a timeout-kill.
-  * `x11`   — libX11/libXrandr via ctypes, grabbing ONE sampled cell at a
-    time (`XGetImage` 1x1 per cell, never a full frame in Python). The
-    ctypes/Xlib code lives only in this sidecar process — never in the
-    sync core — so an X I/O error can at worst kill this helper, which
-    the consumer then sees as an expired/invalid signal (§7).
+    with a timeout-kill; monitor enumeration (best-effort, S4a-2) pins
+    `-o <name>` so grim cannot stitch outputs together.
+  * `portal` — generic Wayland via the separate `contrib/portal-helper.py`
+    (system python with PyGObject/GStreamer, run as a child process).
+  * `x11`   — ffmpeg `x11grab` streaming when ffmpeg offers the device
+    (preferred, §3.1), else libX11/libXrandr via ctypes, grabbing ONE
+    sampled cell at a time (`XGetImage` 1x1 per cell, never a full frame
+    in Python). The ctypes/Xlib code lives only in this sidecar process
+    — never in the sync core — so an X I/O error can at worst kill this
+    helper, which the consumer then sees as an expired/invalid signal (§7).
 
-Deferred (named explicitly instead of silently falling back): the XDG
-Desktop Portal ScreenCast helper for generic Wayland (S4a-2), ffmpeg
-`x11grab`, Windows ImageGrab/gdigrab and macOS screencapture-BMP.
+Deferred (named explicitly instead of silently falling back): Windows
+ImageGrab/gdigrab and macOS screencapture-BMP (S4a-3).
 
 Privacy/local-only: frames never leave the machine. This process opens
 no sockets and no network connections at all — only the local `grim`
@@ -31,13 +34,16 @@ the runtime-dir import and the tmp+replace atomic write pattern).
 """
 
 import argparse
+import collections
 import ctypes
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -59,6 +65,11 @@ MIN_FRAME_SIZE = 4        # Lua analyze() rejects w < 4 or h < 4 outright
 TTL_S = 2.0               # visual-signal.json time-to-live stamped per frame
 GRIM_TIMEOUT_S = 5.0      # a hung grim is killed and counts as invalid
 ERROR_MAX_CHARS = 160
+ENUMERATION_TIMEOUT_S = 3.0   # per wlroots enumeration probe (§3.1)
+ENUMERATION_TTL_S = 30.0      # cached monitor list lifetime (§3.1)
+FFMPEG_WIDTH = 320            # x11grab thumbnail width (§3.4 mailbox size)
+FFMPEG_PROBE_TIMEOUT_S = 5.0
+PORTAL_PROBE_TIMEOUT_S = 5.0
 
 
 class GrabError(Exception):
@@ -382,6 +393,252 @@ def grab_grim(monitor: str = ""):
 
 
 # --------------------------------------------------------------------------
+# wlroots monitor enumeration (best-effort per tool, §3.1, S4a-2)
+# --------------------------------------------------------------------------
+#
+# grim without `-o` may stitch every output into one tall/wide image.
+# When the user did not name a monitor we therefore enumerate outputs
+# (swaymsg/wlr-randr/niri/hyprctl, first tool that answers wins), pin
+# the primary/first one with `-o`, and cache the list for 30 s. This is
+# strictly best-effort: enumeration is a shell-out to whichever tool the
+# compositor happens to ship, output formats are assumed below (each
+# parser documented at its definition and tolerant: anything unexpected
+# parses to []), and any failure simply means grim runs without `-o`
+# exactly as before this sub-stage. An explicit --monitor never
+# enumerates at all.
+
+def _as_int(value, default=0):
+    try:
+        return int(round(float(value)))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _as_float(value, default=0.0):
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _decode(data) -> str:
+    if isinstance(data, bytes):
+        return data.decode("utf-8", "replace")
+    return str(data or "")
+
+
+def _subprocess_runner(argv, timeout):
+    """Default probe runner: (returncode, stdout); argv list, never shell."""
+    result = subprocess.run(argv, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, timeout=timeout,
+                            check=False)
+    return result.returncode, result.stdout or b""
+
+
+def _monitor_entry(name, x, y, width, height, primary):
+    name = str(name or "").strip()
+    width, height = _as_int(width), _as_int(height)
+    if not name or width <= 0 or height <= 0:
+        return None
+    return {"name": name, "x": _as_int(x), "y": _as_int(y),
+            "width": width, "height": height, "primary": bool(primary)}
+
+
+def parse_sway_outputs(text):
+    """`swaymsg -t get_outputs` JSON -> monitors.
+
+    Assumed shape: a list of output objects with `name`, optional
+    `primary`, `active`, and geometry under `rect {x,y,width,height}`
+    (fallbacks: top-level x/y/width/height, then `current_mode`).
+    Inactive outputs are skipped.
+    """
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    monitors = []
+    for obj in data:
+        if not isinstance(obj, dict) or obj.get("active") is False:
+            continue
+        rect = obj.get("rect") if isinstance(obj.get("rect"), dict) else {}
+        mode = obj.get("current_mode") if isinstance(obj.get("current_mode"), dict) else {}
+        entry = _monitor_entry(
+            obj.get("name"),
+            rect.get("x", obj.get("x", 0)),
+            rect.get("y", obj.get("y", 0)),
+            rect.get("width", obj.get("width", mode.get("width", 0))),
+            rect.get("height", obj.get("height", mode.get("height", 0))),
+            obj.get("primary"),
+        )
+        if entry:
+            monitors.append(entry)
+    return monitors
+
+
+def parse_wlr_randr(text):
+    """`wlr-randr` text -> monitors.
+
+    Assumed shape: blank-line-separated blocks; first line is
+    `<name> "<description>"`, then indented `Enabled: yes|no`,
+    `Position: X,Y` and a `Modes:` list whose lines look like
+    `1920x1080 px, refresh ... (preferred, current)`. The current mode
+    (else the first listed) gives the size. wlr-randr exposes no
+    primary concept, so every entry is primary=False and the first
+    enabled output is the one pinned.
+    """
+    monitors = []
+    for block in re.split(r"\n[ \t]*\n", text or ""):
+        lines = [line for line in block.splitlines() if line.strip()]
+        if not lines:
+            continue
+        name = lines[0].split()[0].strip('"')
+        if any(line.strip().lower().startswith("enabled:")
+               and "no" in line.split(":", 1)[1].lower() for line in lines):
+            continue
+        pos = re.search(r"Position:\s*(-?\d+)\s*,\s*(-?\d+)", block)
+        modes = re.findall(r"(\d+)x(\d+)\s+px", block)
+        current = re.search(r"(\d+)x(\d+)\s+px[^\n]*\bcurrent\b", block)
+        size = current.groups() if current else (modes[0] if modes else (0, 0))
+        entry = _monitor_entry(name,
+                               int(pos.group(1)) if pos else 0,
+                               int(pos.group(2)) if pos else 0,
+                               size[0], size[1], False)
+        if entry:
+            monitors.append(entry)
+    return monitors
+
+
+def parse_niri_outputs(text):
+    """`niri msg -j outputs` JSON -> monitors.
+
+    Assumed shape: an object keyed by output name; each value carries
+    `logical {x,y,width,height}` (already scale-adjusted) and `modes`
+    with `current_mode_id` (fallback: preferred mode, else first).
+    niri exposes no primary concept; the first output is pinned.
+    A bare list of the same objects is tolerated too.
+    """
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        return []
+    items = []
+    if isinstance(data, dict):
+        items = [(key, value) for key, value in data.items()
+                 if isinstance(value, dict)]
+    elif isinstance(data, list):
+        items = [("", value) for value in data if isinstance(value, dict)]
+    monitors = []
+    for key, info in items:
+        logical = info.get("logical") if isinstance(info.get("logical"), dict) else {}
+        modes = [m for m in (info.get("modes") or []) if isinstance(m, dict)]
+        current_id = info.get("current_mode_id")
+        mode = {}
+        if isinstance(current_id, int) and 0 <= current_id < len(modes):
+            mode = modes[current_id]
+        else:
+            mode = next((m for m in modes if m.get("preferred")),
+                        modes[0] if modes else {})
+        entry = _monitor_entry(
+            info.get("name") or key,
+            logical.get("x", info.get("x", 0)),
+            logical.get("y", info.get("y", 0)),
+            logical.get("width", mode.get("width", 0)),
+            logical.get("height", mode.get("height", 0)),
+            False,
+        )
+        if entry:
+            monitors.append(entry)
+    return monitors
+
+
+def parse_hyprctl_monitors(text):
+    """`hyprctl -j monitors` JSON -> monitors.
+
+    Assumed shape: a list with `name`, mode `width`/`height`, logical
+    `x`/`y` and `scale`; logical size is mode/scale. Hyprland marks no
+    explicit primary, so the focused monitor counts as primary.
+    """
+    try:
+        data = json.loads(text)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    monitors = []
+    for obj in data:
+        if not isinstance(obj, dict):
+            continue
+        scale = _as_float(obj.get("scale"), 1.0) or 1.0
+        entry = _monitor_entry(
+            obj.get("name"), obj.get("x", 0), obj.get("y", 0),
+            round(_as_int(obj.get("width")) / scale),
+            round(_as_int(obj.get("height")) / scale),
+            obj.get("primary") or obj.get("focused"),
+        )
+        if entry:
+            monitors.append(entry)
+    return monitors
+
+
+_WLROOTS_PROBES = (
+    ("swaymsg", ["swaymsg", "-t", "get_outputs"], parse_sway_outputs),
+    ("wlr-randr", ["wlr-randr"], parse_wlr_randr),
+    ("niri", ["niri", "msg", "-j", "outputs"], parse_niri_outputs),
+    ("hyprctl", ["hyprctl", "-j", "monitors"], parse_hyprctl_monitors),
+)
+
+_WLROOTS_CACHE = {"at": None, "monitors": []}
+
+
+def wlroots_monitors(now=None, runner=None, which=None, cache=None,
+                     ttl=ENUMERATION_TTL_S):
+    """Enumerate wlroots outputs (timeout 3 s/tool), cached for `ttl`.
+
+    Probes run swaymsg -> wlr-randr -> niri -> hyprctl; the first tool
+    on PATH that answers with a non-empty parse wins. A failed probe
+    round refreshes the timestamp too, so a missing tool is re-probed
+    at most once per TTL instead of on every frame. `now`/`runner`/
+    `which` are injectable for deterministic tests.
+    """
+    if now is None:
+        now = time.monotonic()
+    if runner is None:
+        runner = _subprocess_runner
+    if which is None:
+        which = shutil.which
+    if cache is None:
+        cache = _WLROOTS_CACHE
+    if cache.get("at") is not None and now - cache["at"] < ttl:
+        return list(cache.get("monitors") or [])
+    found = []
+    for tool, argv, parser in _WLROOTS_PROBES:
+        if not which(tool):
+            continue
+        try:
+            returncode, stdout = runner(argv, timeout=ENUMERATION_TIMEOUT_S)
+        except Exception:
+            continue
+        if returncode != 0:
+            continue
+        found = parser(_decode(stdout))
+        if found:
+            break
+    cache["at"] = now
+    cache["monitors"] = list(found)
+    return list(found)
+
+
+def primary_or_first_name(monitors) -> str:
+    """Name of the primary monitor, else the first; '' when unknown."""
+    for monitor in monitors or []:
+        if monitor.get("primary"):
+            return monitor.get("name") or ""
+    return monitors[0].get("name") or "" if monitors else ""
+
+
+# --------------------------------------------------------------------------
 # Backend: X11 via ctypes (sidecar process only — never the core)
 # --------------------------------------------------------------------------
 
@@ -674,6 +931,11 @@ class X11Grabber:
                 return monitor
         return monitors[0]
 
+    def select_monitor(self, name: str = ""):
+        """Public monitor selection (reused by the ffmpeg x11grab path
+        for geometry; same {name,x,y,w,h,primary} entries as monitors())."""
+        return self._select_monitor(name)
+
     def grab(self, monitor: str = ""):
         """Grab the sampled cells of one monitor -> (packed_rgb, nx, ny).
 
@@ -717,6 +979,336 @@ class X11Grabber:
 
 
 # --------------------------------------------------------------------------
+# Backend: ffmpeg x11grab (preferred X11 path when present, §3.1)
+# --------------------------------------------------------------------------
+
+def ffmpeg_has_x11grab(devices_text) -> bool:
+    """True when `ffmpeg -devices` output lists an `x11grab` device.
+
+    Pure token check: ffmpeg device lines are a flags column followed
+    by the device name (`DE x11grab X11 screen capture`), so the bare
+    token must appear in some line.
+    """
+    for line in _decode(devices_text).splitlines():
+        if "x11grab" in line.split():
+            return True
+    return False
+
+
+def ffmpeg_x11grab_available(runner=None, which=None) -> bool:
+    """Probe `ffmpeg -hide_banner -devices` for x11grab (injectable)."""
+    if which is None:
+        which = shutil.which
+    if runner is None:
+        runner = _subprocess_runner
+    if not which("ffmpeg"):
+        return False
+    try:
+        returncode, stdout = runner(["ffmpeg", "-hide_banner", "-devices"],
+                                     timeout=FFMPEG_PROBE_TIMEOUT_S)
+    except Exception:
+        return False
+    return returncode == 0 and ffmpeg_has_x11grab(stdout)
+
+
+def ffmpeg_scaled_height(gw: int, gh: int) -> int:
+    """Thumbnail height for a gw x gh monitor scaled to FFMPEG_WIDTH.
+
+    Deterministic even height: max(2, round(320*gh/gw/2)*2).
+    """
+    if gw <= 0 or gh <= 0:
+        raise ValueError(f"invalid monitor geometry {gw}x{gh}")
+    return max(2, round(FFMPEG_WIDTH * gh / gw / 2) * 2)
+
+
+def ffmpeg_x11grab_command(fps, display, x, y, gw, gh):
+    """ffmpeg argv for one x11grab region stream (pure builder).
+
+    Raw RGB24 frames of FFMPEG_WIDTH x scaled height on stdout; x11grab
+    needs even dimensions, hence the even scaled height.
+
+    Negative monitor offsets raise GrabError: x11grab cannot express
+    them (`:0+-1920,0` is invalid), so construction falls back to the
+    ctypes grabber, which handles negative origins fine.
+    """
+    if x < 0 or y < 0:
+        raise GrabError(
+            f"ffmpeg x11grab cannot handle negative offsets ({x},{y}); "
+            "falling back to ctypes X11")
+    return [
+        "ffmpeg", "-hide_banner", "-loglevel", "error",
+        "-f", "x11grab",
+        "-framerate", str(int(fps)),
+        "-video_size", f"{int(gw)}x{int(gh)}",
+        "-i", f"{display}+{int(x)},{int(y)}",
+        "-vf", f"scale={FFMPEG_WIDTH}:{ffmpeg_scaled_height(gw, gh)},format=rgb24",
+        "-f", "rawvideo", "-",
+    ]
+
+
+def read_exact(stream, count: int) -> bytes:
+    """Read up to `count` bytes, looping over short reads; b'' only at EOF."""
+    chunks = []
+    remaining = count
+    while remaining > 0:
+        chunk = stream.read(remaining)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
+def _terminate(process) -> None:
+    """Terminate a child (never leave orphans); kill if it ignores SIGTERM."""
+    if process is None:
+        return
+    try:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=2)
+            except Exception:
+                process.kill()
+                process.wait()
+    except Exception:
+        pass
+
+
+class FfmpegX11Grabber:
+    """Streaming ffmpeg x11grab source (one child, frames on demand).
+
+    Monitor geometry comes from the existing ctypes enumeration (a
+    throwaway X11Grabber), the child then streams fixed-size rawvideo
+    frames: exactly FFMPEG_WIDTH * scaled_height * 3 bytes each. EOF or
+    a dead child is a GrabError (invalid frame), and close() terminates
+    the child so no ffmpeg process is left behind.
+    """
+
+    def __init__(self, monitor: str = "", fps=2, env=None, popen=None):
+        if env is None:
+            env = os.environ
+        display = env.get("DISPLAY") or ":0"
+        probe = X11Grabber()
+        try:
+            chosen = probe.select_monitor(monitor)
+        finally:
+            probe.close()
+        gw, gh = int(chosen["w"]), int(chosen["h"])
+        if gw < MIN_FRAME_SIZE or gh < MIN_FRAME_SIZE:
+            raise GrabError(f"monitor too small ({gw}x{gh})")
+        self._width = FFMPEG_WIDTH
+        self._height = ffmpeg_scaled_height(gw, gh)
+        self._proc = None
+        self._stdout = None
+        try:
+            self._proc = (popen or subprocess.Popen)(
+                ffmpeg_x11grab_command(fps, display, chosen["x"], chosen["y"], gw, gh),
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL)
+        except OSError as error:
+            raise GrabError(f"ffmpeg spawn failed: {error}") from None
+        self._stdout = self._proc.stdout
+
+    def grab(self, monitor: str = ""):
+        """Next exact-size frame -> (rgb, 320, scaled_h); GrabError on EOF."""
+        need = self._width * self._height * 3
+        data = read_exact(self._stdout, need)
+        if len(data) < need:
+            code = self._proc.poll() if self._proc is not None else None
+            raise GrabError(f"ffmpeg x11grab EOF (exit {code})")
+        return data, self._width, self._height
+
+    def close(self) -> None:
+        _terminate(self._proc)
+        self._proc = None
+        self._stdout = None
+
+
+# --------------------------------------------------------------------------
+# Backend: portal ScreenCast via contrib/portal-helper.py (§3.1, S4a-2)
+# --------------------------------------------------------------------------
+
+PORTAL_PROBE_CODE = (
+    "import gi; gi.require_version('Gst','1.0'); "
+    "from gi.repository import Gst; "
+    "assert Gst.Registry.get().find_element('pipewiresrc')"
+)
+PORTAL_HELPER_NAME = "portal-helper.py"
+PORTAL_HEADER_LIMIT = 4096       # max framed-header line bytes (overflow => desync)
+PORTAL_MAX_WIDTH = 1920          # sanity bounds checked before any raster read
+PORTAL_MAX_HEIGHT = 1080
+
+
+class _StreamDesyncError(GrabError):
+    """Portal stream framing is lost (oversize header/dimensions).
+
+    The caller terminates the helper: once the byte stream desyncs no
+    later frame boundary can be trusted. No automatic respawn in this
+    sub-stage — grabs stay invalid until the analyzer restarts.
+    """
+
+
+def portal_interpreter_candidates(which=None):
+    """System-python candidates for the portal helper, de-duplicated."""
+    if which is None:
+        which = shutil.which
+    candidates = []
+    for candidate in (sys.executable, "/usr/bin/python3", which("python3")):
+        if candidate and candidate not in candidates:
+            candidates.append(candidate)
+    return candidates
+
+
+def find_portal_interpreter(runner=None, candidates=None):
+    """First candidate python with gi/Gst pipewiresrc, else None.
+
+    Probe (timeout 5 s): `import gi; gi.require_version('Gst','1.0');
+    from gi.repository import Gst; assert Gst.Registry.get().
+    find_element('pipewiresrc')`. The sync's own python usually lacks
+    gi, hence the system-python candidates.
+    """
+    if runner is None:
+        runner = _subprocess_runner
+    if candidates is None:
+        candidates = portal_interpreter_candidates()
+    for candidate in candidates:
+        try:
+            returncode, _stdout = runner(
+                [candidate, "-c", PORTAL_PROBE_CODE],
+                timeout=PORTAL_PROBE_TIMEOUT_S)
+        except Exception:
+            continue
+        if returncode == 0:
+            return candidate
+    return None
+
+
+def portal_helper_command(interpreter, helper_path):
+    """Helper argv. The restore token NEVER appears here (nor in env
+    values that get logged): it travels only inside the helper via the
+    PORTAL_TOKEN_FILE path and its own 0600 file."""
+    return [interpreter, str(helper_path)]
+
+
+def read_portal_frame(stream):
+    """One framed portal frame -> (rgb, w, h).
+
+    Wire format (helper writes, analyzer reads): one JSON header line
+    {'w':int,'h':int,'format':'RGB'} + '\n', then exactly w*h*3 bytes.
+    EOF/truncation/bad header are GrabError (invalid frame). The header
+    read is bounded (PORTAL_HEADER_LIMIT) and dimensions are sanity
+    checked BEFORE any raster byte is read (1..1920 x 1..1080, so
+    w*h*3 <= 1920*1080*3 by construction); violations raise
+    _StreamDesyncError so the grabber terminates the helper instead of
+    trying to resync a lost stream.
+    """
+    header = stream.readline(PORTAL_HEADER_LIMIT + 1)
+    if not header:
+        raise GrabError("portal helper EOF (no frame header)")
+    if len(header) > PORTAL_HEADER_LIMIT:
+        raise _StreamDesyncError("portal frame header overflow (stream desync)")
+    try:
+        meta = json.loads(_decode(header).strip())
+    except ValueError:
+        raise GrabError("invalid portal frame header") from None
+    if not isinstance(meta, dict) or meta.get("format") != "RGB":
+        raise GrabError("invalid portal frame header")
+    w, h = _as_int(meta.get("w")), _as_int(meta.get("h"))
+    if not (1 <= w <= PORTAL_MAX_WIDTH and 1 <= h <= PORTAL_MAX_HEIGHT):
+        raise _StreamDesyncError(
+            f"invalid portal frame size {w}x{h} (stream desync)")
+    data = read_exact(stream, w * h * 3)
+    if len(data) < w * h * 3:
+        raise GrabError("truncated portal frame")
+    return data, w, h
+
+
+class PortalGrabber:
+    """Live portal helper child: framed RGB frames on its stdout.
+
+    The helper is launched with PORTAL_TOKEN_FILE in its environment
+    (the token file path only — never the token itself). A helper that
+    exits (fatal error line on its stderr, exit 3) surfaces here as an
+    invalid frame; close() terminates the child.
+
+    stderr is drained continuously by a daemon thread into a bounded
+    deque (last ~50 lines): a chatty helper can never deadlock on a
+    full stderr pipe, and the fatal detail is there when it dies. The
+    thread is a daemon, so it always ends with this process.
+    """
+
+    def __init__(self, interpreter, helper_path, token_file=None, popen=None):
+        env = dict(os.environ)
+        if token_file:
+            env["PORTAL_TOKEN_FILE"] = str(token_file)
+        try:
+            self._proc = (popen or subprocess.Popen)(
+                portal_helper_command(interpreter, helper_path),
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                stdin=subprocess.DEVNULL, env=env)
+        except OSError as error:
+            raise GrabError(f"portal helper spawn failed: {error}") from None
+        self._stderr_lines = collections.deque(maxlen=50)
+        self._stderr_thread = threading.Thread(
+            target=self._drain_stderr, name="portal-helper-stderr", daemon=True)
+        self._stderr_thread.start()
+
+    def _drain_stderr(self) -> None:
+        try:
+            while True:
+                raw = self._proc.stderr.readline()
+                if not raw:
+                    return
+                text = raw.decode("utf-8", "replace").strip()
+                if text:
+                    self._stderr_lines.append(text)
+        except (OSError, ValueError):
+            return
+
+    def _stderr_detail(self) -> str:
+        for line in reversed(list(self._stderr_lines)):
+            try:
+                detail = json.loads(line).get("error", "")
+            except (ValueError, AttributeError):
+                continue
+            if detail:
+                return detail
+        return self._stderr_lines[-1] if self._stderr_lines else ""
+
+    def grab(self, monitor: str = ""):
+        try:
+            return read_portal_frame(self._proc.stdout)
+        except _StreamDesyncError:
+            # Framing lost: terminate the helper (no respawn here);
+            # subsequent grabs keep failing until the analyzer restarts.
+            _terminate(self._proc)
+            raise
+        except GrabError as error:
+            code = self._proc.poll()
+            if code is not None:
+                self._stderr_thread.join(timeout=1)
+                detail = self._stderr_detail()
+                raise GrabError(
+                    f"portal helper exited {code}: {detail or error}") from None
+            raise
+
+    def close(self) -> None:
+        _terminate(self._proc)
+        thread = getattr(self, "_stderr_thread", None)
+        if thread is not None:
+            thread.join(timeout=1)
+        if self._proc is not None:
+            for pipe in (self._proc.stdout, self._proc.stderr):
+                try:
+                    if pipe is not None:
+                        pipe.close()
+                except Exception:
+                    pass
+        self._proc = None
+
+
+# --------------------------------------------------------------------------
 # Session discovery (§3.1) — pure and injectable for tests
 # --------------------------------------------------------------------------
 
@@ -749,14 +1341,17 @@ def detect_session(env=None, path_exists=None) -> str:
     return "none"
 
 
-def resolve_backend(requested: str, session: str, grim_available: bool) -> str:
-    """Map --backend + detected session to 'grim' | 'x11' (GrabError if not).
+def resolve_backend(requested: str, session: str, grim_available: bool,
+                    portal_available: bool = False) -> str:
+    """Map --backend + detected session to a backend (GrabError if not).
 
-    Explicit backends never cascade silently: asking for `grim` outside
-    a Wayland session (or `x11` outside an X11 session) is a clear error,
-    not a surprise fallback. Auto order here: wlroots `grim`, then X11;
-    generic Wayland without grim names the deferred portal backend
-    instead of pretending X11 would capture the Wayland desktop.
+    Returns 'grim' | 'x11' | 'portal'. Explicit backends never cascade
+    silently: asking for `grim` outside a Wayland/wlroots session (or
+    `x11` outside an X11 session, or `portal` without a usable system
+    python) is a clear error, not a surprise fallback. Auto order
+    (§3.1): on Wayland, wlroots `grim` then the portal ScreenCast
+    helper; on X11, `x11` (which internally prefers ffmpeg x11grab and
+    falls back to the ctypes grabber — same backend, declared order).
     """
     if requested == "grim":
         if session != "wayland":
@@ -766,6 +1361,16 @@ def resolve_backend(requested: str, session: str, grim_available: bool) -> str:
         if not grim_available:
             raise GrabError("grim requested but grim is not on PATH")
         return "grim"
+    if requested == "portal":
+        if session != "wayland":
+            raise GrabError(
+                "portal requested but no Wayland session detected "
+                f"(session={session}); the ScreenCast portal needs Wayland")
+        if not portal_available:
+            raise GrabError(
+                "portal helper unavailable: no python with "
+                "PyGObject/GStreamer pipewiresrc found")
+        return "portal"
     if requested == "x11":
         if session != "x11":
             raise GrabError(
@@ -776,10 +1381,13 @@ def resolve_backend(requested: str, session: str, grim_available: bool) -> str:
     # auto
     if session == "wayland" and grim_available:
         return "grim"
+    if session == "wayland" and portal_available:
+        return "portal"
     if session == "wayland":
         raise GrabError(
-            "portal backend not implemented yet (S4a-2): install grim for "
-            "the wlroots capture route, or run inside an X11 session")
+            "no usable Wayland backend: grim not found and portal helper "
+            "unavailable (no python with PyGObject/GStreamer pipewiresrc "
+            "found); install grim (wlroots) or PyGObject/GStreamer")
     if session == "x11":
         return "x11"
     raise GrabError("no graphical session found (in-session required)")
@@ -798,9 +1406,10 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description="Grab the screen (grim/X11) and write visual-signal.json "
                     "for the Director. Local only; no network.")
-    parser.add_argument("--backend", choices=("auto", "grim", "x11"),
+    parser.add_argument("--backend", choices=("auto", "grim", "x11", "portal"),
                         default="auto",
-                        help="capture backend (default: auto)")
+                        help="capture backend (default: auto; x11 prefers "
+                             "ffmpeg x11grab, falls back to ctypes)")
     parser.add_argument("--monitor", default="",
                         help="monitor name (default: backend primary)")
     parser.add_argument("--fps", type=int, default=2,
@@ -816,13 +1425,38 @@ def parse_args(argv=None):
     return args
 
 
+def _portal_token_file():
+    """Analyzer-side token file path handed to the helper via env.
+
+    Only the PATH travels in the environment; the token itself lives
+    exclusively in this 0600 file, written/read by the helper.
+    """
+    configured = os.environ.get("PORTAL_TOKEN_FILE")
+    if configured:
+        return Path(configured)
+    try:
+        return runtime_dir() / "portal-token.json"
+    except Exception:
+        return Path("/tmp") / "wiz-ambilight" / "portal-token.json"
+
+
 def run(args) -> int:
     session = detect_session()
+    grim_available = shutil.which("grim") is not None
+    # Lazy portal probe: gi/Gst interpreter probing costs up to 3
+    # subprocesses x 5 s, so it runs only when portal can actually be
+    # selected (explicit portal, or auto on Wayland without grim).
+    # The grim route never probes.
+    portal_interpreter = None
+    if args.backend == "portal" or (
+            args.backend == "auto" and session == "wayland"
+            and not grim_available):
+        portal_interpreter = find_portal_interpreter()
     try:
-        backend = resolve_backend(args.backend, session,
-                                  shutil.which("grim") is not None)
+        backend = resolve_backend(args.backend, session, grim_available,
+                                  portal_available=portal_interpreter is not None)
     except GrabError as error:
-        label = args.backend if args.backend in ("grim", "x11") else (
+        label = args.backend if args.backend in ("grim", "x11", "portal") else (
             "grim" if session == "wayland" else "x11")
         payload = make_payload(0, label, args.monitor, False,
                                error=_short_error(error))
@@ -834,19 +1468,44 @@ def run(args) -> int:
         print(f"screen-analyzer: {_short_error(error)}", file=sys.stderr)
         return 2
 
-    grabber = None
-    if backend == "x11":
+    def startup_failure(error, label):
+        payload = make_payload(0, label, args.monitor, False,
+                               error=_short_error(error))
         try:
-            grabber = X11Grabber()
+            write_payload(args.out_path, payload)
+        except OSError:
+            pass
+        print(f"screen-analyzer: {_short_error(error)}", file=sys.stderr)
+        return 2
+
+    payload_backend = backend
+    grabber = None
+    ffmpeg_grabber = None
+    portal_grabber = None
+    if backend == "portal":
+        helper_path = Path(__file__).resolve().parent / PORTAL_HELPER_NAME
+        try:
+            portal_grabber = PortalGrabber(portal_interpreter, helper_path,
+                                           _portal_token_file())
         except GrabError as error:
-            payload = make_payload(0, backend, args.monitor, False,
-                                   error=_short_error(error))
+            return startup_failure(error, backend)
+    if backend == "x11":
+        if ffmpeg_x11grab_available():
+            # ffmpeg x11grab is the preferred X11 path (§3.1); ctypes is
+            # the in-backend fallback if the child cannot start.
             try:
-                write_payload(args.out_path, payload)
-            except OSError:
-                pass
-            print(f"screen-analyzer: {_short_error(error)}", file=sys.stderr)
-            return 2
+                ffmpeg_grabber = FfmpegX11Grabber(args.monitor, args.fps)
+                payload_backend = "ffmpeg-x11grab"
+            except (GrabError, OSError, TypeError) as error:
+                print(f"screen-analyzer: ffmpeg x11grab unavailable "
+                      f"({_short_error(error)}); using ctypes X11",
+                      file=sys.stderr)
+                ffmpeg_grabber = None
+        if ffmpeg_grabber is None:
+            try:
+                grabber = X11Grabber()
+            except GrabError as error:
+                return startup_failure(error, backend)
 
     seq = 0
     interval = 1.0 / args.fps
@@ -855,17 +1514,23 @@ def run(args) -> int:
         while True:
             try:
                 if backend == "grim":
-                    rgb, w, h = grab_grim(args.monitor)
+                    effective = args.monitor or primary_or_first_name(
+                        wlroots_monitors())
+                    rgb, w, h = grab_grim(effective)
+                elif backend == "portal":
+                    rgb, w, h = portal_grabber.grab()
+                elif payload_backend == "ffmpeg-x11grab":
+                    rgb, w, h = ffmpeg_grabber.grab()
                 else:
                     rgb, w, h = grabber.grab(args.monitor)
                 zones, stats, w, h = frame_to_payload(rgb, w, h)
-                payload = make_payload(seq, backend, args.monitor, True,
+                payload = make_payload(seq, payload_backend, args.monitor, True,
                                        w=w, h=h, zones=zones, grid_stats=stats)
             # TypeError included as a safety net: ctypes.ArgumentError
             # inherits from it, so any ctypes misuse degrades to an
             # invalid frame instead of killing the sidecar.
             except (GrabError, ValueError, OSError, TypeError) as error:
-                payload = make_payload(seq, backend, args.monitor, False,
+                payload = make_payload(seq, payload_backend, args.monitor, False,
                                        error=_short_error(error))
             try:
                 write_payload(args.out_path, payload)
@@ -886,8 +1551,12 @@ def run(args) -> int:
     except KeyboardInterrupt:
         return 0
     finally:
-        if grabber is not None:
-            grabber.close()
+        for source in (grabber, ffmpeg_grabber, portal_grabber):
+            if source is not None:
+                try:
+                    source.close()
+                except Exception:
+                    pass
 
 
 def main(argv=None) -> int:
