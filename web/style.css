@@ -1718,7 +1718,7 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
   }
   .spine-foot .quit { width: auto; margin-top: 0; margin-left: auto; }
   .transport-bands { display: none; }
-  :root { --orb: 96px; --orb-reserve: 112px; }
+  :root { --orb: 96px; --orb-reserve: 134px; }
   .workspace, .center { height: 100%; }
   .view { overflow-y: auto; }
   .now-field-grid { grid-template-columns: minmax(0, 1fr); }
@@ -1749,7 +1749,10 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
   .dev-tools .check { display: none; }
   .map-main { overflow: hidden; }
   .mixer { margin-top: 0; border-left: 0; border-right: 0; }
-  .mixer-scroll { padding: var(--space-2); }
+  .mixer-scroll { padding: var(--space-2) calc(var(--space-2) + var(--orb-reserve)) var(--orb-reserve) var(--space-2); }
+  .mixer-master-body { flex-wrap: wrap; }
+  .mixer-master-body .mixer-range { flex-basis: 100%; }
+  .mixer-master-side { flex-direction: row; flex-basis: 100%; justify-content: space-between; align-items: center; }
   .spec { height: 110px; }
   .bulb-row { flex-wrap: wrap; }
   .bulb-id { flex-basis: 100%; }
@@ -2481,8 +2484,13 @@ button.scene-cell.name:hover { color: var(--amber); }
      here do the narrow single-column layouts actually win the cascade. */
   .source-device .source-body { grid-template-columns: minmax(0, 1fr); }
   .src-pair { grid-template-columns: minmax(0, 1fr); }
-  .source-device .src-row { row-gap: 4px; }
-  .source-device .src-row .label { font-size: 10px; }
+  .source-device .src-row { row-gap: 6px; }
+  .source-device .src-row .label { font-size: 10px; line-height: 1.35; }
+  /* T6 micro: at 390 the 7px/1 value line sat flush against the next
+     row's label. Values get a legible size/leading and wrap (no title
+     exists to rescue truncated text), rows get breathing room. */
+  .source-device .src-row .value { font-size: 11px; line-height: 1.35; white-space: normal; overflow: visible; text-overflow: clip; }
+  .source-device .src-col { gap: 8px; }
   .src-row select, .src-row input[type="text"] { height: 28px; }
   .gb-grid { grid-template-columns: minmax(0, 1fr); }
   .shp-knob { grid-template-columns: 56px minmax(0, 1fr) 56px; }

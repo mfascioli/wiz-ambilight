@@ -20,8 +20,8 @@ hand and can start or stop the sync.
 - Linux and macOS are the supported targets. Windows is beta (see the
   README): the core flows are implemented and tested, with a real-mpv
   end-to-end run still pending, so do not document it as fully supported yet.
-- `VERSION` in `mpv_ambilight.py` is the single version string: the panel
-  footer, `--version` and the README banner chip all follow it.
+- `VERSION` in `mpv_ambilight.py` is the single version string: the spine-foot
+  version readout, `--version` and the README banner chip all follow it.
 
 ## Language
 
@@ -75,42 +75,61 @@ third-party assets.
   its own sources; never use a shell string or interpolate a path into a
   command; reject paths that start with `-`; only act on bulbs the panel knows;
   range-check every value; write config `0600` inside a `0700` directory.
-- **Design tokens.** Amber `#FCBE11` (values), teal `#2DD4BF` (live signal
-  path), focus `#64D2FF`. Surfaces are frost fills over the `#08080A` page
+- **Design tokens (Stage system, T1–T5).** Amber `#FCBE11` (values, the
+  selected spine entry and scope segment fills, the orb, the lit perimeter),
+  teal `#2DD4BF` (live signal path), focus `#64D2FF`. Surfaces are frost fills
+  over the `#08080A` page
   (`--panel` rgba(255,255,255,.065), `--panel-2` .10, `--well` .08; no
   backdrop blur in production); `--line` is decorative hairlines between
   panels, while `--line-2` (rgba(255,255,255,.44)) is the border of
   interactive controls and stays ≥3:1 against the surfaces it delimits.
-  Radii are graded: cards `24px`, the Now hero field `32px`, nested tiles
-  `16px`, panels `12px`, pills and the segmented tabs `999px`; spacing uses
-  the 8pt token scale (`--space-1`…`--space-4`). The single subtle amber
-  glow lives in the Now hero field — the chrome stays plain graphite — and
+  Radii are graded from the Apple mockup and tokenized: cards `24px`, the
+  Now hero field `32px`, nested tiles `16px`, panels `12px`, pills and the
+  transport orb `999px`; `--orb`/`--orb-reserve` size the orb and the
+  anti-overlap reserve every view scroller carries; spacing uses
+  the 8pt token scale (`--space-1`…`--space-4`). The single amber glow lives
+  in the Now scene field — the chrome stays plain graphite, the lit
+  perimeter is a static inset border with no animated blur — and
   every word over a gradient sits on a dark scrim. Type is Inter Variable (100–900)
   served from `web/fonts/` under the SIL OFL; the panel no longer ships
   Merriweather. The current contract is `docs/design.md` and
-  `tests/test_design.py`, and the shipped tab shell in them wins over
+  `tests/test_design.py`, and the shipped spine shell in them wins over
   every mockup under `docs/mockups/` (all historical). If a restyle
   breaks the contract, the restyle is wrong.
-- **Panel ergonomics.** The shell is a pill transport bar (brand, sync
-  state, ghost stop/start, media name, the `Now | Rooms | Scenes | Mixer |
-  Devices` segmented tablist, chips and Quit — the only primary **Play**
-  lives in the Now remote), five full-screen tab views
-  and a global status bar at `100dvh`. The page itself never scrolls at
+- **Panel ergonomics.** The shell is a fixed left spine (`232px`): brand,
+  the `Now | Rooms | Scenes | Studio | Mixer` contents index as a real
+  tablist whose entries carry live previews from the snapshot (state word,
+  online count with bulb dots, holds, EQ scope word, master %), and at its
+  foot the quiet facts (sync state, media, CPU/RAM/UDP/reachability, chips,
+  Activity, Log, Quit). One fixed amber orb at the bottom-right is the only
+  primary transport toggle in every view — **Play sync** while stopped,
+  **Stop sync** while running (`aria-pressed` follows, same start/stop
+  endpoints; the old `stopBtn` is retired) — and a static amber perimeter
+  lights while sync runs. Every view's scroller reserves the orb footprint
+  (`--orb-reserve` padding) so no control sits under it; the only primary **Play**
+  lives in the Now remote as a ghost mirror that only focuses the orb),
+  five full-screen tab views at `100dvh` and no topbar or status footer.
+  The page itself never scrolls at
   any width: each view scrolls internally (Now's field column, the Rooms
-  browser/stage, the Scenes horizons and board, the Devices waterfall
+  browser/stage/bench, the Scenes posters and board, the Devices waterfall
   centre, the Mixer shelves), the shell fills a 1920×1080 viewport with no centred cap, and
   only the active view is visible — switching tabs never re-mounts a
-  panel. There is no drawer: narrow navigation is the **Rooms** tab
-  itself. Every control is reachable and operable by keyboard:
-  switches are buttons, both tablists follow the tablist pattern, dialogs
+  panel. There is no drawer: at ≤1180px the spine collapses to a horizontal
+  index on top (previews compact, hidden at ≤720px) and narrow navigation is
+  the spine index itself. Every control is reachable and operable by keyboard:
+  switches are buttons, both tablists (spine and browser) follow the tablist
+  pattern, dialogs
   trap focus and restore it (falling back to the active shell tab), and
   open modals inert the app siblings outside `.app` too. The browser has
-  **Lights**, **Groups** and **Devices** tabs behind one search field. Direct
-  control lives in the track popover: the **TARGET** select widens it from the
-  selected bulb to a group or all bulbs for colour, power, white temperature,
-  WiZ scenes and sync inclusion, and the sync row holds **All** / **None**. It
-  opens from the `⋯` button in the browser, a Rooms plan tile or bench, the
-  Session board or a hardware row, and closing it returns focus to its
+  **Lights**, **Groups** and **Devices** tabs behind one search field. The
+  Rooms bench absorbs the selected bulb's single-target fields (colour
+  hold and picker, white temperature, WiZ scenes, zone, sync inclusion,
+  Identify, two-step Forget) with their popover setters; the track popover
+  survives only as the residual broad-target surface — its **TARGET**
+  select (bulb/group/all) for colour, power, white temperature and WiZ
+  scenes to a whole group or every bulb, plus direct dimming — opened from
+  the bench's **Open track controls** button (and the browser's conserved
+  `⋯` door), and closing it returns focus to its
   opener (except on an outside click, which leaves focus where it landed).
   Zones are explained by the preview on each bulb row, never only with the raw
   name; do not add a separate Zone map column. Each bulb row also has identify,
@@ -124,15 +143,18 @@ third-party assets.
   carrying the hidden five-second crazy trigger (three taps in three
   seconds, suppressed under `prefers-reduced-motion`); do not document the
   gesture in copy aimed at users.
-- **Panel layout.** The **Scenes** tab stacks one full-width horizon per
-  scene (its gradient over a dark scrim; **Play everywhere**, **Stop** and
-  **Delete scene**) over the canonical **Session** board, which stays the
-  granular surface below.
+- **Panel layout.** The **Scenes** tab opens with a sentence title derived
+  from the real holds, then one gradient poster per scene in a flowing grid
+  (its colours over a dark scrim; **Play everywhere**, **Stop this scene**
+  and **Delete scene** always visible) over the canonical **Session** board,
+  which stays the granular surface below in the same continuous scroller.
   The **Devices** tab holds the fixed **00 Source → 01 EQ → 02 Dynamics →
   03 Mapper → 04 Group bus → 05 Color Shaper** chain as a waterfall: six
   full-width terraces in signal order separated by flow arrows, under a
-  sticky `00–05` chapter index of jump pills (`Alt+0`–`Alt+5`, wheel) that
-  carries `aria-current` for the visible terrace. There is exactly one instance of each module: do not clone
+  sentence title and a sticky `00–05` path-jump chain of large numbered
+  nodes (`Alt+0`–`Alt+5`, wheel) that
+  carries `aria-current` for the visible terrace — the old rail's jump
+  equivalent, with no lateral rail. There is exactly one instance of each module: do not clone
   EQ, Dynamics or Mapper per track or per group. The Devices centre scrolls
   vertically; terraces flow at natural height full-width at every width —
   there is no minimum-width row and no horizontal scroll of the chain. **00 Source** keeps
@@ -140,28 +162,36 @@ third-party assets.
   Lux**, **Color mode**, **White LEDs**, capture/fade preset, style,
   **Brightness**, **Vibrance**, **Dry Run** and the attach **Install Lua**
   action; layout, reaction profile/target, manual sampling and the Auto Lux
-  target live in its **Setup** dialog. **01 EQ** and **02 Dynamics** are
+  target live in its **Setup** dialog — the mode/reaction selects themselves
+  live only in the Now remote. **01 EQ** and **02 Dynamics** are
   audio-only: they keep their power/bypass switch, dim and tag **AUDIO ONLY**
   in Video mode, and never run for a video reaction. **03 Mapper** is a read-only
   grid (bands → bulbs) with a static power lamp and a **READ ONLY** tag. **04
   Group bus** carries the selected group's trim, tint, mute/solo and member
   levels; **05 Color Shaper** carries the selected track's Hue, Saturation,
   Level and Hold, with Follow/Hold, Capture/Release and the saved palette, as
-  the last stage before the lamp. **Activity** is a drawer from the status bar,
+  the last stage before the lamp. **Activity** is a drawer from the spine foot,
   not a panel in the workspace, and opens the session log. In the **Mixer**
-  view the shelves stack in one scroller — analyser shelf on top, one shelf
-  per group (bus trim vf in the header, bulb faders inside, strips keeping
-  a `104px` floor with horizontal scroll inside the shelf), then the master
+  view the shelves stack in one scroller under a sentence title — analyser
+  shelf on top, one shelf
+  per group (native trim range in the header, horizontal bulb rows with
+  native fat ranges inside), then the master
   on its own elevated shelf — and the panel head carries a display-only
-  master/holds summary. The mixer's read-only **Input analyser**
+  master/holds summary. The vertical vf faders are retired: every Mixer
+  fader is a native horizontal range reusing the `vfSet` quantize/commit
+  path (260 ms debounce, immediate commit on pointer release, Shift+arrows
+  coarse step, dblclick reset). The mixer's read-only **Input analyser**
   mirrors the same `state.meter` bands the Mapper uses and adds RMS, peak,
   crest, capture fps and resolution; it is a view, never a second analysis
   pass. Teal marks the live signal path and amber stays the value colour.
   **01 EQ** is the parametric device: band count (2–16), active-band detection, a
   response canvas with draggable numbered nodes, one fader per band, the
   selected band's shape, slope, frequency, Q, gain and lamp in a compact readout
-  under the header, and a global rail with **Adapt Q**, **Solo**, **Scale** and
-  **A/B** memory. A/B stores the band plan, scale and adaptive flag in local
+  under the header, and **Adapt Q**, **Solo**, **Scale** and
+  **A/B** memory flowing under the full-width graph (no side rails). The EQ
+  scope is the full-width DAW bar at the terrace top (GLOBAL/GROUP through
+  `setEqScope`, consequence phrase beneath); the old header segmented pill
+  is retired. A/B stores the band plan, scale and adaptive flag in local
   storage and recalls it; it never sends audio-console settings. Drag a node to
   move frequency and gain (every shape has both; on a cut or notch the gain is
   a detection trim), wheel or Alt-drag for Q, Shift for fine, double-click
@@ -205,9 +235,10 @@ third-party assets.
   `lights.json`; changing them never restarts the sync. The running Group Bus
   uses `mix.json → groups[name].gain` and multiplies the track output; when no
   Mix Bus exists, direct-control UI falls back to `group_dims`. Group mute/solo
-  and bulb mute gate every direct-control send. Power is available in the track popover's
-  target row, the mixer strip and the browser row; the track popover also
-  reports the selected bulb's state, and that is where metered watts go too
+  and bulb mute gate every direct-control send. Power is available as the
+  bench switch, in the residual popover's target row, the mixer rows and
+  the browser row; selected-bulb state and metered watts appear in the bench
+  meta rows (and the popover stats)
   (`pc` from `getPilot`, then `getPower` on older metering firmware, following
   cB-Sigma/wiz). Bulbs without metering show `On` with no number; never invent a
   draw or claim a reading for a model that did not answer.
@@ -452,10 +483,10 @@ Before calling a change done:
 | --- | --- |
 | `mpv_ambilight.py` | CLI, discovery, style/layout/reaction resolution, fade loop, UDP sender, `--discover`, `--set`, `--attach`, `--install-script` |
 | `webui.py` | panel server, session control, bulb control, scenes, clips, mix bus, config, file picker |
-| `web/index.html` `web/style.css` `web/app.js` | panel UI (Now living field, Rooms plan+browser+bench, Scenes horizons+board, Devices waterfall, Mixer shelves), no build step |
+| `web/index.html` `web/style.css` `web/app.js` | panel UI (Now living field, Rooms plan+browser+bench, Scenes posters+board, Devices waterfall, Mixer shelves with native rows), no build step |
 | `web/fonts/` | Inter Variable + SIL OFL licence, served to the panel |
 | `lua/wiz_ambilight.lua` | runs inside mpv, samples the frame, manages the optional audio analyser and writes the state file, including mpv's pid |
-| `tests/test_design.py` | pins the design tokens, the pill-transport/tab-views/status shell, both tablists, Session clips, the six-module Devices view and navigation, CSP-safe markup, responsive rules, computed contrast ratios and the activity chart |
+| `tests/test_design.py` | pins the design tokens, the spine/orb shell, both tablists, Session clips, the six-module Devices view and navigation, CSP-safe markup, responsive rules, computed contrast ratios and the activity chart |
 | `tests/test_mix.py` | pins the `mix.json` v2 schema, migration, clip/hold invariants and decode rules |
 | `tests/test_security.py` | pins loopback, process and architecture-doc invariants |
 | `tests/test_mpv_ambilight.py` | CLI, parsing, colors, discovery helpers |

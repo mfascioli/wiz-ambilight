@@ -2,8 +2,10 @@
 
 > Historical disposition note: the zone mapping below describes the
 > pre-redesign panel this project started from. The shipped layout is the
-> Apple-style tab shell defined in [`docs/design.md`](../design.md) (pill
-> transport, five tab views, global status bar); where the mapping here
+> Stage synthesis defined in [`docs/design.md`](../design.md) (left spine
+> with live previews, single transport orb, five views; Studio as a
+> signal-order waterfall under path-jump nodes, Mixer as horizontal
+> native-range shelves); where the mapping here
 > disagrees with that contract, `design.md` wins. The Live notes themselves
 > are unchanged.
 

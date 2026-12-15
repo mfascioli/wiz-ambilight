@@ -1,12 +1,14 @@
 # Panel design
 
-The local panel pairs an Apple-style tab shell with the DAW device
+The local panel pairs an Apple-style shell with the DAW device
 grammar inside it: graphite layered surfaces, amber for values, teal for
 the live signal path, and graded radii — cards `24px`, panels `12px`,
-pills and the segmented tab bar `999px`, with subtle shadows on cards
-only. The top bar carries brand, sync state, transport, the
-`Now | Rooms | Scenes | Mixer | Devices` tabs and the
-demo/version/quit cluster; each view fills the screen, and the
+pills and the transport orb `999px`, with subtle shadows on cards
+only. A fixed left spine carries the brand, the
+`Now | Rooms | Scenes | Studio | Mixer` contents index with live previews,
+and the sync facts at its foot; one fixed orb is the only primary
+transport toggle in every view, and a static amber perimeter lights while
+sync runs. Each view fills the screen, and the
 device grammar — browser, session board, device rack and mixer —
 lives inside its tab so the whole sync reads as one instrument. This
 file records that language and the
@@ -35,14 +37,14 @@ the shipped shell, this file wins.
 | App | `#08080A` | the outer frame |
 | Panel | `rgba(255,255,255,.065)` / `.10` | frost fills over the page (no backdrop blur in production) |
 | Well | `rgba(255,255,255,.08)` | canvas wells, inputs, the browser list |
-| Radius | `24px` cards · `32px` hero field · `16px` nested tiles · `12px` panels · `999px` pills/segmented | graded radii from the Apple mockup; hero `32px` |
+| Radius | `24px` cards · `32px` hero field · `16px` nested tiles · `12px` panels · `999px` pills/orb | graded radii from the Apple mockup; hero `32px` |
 | Glow | one subtle amber radial, inside the Now hero field only | chrome stays plain graphite `#08080A`; colour lives in the scene field, never as chrome decoration |
 | Focus | `#64D2FF`, 3px | focus ring; double ring (dark + light) over the hero gradient |
 
 Type is **Inter Variable** (100–900, served from `web/fonts/` under the SIL
 OFL), so the panel needs no network and no installed fonts. Body copy and
-shell labels use the Inter/system sans stack at 12px and up — the segmented
-tabs read at 13px semibold — with tabular numbers (`tnum`) wherever a value
+shell labels use the Inter/system sans stack at 12px and up — the spine
+view names read at 24px bold over 12px live previews — with tabular numbers (`tnum`) wherever a value
 changes; device-internal micro-data stays compact on the mono stack
 (`--mono`). Shell labels are tracked uppercase (`letter-spacing: .08em`,
 `text-transform: uppercase`).
@@ -54,8 +56,8 @@ the strict CSP (`style-src 'self'`, no `unsafe-inline`) still holds.
 ## Reading order
 
 The signal path is fixed and numbered on the devices: **00 Source → 01 EQ → 02
-Dynamics → 03 Mapper → 04 Group bus → 05 Color Shaper**. The top bar sits
-above everything (`mpv → Lua → Python → WiZ`); the browser drives the
+Dynamics → 03 Mapper → 04 Group bus → 05 Color Shaper**. The spine sits
+at the left (`mpv → Lua → Python → WiZ` in its foot state); the browser drives the
 session board, and the mixer closes the loop back to the bulbs. The views
 answer one question each: what is happening now (Now: live state, rooms,
 scenes, look, device and mixer summaries as doors to their tabs), what is
@@ -91,15 +93,15 @@ scroll on desktop:
   below). **Rooms** holds the browser beside the plan: group territories
   with bulb tiles flowing inside them, group cards under the plan and
   the selected bulb's bench below them (see **Rooms** below). **Scenes** the
-  horizons over the session board, **Devices** the studio waterfall — a
-  sticky `00–05` chapter index over six full-width terraces in signal order
+  posters over the session board, **Devices** the studio waterfall — a
+  sentence title and sticky `00–05` path-jump nodes over six full-width terraces in signal order
   (**00 Source → 01 EQ → 02 Dynamics → 03 Mapper → 04 Group bus → 05 Color
   shaper**) — and **Mixer** the shelves, input analyser and master shelf.
 
 The six terraces stack full-width inside the Devices scroller at every
 width — no minimum-width row, no horizontal scroll of the chain; only their
-inner grids collapse (EQ columns, Dynamics transfer over knobs, Source and
-Group grids). The mode and reaction selects live only in the Now remote;
+inner grids collapse (the EQ graph/knobs/globals stack, Dynamics transfer
+over knobs, Source and Group grids). The mode and reaction selects live only in the Now remote;
 **00 Source** only shows their tags and edits file, style, strength,
 brightness and vibrance, because navigation lives in the spine instead.
 
@@ -475,15 +477,20 @@ a row or re-rendering the EQ therefore never drops focus to `body`.
 - The desktop layout is the screenshot and the test contract. It fills a
   **1920×1080** screen edge to edge (no centred cap), the app uses `100dvh`,
   and the page itself never scrolls (`body` overflow hidden). Zones with
-  long content — the Now field, the Rooms stage, the Scenes horizons and
+  long content — the Now field, the Rooms stage, the Scenes posters and
   board, the Devices waterfall centre and the Mixer shelves — keep their
-  own internal scroll. Measured clean (no page scroll, no horizontal page
-  overflow, no clipped control outside those scrollers) at 1920×1080,
-  1600×900, 1440×1000, 1180×900, 900×900 and 390×844 across all five views.
+  own internal scroll. Measured clean at the T6 closeout (no page scroll,
+  no horizontal page overflow, no clipped control outside those scrollers,
+  orb and sampled controls hit-testable at centre in every view, Rooms
+  tiles at zero overlap) at 1920×1080, 1600×900, 1440×1000, 1180×900,
+  900×900 and 390×844 across all five views — 30 combinations.
 - The spine is `232px` wide at desktop widths and its entries are 58px
-  rows; the transport orb is `118px` (96px at ≤1180px) fixed bottom-right,
-  with every view reserving its footprint (`--orb-reserve` padding), so no
-  control ever sits under it. Below `1000px` of viewport height only the
+  rows; the transport orb is `118px` (96px at ≤1180px) fixed bottom-right
+  at 36px/32px offsets, with every view reserving its footprint
+  (`--orb-reserve`: 134px at desktop and kept at 134px at ≤1180px so the
+  smaller orb plus its offsets stays fully reserved — measured by centre
+  hit-tests in all five views at 1180/900/390), so no control sits under
+  it. Below `1000px` of viewport height only the
   Now hero compacts; the flexible view column gives up the pixels, so a
   view never loses its content to a shorter neighbour.
 - At **≤1320px** the Dynamics and Mapper header subtitles hide and the
@@ -495,13 +502,16 @@ a row or re-rendering the EQ therefore never drops focus to `body`.
   page still never scrolls, and each view scrolls internally. There is no
   drawer: narrow navigation is the spine index itself, and the legacy
   drawer state machine never engages.
-- At **≤720px** the studio terraces keep stacking full-width in signal
-  order; only their inner grids collapse to one column (EQ knobs/graph/
-  globals keep their three columns at reduced widths, Dynamics transfer
-  over knobs, Source and Group grids single-column). Mixer strips keep
-  their in-view floors and scroll horizontally in their list; the Rooms
+- At **≤720px** the spine previews hide (measured `display: none` at 390px;
+  compact at ≤1180px). The studio terraces keep stacking full-width in signal
+  order; their inner grids collapse to one column (the EQ graph/knobs/globals
+  stack in that order — canvas measured 219px tall at 390px — Dynamics
+  transfer over knobs, Source and Group grids single-column). Mixer bulb
+  rows wrap name/zone onto their own line with the range full-width below,
+  and the master range takes its own full-width row over value/RESET (the
+  scroller keeps the full orb reserve at this width); the Rooms
   plan zones stack to one column and the bench under the plan stacks its
-  three columns.
+  columns.
 - `prefers-reduced-motion: reduce` collapses animation and transition
   durations; the panel has no decorative motion of its own.
 
@@ -536,7 +546,7 @@ the input level.
 ## Contract
 
 [`tests/test_design.py`](../tests/test_design.py) pins the tokens, the
-topbar/tab-views/status shell, both tablists (shell and browser) with
+spine/orb shell, both tablists (spine and browser) with
 their keyboard focus and tab semantics, the Groups workflow, the
 EQ → Dynamics → Mapper → Group bus → Color Shaper order and its navigation,
 the mapper read-only rule, the CSP-safe markup, the

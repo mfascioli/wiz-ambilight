@@ -4165,6 +4165,12 @@ class ResponsiveTests(unittest.TestCase):
         self.assertIn(".gb-grid { grid-template-columns: minmax(0, 1fr); }", block)
         self.assertIn(".bulb-row { flex-wrap: wrap; }", block)
         self.assertIn(".bulb-row .mixer-range { order: 5; flex-basis: 100%; }", block)
+        # T6 matrix fix: the <=720 Mixer scroller keeps the full orb
+        # reserve (its old padding shorthand dropped it, stranding RESET
+        # under the orb at 390px), and the master range stacks full-width.
+        self.assertIn(".mixer-scroll { padding: var(--space-2) calc(var(--space-2) + var(--orb-reserve)) var(--orb-reserve) var(--space-2); }", block)
+        self.assertIn(".mixer-master-body { flex-wrap: wrap; }", block)
+        self.assertIn(":root { --orb: 96px; --orb-reserve: 134px; }", CSS)
         self.assertNotIn(".inspector { display: block; }", block)
 
 
