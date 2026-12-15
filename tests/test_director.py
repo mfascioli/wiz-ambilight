@@ -707,6 +707,27 @@ class ActiveTimeTests(unittest.TestCase):
 
 
 class PerformanceTests(unittest.TestCase):
+    def test_builders_plus_step_mean_under_1ms(self):
+        """Scope (S3.2): visual_from_zones + audio_from_lua + Director.step
+        per tick, family="audio", both signal types valid (party_pair
+        builders), process_time over >=3 blocks of 1000 steps; assert the
+        mean per-step cost stays under the doc target of 1.0 ms (measured
+        locally ~0.15 ms, so the margin is generous for slow CI)."""
+        d = Director()
+        block_means = []
+        t = 0.0
+        seq = 0
+        for _block in range(3):
+            start = time.process_time()
+            for _i in range(1000):
+                v, a = party_pair(seq, t)
+                d.step(t, v, a, family="audio")
+                seq += 1
+                t += 0.05
+            block_means.append((time.process_time() - start) / 1000.0 * 1000.0)
+        self.assertGreaterEqual(len(block_means), 3)
+        self.assertLess(sum(block_means) / len(block_means), 1.0)
+
     def test_step_p95_under_generous_budget(self):
         d = Director()
         visual, audio = party_pair(0, 0.0)

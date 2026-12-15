@@ -341,6 +341,9 @@ MOODS = {
                      weights=dict(still=0.30, quiet=0.30, dark=0.20, lowcontrast=0.20)),
 }
 MOOD_ORDER = tuple(MOODS)  # deterministic tie-break order (§5.2 table order)
+_MOOD_INDEX = {name: index for index, name in enumerate(MOOD_ORDER)}
+# Precomputed weight mass per mood (S3.2 micro-perf; identical scoring).
+_MOOD_WEIGHT_SUM = {name: sum(row["weights"].values()) for name, row in MOODS.items()}
 PERSISTENT_EFFECTS = {"breathing", "candle_flicker", "heartbeat", "suspense_swell"}
 
 
@@ -413,7 +416,8 @@ class Director:
         self._prev_flux = 0.0
         self._loud_pow_slow: Optional[float] = None
         self._loud_pow_fast: Optional[float] = None
-        self._loud_hist: deque = deque()  # (now, loud_slow_db) for swell slope
+        self._loud_hist: deque = deque(maxlen=4096)  # (now, loud_slow_db) for swell slope
+        self._loud_now: Optional[float] = None  # hot_db computed once in _audio_terms
         self._last_onset_at: Optional[float] = None
         self._onset_interval: Optional[float] = None
         self._prev_loud_db: Optional[float] = None
@@ -495,6 +499,7 @@ class Director:
             return {}
         terms = {}
         loud = hot_db(sig.rms_db, sig.peak_db)
+        self._loud_now = loud  # single compute; step() reuses it (S3.2)
         if loud is not None:
             power = 10.0 ** (loud / 10.0)
             for attr, tau in (("_loud_pow_slow", LOUD_SLOW_TAU_S),
@@ -718,14 +723,14 @@ class Director:
             for term, w in weights.items():
                 if term in eff:
                     num += w * eff[term]
-            scores[name] = num / sum(weights.values())
+            scores[name] = num / _MOOD_WEIGHT_SUM[name]
         if self._scores and dt > 0:
             alpha = 1.0 - math.exp(-dt / SCORE_TAU_S)
             for name in MOOD_ORDER:
                 self._scores[name] += (scores[name] - self._scores[name]) * alpha
         else:
             self._scores = dict(scores)
-        ranked = sorted(MOOD_ORDER, key=lambda n: (-self._scores.get(n, 0.0), MOOD_ORDER.index(n)))
+        ranked = sorted(MOOD_ORDER, key=lambda n: (-self._scores.get(n, 0.0), _MOOD_INDEX[n]))
         top = ranked[0]
         if not has_evidence:
             # B2: no real scored evidence (no signal, expired, black-
@@ -755,7 +760,7 @@ class Director:
                 # (margin >= IDLE_EXIT_MARGIN tie-break floor) sustained
                 # as the same candidate over >=0.5 s of evidenced steps,
                 # (iii) the EMA top agrees. Any disagreement stays idle.
-                raw_top = max(MOOD_ORDER, key=lambda n: (scores.get(n, 0.0), -MOOD_ORDER.index(n)))
+                raw_top = max(MOOD_ORDER, key=lambda n: (scores.get(n, 0.0), -_MOOD_INDEX[n]))
                 runner_up = max((scores.get(n, 0.0) for n in MOOD_ORDER if n != raw_top),
                                 default=0.0)
                 if raw_top != "idle" and scores[raw_top] - runner_up >= IDLE_EXIT_MARGIN:
@@ -860,7 +865,7 @@ class Director:
         while self._flash_times and at - self._flash_times[0] > 60.0:
             self._flash_times.popleft()
         flash_excess = 0.0
-        loud_now = hot_db(audio.rms_db, audio.peak_db) if (audio_valid and audio) else None
+        loud_now = self._loud_now if audio_valid else None
         loud_spike = loud_now is not None and self._prev_loud_db is not None \
             and (loud_now - self._prev_loud_db) >= FLASH_LOUD_JUMP_DB
         luma_now = eff.get("bright")

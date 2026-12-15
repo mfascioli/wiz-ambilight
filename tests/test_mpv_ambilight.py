@@ -2558,6 +2558,40 @@ class DirectorHelpersTests(unittest.TestCase):
         self.assertEqual(m.director_family("equalize"), "video")
 
 
+class DirectorImportClampTests(unittest.TestCase):
+    """S3.2: graceful lazy import + sensitivity clamp hardening."""
+
+    def test_load_director_module_missing_returns_none(self):
+        saved = sys.modules.get("director")
+        sys.modules["director"] = None  # import_module raises ImportError
+        try:
+            self.assertIsNone(m.load_director_module())
+        finally:
+            if saved is None:
+                sys.modules.pop("director", None)
+            else:
+                sys.modules["director"] = saved
+
+    def test_load_director_module_present(self):
+        import director as director_mod
+
+        loaded = m.load_director_module()
+        self.assertIs(loaded, director_mod)
+        self.assertTrue(hasattr(loaded, "Director"))
+
+    def test_clamp_director_sensitivity_cases(self):
+        clamp_sens = m.clamp_director_sensitivity
+        self.assertEqual(clamp_sens(float("nan")), 1.0)
+        self.assertEqual(clamp_sens(float("inf")), 1.0)
+        self.assertEqual(clamp_sens(float("-inf")), 1.0)
+        self.assertEqual(clamp_sens("bad"), 1.0)
+        self.assertEqual(clamp_sens(None), 1.0)
+        self.assertEqual(clamp_sens(2.5), 2.0)
+        self.assertEqual(clamp_sens(-1), 0.0)
+        self.assertEqual(clamp_sens(1.5), 1.5)
+        self.assertEqual(clamp_sens(0.0), 0.0)
+
+
 class DirectorSetDirectorTests(unittest.TestCase):
     def test_transient_plane_without_persistent_due(self):
         r = m.Reaction("color", amount=0.8)

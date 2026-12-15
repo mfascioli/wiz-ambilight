@@ -22,9 +22,14 @@ reactions and procedural effects from measured content signals.
   mix bus and UDP sending are unchanged in authority: `Reaction.update`
   (`mpv_ambilight.py:3500`), the smoother, `apply_mix` (`:905`) and
   `MixBus` (`:1015`) keep the last word on every bulb.
-- **Director default OFF = byte-identical behaviour.** With the feature
-  disabled, no new signal is read, no code path in the loop changes, and
-  idle output is net-zero by construction (§10 acceptance).
+- **Director default OFF = byte-identical behaviour (Python side).** With
+  the feature disabled, the Python engine imports/instantiates no
+  `Director`, polls nothing new, and the loop changes no code path
+  (identity ×1.0 multipliers only); idle output is net-zero by
+  construction (§10 acceptance). One precision: since S3 the Lua
+  accumulates `grid_stats` unconditionally as state-file telemetry
+  (bounded O(1) per sampled cell) even with the Director off — that is
+  Lua-side cost, not Python behaviour change.
 - **mpv integration and the Stage architecture are preserved.** Attach/
   launch, the Lua analyser, the panel views and every current feature
   keep working exactly as shipped; the new surface lives in 00 Source
@@ -583,7 +588,7 @@ stage is independently revertible by deleting its writer set.
 | --- | --- | --- | --- |
 | **S0** | this doc | nothing | delete doc |
 | **S1** | `director.py` (pure) + `tests/test_director.py`; imported nowhere | nothing (inert) | delete both files |
-| **S2** | `run_sync` wiring (default OFF, byte-identical when off) + `director` in snapshot (volatile path) | nothing with defaults | revert the wiring hunks |
+| **S2** | `run_sync` wiring (default OFF, byte-identical Python behaviour when off; Lua `grid_stats` telemetry since S3 is unconditional O(1)/cell, see §0) + `director` in snapshot (volatile path) | nothing with defaults | revert the wiring hunks |
 | **S3** | Lua grid stats end-to-end: inline accumulation in `analyze()` + `grid_stats_finish()` + conditional `emit()` field → `director_grid_stats()` in `run_sync` → `visual_from_zones(grid_stats=…)` → `VisualSignal.grid_*` → §7 detector; tolerant of old scripts (field absent ⇒ `None`, detector inert, zone proxy for `luma_std`) | nothing (additive JSON) | revert Lua/Python hunks; old scripts still parse |
 | **S4a** | Screen sidecar in priority order: Linux/CachyOS first (X11 ffmpeg→ctypes, wlroots `grim`, portal helper), then Windows (ImageGrab/gdigrab), then macOS (`screencapture`-BMP) | screen mode only | remove sidecars + config keys stay harmless-off |
 | **S4b** | Audio sidecar in the same order: Linux (`parec`/`pw-cat`) first, Windows (PyAudioWPatch primary, dshow workaround) second, macOS declared unsupported (BlackHole external/opt-in) | loopback mode only | remove sidecars; mpv audio untouched |

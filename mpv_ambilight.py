@@ -1274,6 +1274,33 @@ def director_family(mode: str) -> str:
     return "audio" if mode in AUDIO_REACTIONS else "video"
 
 
+def clamp_director_sensitivity(value) -> float:
+    """Sensitivity clamp (S2.1): non-numeric/non-finite -> neutral 1.0."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 1.0
+    if not math.isfinite(number):
+        return 1.0
+    return max(0.0, min(2.0, number))
+
+
+def load_director_module():
+    """Lazy Director import (S2.1): a missing/corrupt director.py must
+    degrade to OFF with one warning, never crash the sync."""
+    try:
+        import importlib
+
+        return importlib.import_module("director")
+    except Exception as exc:
+        print(
+            f"warning: --director requested but the director module is unavailable ({exc}); "
+            "continuing without Director",
+            file=sys.stderr,
+        )
+        return None
+
+
 def director_persistent_due(last_at, now: float, rate_hz: int) -> bool:
     """Persistent-plane tick edge: first call due, then every 1/rate s."""
     if last_at is None:
@@ -2573,7 +2600,7 @@ class Reaction:
             self._dir_transient = 1.0
             self._dir_transient_kinds = ()
             return
-        sens = max(0.0, min(2.0, float(sensitivity)))
+        sens = clamp_director_sensitivity(sensitivity)
         if sens == 0.0:
             self._dir_amount_scale = 1.0
             self._dir_continuous = 1.0
@@ -3514,9 +3541,10 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
     )
     # Director (S2): lazy import guarded by the flag — with --director off
     # the module is neither imported nor instantiated and the loop below
-    # behaves byte-identically to before (no steps, no stats keys).
-    _ds = getattr(args, "director_sensitivity", 1.0)
-    director_sens = max(0.0, min(2.0, float(1.0 if _ds is None else _ds)))
+    # behaves byte-identically to before (no steps, no stats keys). The
+    # Lua still accumulates grid_stats unconditionally (state-file
+    # telemetry, O(1) per sampled cell — S3.2 doc §0 precision note).
+    director_sens = clamp_director_sensitivity(getattr(args, "director_sensitivity", 1.0))
     _dr = getattr(args, "director_rate_hz", 2)
     director_rate = max(1, min(5, int(2 if _dr is None else _dr)))
     director_obj = None
@@ -3528,13 +3556,13 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
     director_neutral = False
     director_info = None
     if getattr(args, "director", False):
-        import director as director_mod
-
-        director_obj = director_mod.Director()
-        print(
-            f"director: on (sensitivity {director_sens:g}, persistent {director_rate} Hz)",
-            file=sys.stderr,
-        )
+        director_mod = load_director_module()
+        if director_mod is not None:
+            director_obj = director_mod.Director()
+            print(
+                f"director: on (sensitivity {director_sens:g}, persistent {director_rate} Hz)",
+                file=sys.stderr,
+            )
 
     def _director_note(dec) -> None:
         nonlocal director_info
@@ -3672,9 +3700,10 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
             "grid": capture_grid,
             "sampling": getattr(args, "sampling", "auto"),
         }
-        _director_blk = director_stats_block(director_info, director_obj is not None)
-        if _director_blk is not None:
-            payload["director"] = _director_blk
+        if director_obj is not None:
+            _director_blk = director_stats_block(director_info, True)
+            if _director_blk is not None:
+                payload["director"] = _director_blk
         try:
             write_json_atomic(stats_path, payload)
         except OSError:
@@ -3856,7 +3885,8 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
             # neutralization that reaches the bulbs is the synthetic
             # neutral Decision installed in Reaction. Signals themselves
             # expire by ttl inside the Director.
-            if director_obj is not None and director_is_stale(now, director_last_signal_at):
+            # Guard: neutrals already installed stay installed (no re-install per tick).
+            if director_obj is not None and not director_neutral and director_is_stale(now, director_last_signal_at):
                 if director_persistent_due(director_last_persistent_at, now, director_rate):
                     director_last_persistent_at = now
                     director_obj.step(now, None, None,
