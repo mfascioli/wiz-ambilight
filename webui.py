@@ -79,6 +79,25 @@ CONFIG_KEYS = (
     "group_colors",
     "group_dims",
     "colors",
+    # Director + signal sources (S5a). Old configs migrate by defaults in
+    # normalize_config; an older webui that does not know these keys drops
+    # them on its next save (the CONFIG_KEYS filter below) — declared, the
+    # same as every key added before.
+    "director_enabled",
+    "director_sensitivity",
+    "director_rate_hz",
+    "director_effects",
+    "director_effect_breathing",
+    "director_effect_candle",
+    "director_effect_heartbeat",
+    "director_effect_suspense",
+    "director_effect_beat",
+    "director_effect_flash",
+    "video_source",
+    "screen_monitor",
+    "screen_fps",
+    "audio_source",
+    "director_audio_analyzer",
 )
 DEFAULT_CONFIG = {
     "layout": "auto",
@@ -131,6 +150,21 @@ DEFAULT_CONFIG = {
     "group_dims": {},
     "colors": [],
     "lights": {},
+    "director_enabled": False,
+    "director_sensitivity": 1.0,
+    "director_rate_hz": 2,
+    "director_effects": True,
+    "director_effect_breathing": True,
+    "director_effect_candle": True,
+    "director_effect_heartbeat": True,
+    "director_effect_suspense": True,
+    "director_effect_beat": True,
+    "director_effect_flash": True,
+    "video_source": "mpv",
+    "screen_monitor": "",
+    "screen_fps": 2,
+    "audio_source": "mpv",
+    "director_audio_analyzer": False,
 }
 
 # Power metering is optional per device: newer firmware puts `pc` in the
@@ -534,6 +568,59 @@ def normalize_config(raw, core) -> dict:
     if config["sampling_capture"] not in ("auto", "scaled", "source"):
         config["sampling_capture"] = "auto"
 
+    # Director + sources (S5a). Effect-gate name mapping to director.py
+    # (S6 consumes these): breathing -> continuous "breathing",
+    # candle -> "candle_flicker", heartbeat -> "heartbeat",
+    # suspense -> "suspense_swell" (the PERSISTENT_EFFECTS set);
+    # beat -> transient "beat_pulse"; flash -> the shared flash-budget
+    # transients "jump_scare" + "cut". director_effects is the master
+    # gate and is inert while director_enabled is False.
+    config["director_enabled"] = bool(config.get("director_enabled", False))
+    # Sensitivity mirrors clamp_director_sensitivity in mpv_ambilight
+    # (duplicated minimally: webui does not import the core module for
+    # this). The file's float pattern clamps (2.5 -> 2.0); non-finite or
+    # non-numeric values fall back to the neutral 1.0 instead of letting
+    # min()/max() propagate NaN.
+    try:
+        _sens = float(config.get("director_sensitivity", 1.0))
+    except (TypeError, ValueError):
+        _sens = 1.0
+    if not math.isfinite(_sens):
+        _sens = 1.0
+    config["director_sensitivity"] = max(0.0, min(2.0, _sens))
+    try:
+        config["director_rate_hz"] = max(1, min(5, int(config["director_rate_hz"])))
+    except (TypeError, ValueError):
+        config["director_rate_hz"] = 2
+    for _effect_key in (
+        "director_effects",
+        "director_effect_breathing",
+        "director_effect_candle",
+        "director_effect_heartbeat",
+        "director_effect_suspense",
+        "director_effect_beat",
+        "director_effect_flash",
+    ):
+        config[_effect_key] = bool(config.get(_effect_key, True))
+    if config.get("video_source") not in ("mpv", "screen"):
+        config["video_source"] = "mpv"
+    # Monitor names travel as argv in S6, so they obey the media-path
+    # rule: printable, <= 64 chars, never a leading '-'. A violation
+    # becomes "" (backend default) — never truncated silently.
+    _monitor = str(config.get("screen_monitor") or "")
+    if (len(_monitor) > 64 or _monitor.startswith("-")
+            or any(not ch.isprintable() for ch in _monitor)):
+        _monitor = ""
+    config["screen_monitor"] = _monitor
+    try:
+        config["screen_fps"] = max(1, min(5, int(config["screen_fps"])))
+    except (TypeError, ValueError):
+        config["screen_fps"] = 2
+    if config.get("audio_source") not in ("mpv", "system"):
+        config["audio_source"] = "mpv"
+    config["director_audio_analyzer"] = bool(
+        config.get("director_audio_analyzer", False))
+
     lights = {}
     raw_lights = raw.get("lights") if isinstance(raw.get("lights"), dict) else {}
     pending_lights = []
@@ -885,6 +972,25 @@ def build_command(config: dict, core, demo: bool = False):
         "--vibrance",
         f"{config.get('vibrance', 1.0):g}",
         *(["--white-leds"] if config.get("white_leds") else []),
+        # S5a: only the Director switch + sensitivity/rate travel to
+        # run_sync today (the S2 CLI). video_source/screen_*/audio_source
+        # and the per-effect gates above are normalized and persisted
+        # here but deliberately NOT passed: run_sync does not accept
+        # them until S6, and unknown flags would break startup. They
+        # ride along in S6. Changing any of these keys restarts the sync
+        # by the existing patch rule (keys outside groups/colors
+        # restart); that logic is intentionally not touched.
+        *(
+            [
+                "--director",
+                "--director-sensitivity",
+                f"{config.get('director_sensitivity', 1.0):g}",
+                "--director-rate-hz",
+                str(int(config.get("director_rate_hz", 2))),
+            ]
+            if config.get("director_enabled")
+            else []
+        ),
         "--brightness",
         str(config["brightness"]),
         "--sampling",
@@ -1465,6 +1571,41 @@ def _pilot_watts(info: dict):
     return _milliwatts_to_watts((info or {}).get("pc"))
 
 
+# Demo Director synthesis (S5a): one mood per 20 s slice, constants per
+# mood, mirroring the deterministic waveform resources() feeds when the
+# process table is missing. Keys mirror director_stats_block
+# (mpv_ambilight.py): mood/confidence/intensity/amount_scale/
+# reaction_pref/continuous_effect/transient/video_valid/audio_valid.
+DEMO_DIRECTOR_MOODS = (
+    ("calm", 0.82, 0.35, "breathing", ()),
+    ("action", 0.74, 0.80, None, ("beat_pulse",)),
+    ("party", 0.88, 0.95, "heartbeat", ("beat_pulse",)),
+    ("horror", 0.69, 0.65, None, ("jump_scare",)),
+    ("romance", 0.79, 0.30, "breathing", ()),
+    ("drama", 0.71, 0.45, "candle_flicker", ()),
+    ("suspense", 0.66, 0.55, "suspense_swell", ()),
+    ("idle", 0.40, 0.05, None, ()),
+)
+
+
+def _demo_director_block() -> dict:
+    """Deterministic demo director block (mood cycles by monotonic time)."""
+    mood, confidence, intensity, effect, transient = DEMO_DIRECTOR_MOODS[
+        int(time.monotonic() // 20) % len(DEMO_DIRECTOR_MOODS)
+    ]
+    return {
+        "mood": mood,
+        "confidence": confidence,
+        "intensity": intensity,
+        "amount_scale": 1.0,
+        "reaction_pref": None,
+        "continuous_effect": effect,
+        "transient": list(transient),
+        "video_valid": True,
+        "audio_valid": True,
+    }
+
+
 class Panel:
     def __init__(self, core, port: int = DEFAULT_PORT, demo: bool = False):
         self.core = core
@@ -1903,6 +2044,25 @@ class Panel:
             "fresh": age <= self.core.LUX_STALE_SECONDS,
         }
 
+    def _director_block(self):
+        """Snapshot `director` block (S5a), or None.
+
+        Live sync: the `director` block of the freshest stats-<pid>.json
+        via _sync_stats (stale >6 s already reads as None there). Demo:
+        the deterministic synthesis above, so the panel shows a mood
+        without any sync. No sync and no demo: None. The key is not
+        mandatory — older clients ignore it.
+        """
+        session = self.session.snapshot()
+        pid = session.get("pid") if session.get("running") else None
+        stats = self._sync_stats(pid) if isinstance(pid, int) else None
+        block = stats.get("director") if isinstance(stats, dict) else None
+        if isinstance(block, dict):
+            return dict(block)
+        if self.demo:
+            return _demo_director_block()
+        return None
+
     def snapshot(self) -> dict:
         with self.lock:
             config = json.loads(json.dumps(self.config))
@@ -2027,6 +2187,7 @@ class Panel:
                 for scene_id, name in sorted(self.core.WIZ_SCENES.items())
             ],
             "session": self.session.snapshot(),
+            "director": self._director_block(),
             "lua": self.lua_status(),
             "lux": self.lux_status(),
             "scanned": self.scanned,

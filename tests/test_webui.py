@@ -195,6 +195,88 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(config["mode"], "attach")
         self.assertEqual(config["brightness"], 100)
 
+    def test_director_defaults(self):
+        config = webui.normalize_config({}, m)
+        self.assertFalse(config["director_enabled"])
+        self.assertEqual(config["director_sensitivity"], 1.0)
+        self.assertEqual(config["director_rate_hz"], 2)
+        self.assertTrue(config["director_effects"])
+        for key in (
+            "director_effect_breathing",
+            "director_effect_candle",
+            "director_effect_heartbeat",
+            "director_effect_suspense",
+            "director_effect_beat",
+            "director_effect_flash",
+        ):
+            self.assertTrue(config[key], key)
+        self.assertEqual(config["video_source"], "mpv")
+        self.assertEqual(config["screen_monitor"], "")
+        self.assertEqual(config["screen_fps"], 2)
+        self.assertEqual(config["audio_source"], "mpv")
+        self.assertFalse(config["director_audio_analyzer"])
+
+    def test_director_sensitivity_clamps_like_other_floats(self):
+        # The file's float pattern clamps into range (2.5 -> 2.0);
+        # non-finite/non-numeric fall back to the neutral 1.0.
+        norm = lambda value: webui.normalize_config(
+            {"director_sensitivity": value}, m)["director_sensitivity"]
+        self.assertEqual(norm(2.5), 2.0)
+        self.assertEqual(norm(-1), 0.0)
+        self.assertEqual(norm(1.5), 1.5)
+        self.assertEqual(norm(float("nan")), 1.0)
+        self.assertEqual(norm(float("inf")), 1.0)
+        self.assertEqual(norm(float("-inf")), 1.0)
+        self.assertEqual(norm("bad"), 1.0)
+        self.assertEqual(norm(None), 1.0)
+
+    def test_director_rate_and_screen_fps_clamp(self):
+        norm_rate = lambda value: webui.normalize_config(
+            {"director_rate_hz": value}, m)["director_rate_hz"]
+        self.assertEqual(norm_rate(0), 1)
+        self.assertEqual(norm_rate(99), 5)
+        self.assertEqual(norm_rate("x"), 2)
+        norm_fps = lambda value: webui.normalize_config(
+            {"screen_fps": value}, m)["screen_fps"]
+        self.assertEqual(norm_fps(0), 1)
+        self.assertEqual(norm_fps(99), 5)
+        self.assertEqual(norm_fps(None), 2)
+
+    def test_screen_monitor_rules(self):
+        norm = lambda value: webui.normalize_config(
+            {"screen_monitor": value}, m)["screen_monitor"]
+        self.assertEqual(norm("-foo"), "")            # leading dash rejected
+        self.assertEqual(norm("x" * 65), "")          # > 64 rejected, not truncated
+        self.assertEqual(norm("y" * 64), "y" * 64)    # exactly 64 kept
+        self.assertEqual(norm("DP-1"), "DP-1")
+        self.assertEqual(norm("My Monitor 1"), "My Monitor 1")  # spaces kept
+        self.assertEqual(norm("bad\tname"), "")       # non-printable rejected
+        self.assertEqual(norm(None), "")
+        self.assertEqual(norm(3), "3")
+
+    def test_source_enums_fall_back_to_defaults(self):
+        config = webui.normalize_config(
+            {"video_source": "projector", "audio_source": "microphone"}, m)
+        self.assertEqual(config["video_source"], "mpv")
+        self.assertEqual(config["audio_source"], "mpv")
+        config = webui.normalize_config(
+            {"video_source": "screen", "audio_source": "system"}, m)
+        self.assertEqual(config["video_source"], "screen")
+        self.assertEqual(config["audio_source"], "system")
+
+    def test_director_bools_and_old_config_migration(self):
+        # Old saved config without any S5a keys: defaults, nothing broken.
+        old = {"style": "hue", "lights": {"192.0.2.11": {"enabled": True}}}
+        config = webui.normalize_config(old, m)
+        self.assertFalse(config["director_enabled"])
+        self.assertEqual(config["video_source"], "mpv")
+        config = webui.normalize_config(
+            {"director_enabled": 1, "director_effect_beat": 0,
+             "director_audio_analyzer": 1}, m)
+        self.assertTrue(config["director_enabled"])
+        self.assertFalse(config["director_effect_beat"])
+        self.assertTrue(config["director_audio_analyzer"])
+
     def test_clamps_brightness(self):
         self.assertEqual(webui.normalize_config({"brightness": 2}, m)["brightness"], 10)
         self.assertEqual(webui.normalize_config({"brightness": 900}, m)["brightness"], 100)
@@ -612,6 +694,44 @@ class CommandTests(unittest.TestCase):
         argv, _ips, _zones = webui.build_command(off, m, demo=True)
         self.assertIn("--no-react-eq", argv)
         self.assertIn("--no-react-comp", argv)
+
+    def test_director_flags_only_when_enabled(self):
+        config = make_config(
+            lights={"10.0.0.1": {"enabled": True}},
+            director_enabled=True,
+            director_sensitivity=1.5,
+            director_rate_hz=3,
+        )
+        argv, _ips, _zones = webui.build_command(config, m, demo=True)
+        self.assertIn("--director", argv)
+        self.assertEqual(argv[argv.index("--director-sensitivity") + 1], "1.5")
+        self.assertEqual(argv[argv.index("--director-rate-hz") + 1], "3")
+
+        off = make_config(lights={"10.0.0.1": {"enabled": True}})
+        argv, _ips, _zones = webui.build_command(off, m, demo=True)
+        self.assertNotIn("--director", argv)
+        self.assertNotIn("--director-sensitivity", argv)
+        self.assertNotIn("--director-rate-hz", argv)
+
+    def test_source_and_effect_keys_not_passed_yet(self):
+        # S5a: persisted but inert until S6 — run_sync would reject
+        # unknown flags, so none of these may appear in argv.
+        config = make_config(
+            lights={"10.0.0.1": {"enabled": True}},
+            director_enabled=True,
+            video_source="screen",
+            screen_monitor="DP-1",
+            screen_fps=4,
+            audio_source="system",
+            director_effect_beat=False,
+            director_audio_analyzer=True,
+        )
+        argv, _ips, _zones = webui.build_command(config, m, demo=True)
+        joined = " ".join(argv)
+        for flag in ("--video-source", "--screen-monitor", "--screen-fps",
+                     "--audio-source", "--director-effect",
+                     "--director-audio-analyzer"):
+            self.assertNotIn(flag, joined)
 
     def test_white_leds_flag(self):
         config = make_config(
@@ -1267,6 +1387,49 @@ class DemoPanelTests(unittest.TestCase):
         self.assertEqual(resources["network_bps"], 0.0)
         self.assertEqual(resources["udp_kbps"], 0.0)
         self.assertTrue(resources["network_ready"])
+
+    def test_snapshot_director_demo_synthesis(self):
+        panel = webui.Panel(m, demo=True)
+        block = panel.snapshot()["director"]
+        self.assertIsNotNone(block)
+        known_moods = {"calm", "action", "party", "horror", "romance",
+                       "drama", "suspense", "idle", "comedy", "sad"}
+        self.assertIn(block["mood"], known_moods)
+        for key in ("confidence", "intensity", "amount_scale",
+                    "reaction_pref", "continuous_effect", "transient",
+                    "video_valid", "audio_valid"):
+            self.assertIn(key, block)
+
+    def test_snapshot_director_null_without_sync_or_demo(self):
+        panel = webui.Panel(m, demo=False)
+        self.assertIsNone(panel.snapshot()["director"])
+
+    def test_snapshot_director_passthrough_from_fresh_stats(self):
+        panel = webui.Panel(m, demo=False)
+        pid = 424242
+        director = {
+            "mood": "party", "confidence": 0.9, "intensity": 0.8,
+            "amount_scale": 1.1, "reaction_pref": "equalize",
+            "continuous_effect": "heartbeat", "transient": ["beat_pulse"],
+            "video_valid": True, "audio_valid": True,
+        }
+        stats_path = webui.runtime_dir() / f"stats-{pid}.json"
+        stats_path.write_text(json.dumps(
+            {"pid": pid, "at": time.time(), "director": director}),
+            encoding="utf-8")
+        panel.session.snapshot = lambda: {"running": True, "pid": pid}
+        self.assertEqual(panel.snapshot()["director"], director)
+
+    def test_snapshot_director_stale_stats_read_as_null(self):
+        panel = webui.Panel(m, demo=False)
+        pid = 424243
+        stats_path = webui.runtime_dir() / f"stats-{pid}.json"
+        stats_path.write_text(json.dumps({
+            "pid": pid, "at": time.time() - 30.0,
+            "director": {"mood": "party"},
+        }), encoding="utf-8")
+        panel.session.snapshot = lambda: {"running": True, "pid": pid}
+        self.assertIsNone(panel.snapshot()["director"])
 
     def test_light_update_is_in_memory_only(self):
         panel = webui.Panel(m, demo=True)
