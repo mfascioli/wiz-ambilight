@@ -36,6 +36,7 @@ the runtime-dir import and the tmp+replace atomic write pattern).
 import argparse
 import collections
 import ctypes
+import importlib.util
 import json
 import math
 import os
@@ -1075,7 +1076,45 @@ def _terminate(process) -> None:
         pass
 
 
-class FfmpegX11Grabber:
+class _FfmpegStreamGrabber:
+    """Common exact-size rawvideo frame reader over a ffmpeg child.
+
+    Subclasses spawn their child and set _width/_height/_proc/_stdout;
+    EOF on the pipe is a GrabError (invalid frame) and close()
+    terminates the child so no ffmpeg process is left behind.
+    """
+
+    _width = 0
+    _height = 0
+    _proc = None
+    _stdout = None
+
+    def grab(self, monitor: str = ""):
+        """Next exact-size frame -> (rgb, width, height); GrabError on EOF."""
+        need = self._width * self._height * 3
+        data = read_exact(self._stdout, need)
+        if len(data) < need:
+            code = self._proc.poll() if self._proc is not None else None
+            raise GrabError(f"ffmpeg stream EOF (exit {code})")
+        return data, self._width, self._height
+
+    def close(self) -> None:
+        _terminate(self._proc)
+        self._proc = None
+        self._stdout = None
+
+
+def _spawn_ffmpeg(argv, label="ffmpeg"):
+    """Spawn a streaming ffmpeg child (argv list, never shell)."""
+    try:
+        return subprocess.Popen(argv, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL,
+                                stdin=subprocess.DEVNULL)
+    except OSError as error:
+        raise GrabError(f"{label} spawn failed: {error}") from None
+
+
+class FfmpegX11Grabber(_FfmpegStreamGrabber):
     """Streaming ffmpeg x11grab source (one child, frames on demand).
 
     Monitor geometry comes from the existing ctypes enumeration (a
@@ -1101,28 +1140,18 @@ class FfmpegX11Grabber:
         self._height = ffmpeg_scaled_height(gw, gh)
         self._proc = None
         self._stdout = None
-        try:
-            self._proc = (popen or subprocess.Popen)(
-                ffmpeg_x11grab_command(fps, display, chosen["x"], chosen["y"], gw, gh),
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                stdin=subprocess.DEVNULL)
-        except OSError as error:
-            raise GrabError(f"ffmpeg spawn failed: {error}") from None
+        if popen is not None:
+            try:
+                self._proc = popen(
+                    ffmpeg_x11grab_command(fps, display, chosen["x"], chosen["y"], gw, gh),
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL)
+            except OSError as error:
+                raise GrabError(f"ffmpeg spawn failed: {error}") from None
+        else:
+            self._proc = _spawn_ffmpeg(
+                ffmpeg_x11grab_command(fps, display, chosen["x"], chosen["y"], gw, gh))
         self._stdout = self._proc.stdout
-
-    def grab(self, monitor: str = ""):
-        """Next exact-size frame -> (rgb, 320, scaled_h); GrabError on EOF."""
-        need = self._width * self._height * 3
-        data = read_exact(self._stdout, need)
-        if len(data) < need:
-            code = self._proc.poll() if self._proc is not None else None
-            raise GrabError(f"ffmpeg x11grab EOF (exit {code})")
-        return data, self._width, self._height
-
-    def close(self) -> None:
-        _terminate(self._proc)
-        self._proc = None
-        self._stdout = None
 
 
 # --------------------------------------------------------------------------
@@ -1309,6 +1338,597 @@ class PortalGrabber:
 
 
 # --------------------------------------------------------------------------
+# Windows backend (§3.2, D1: Pillow ImageGrab if importable, else gdigrab)
+# --------------------------------------------------------------------------
+
+def ffmpeg_has_gdigrab(devices_text) -> bool:
+    """True when `ffmpeg -devices` lists a `gdigrab` device (token-exact)."""
+    for line in _decode(devices_text).splitlines():
+        if "gdigrab" in line.split():
+            return True
+    return False
+
+
+def ffmpeg_gdigrab_available(runner=None, which=None) -> bool:
+    if which is None:
+        which = shutil.which
+    if runner is None:
+        runner = _subprocess_runner
+    if not which("ffmpeg"):
+        return False
+    try:
+        returncode, stdout = runner(["ffmpeg", "-hide_banner", "-devices"],
+                                     timeout=FFMPEG_PROBE_TIMEOUT_S)
+    except Exception:
+        return False
+    return returncode == 0 and ffmpeg_has_gdigrab(stdout)
+
+
+def probe_windows_kind(find_spec=None, which=None, runner=None):
+    """'imagegrab' | 'gdigrab' | None for this Windows host (D1 order).
+
+    Pillow is OPTIONAL and probed lazily (find_spec only, never imported
+    here): the analyzer on Linux/macOS and the core never import it.
+    """
+    if find_spec is None:
+        find_spec = importlib.util.find_spec
+    try:
+        if find_spec("PIL.ImageGrab") is not None:
+            return "imagegrab"
+    except Exception:
+        pass
+    if ffmpeg_gdigrab_available(runner=runner, which=which):
+        return "gdigrab"
+    return None
+
+
+class _RECT(ctypes.Structure):
+    _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+
+class _MONITORINFOEXW(ctypes.Structure):
+    _fields_ = [("cbSize", ctypes.c_ulong), ("rcMonitor", _RECT),
+                ("rcWork", _RECT), ("dwFlags", ctypes.c_ulong),
+                ("szDevice", ctypes.c_wchar * 32)]
+
+
+def enumerate_windows_monitors():
+    """Windows monitors via EnumDisplayMonitors/GetMonitorInfoW.
+
+    Best-effort: any failure (non-Windows host, ctypes error) returns
+    [] and the caller falls back to the virtual-screen metrics. Each
+    entry: {name (\\\\.\\DISPLAYn), x, y, w, h (rcMonitor), primary};
+    when no monitor flags itself primary, the one containing (0,0) is
+    promoted, else the first.
+    """
+    try:
+        user32 = ctypes.windll.user32
+        results = []
+        callback_type = ctypes.WINFUNCTYPE(
+            ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.POINTER(_RECT), ctypes.c_long)
+
+        def callback(hmonitor, _hdc, _rect, _data):
+            info = _MONITORINFOEXW()
+            info.cbSize = ctypes.sizeof(info)
+            if user32.GetMonitorInfoW(hmonitor, ctypes.byref(info)):
+                rc = info.rcMonitor
+                results.append({
+                    "name": info.szDevice or "",
+                    "x": int(rc.left), "y": int(rc.top),
+                    "w": int(rc.right - rc.left), "h": int(rc.bottom - rc.top),
+                    "primary": bool(info.dwFlags & 0x00000001),
+                })
+            return 1
+
+        callback_ref = callback_type(callback)
+        user32.EnumDisplayMonitors(None, None, callback_ref, 0)
+        if results and not any(m["primary"] for m in results):
+            for monitor in results:
+                if (monitor["x"] <= 0 < monitor["x"] + monitor["w"]
+                        and monitor["y"] <= 0 < monitor["y"] + monitor["h"]):
+                    monitor["primary"] = True
+                    break
+        return results
+    except Exception:
+        return []
+
+
+def windows_virtual_screen():
+    """Fallback single 'monitor': the whole virtual desktop (SM_CX/Y/X/Y)."""
+    entry = {"name": "", "x": 0, "y": 0, "w": 0, "h": 0, "primary": True}
+    try:
+        user32 = ctypes.windll.user32
+        entry["w"] = int(user32.GetSystemMetrics(76))   # SM_CXVIRTUALSCREEN
+        entry["h"] = int(user32.GetSystemMetrics(77))   # SM_CYVIRTUALSCREEN
+        entry["x"] = int(user32.GetSystemMetrics(78))   # SM_XVIRTUALSCREEN
+        entry["y"] = int(user32.GetSystemMetrics(79))   # SM_YVIRTUALSCREEN
+    except Exception:
+        pass
+    return entry
+
+
+def select_windows_monitor(monitors, requested=""):
+    """Pure Windows monitor selection over an enumerated list.
+
+    Empty request: flagged primary, else the monitor containing (0,0),
+    else the first. A 1-based numeric string selects by index. Any
+    other string must match a device name exactly — an explicit miss
+    is a clear GrabError, never a guess.
+    """
+    if not monitors:
+        raise GrabError("no Windows monitors available")
+    if not requested:
+        for monitor in monitors:
+            if monitor.get("primary"):
+                return monitor
+        for monitor in monitors:
+            if (monitor.get("x", 0) <= 0 < monitor.get("x", 0) + monitor.get("w", 0)
+                    and monitor.get("y", 0) <= 0
+                    < monitor.get("y", 0) + monitor.get("h", 0)):
+                return monitor
+        return monitors[0]
+    if str(requested).isdigit():
+        index = int(requested)
+        if 1 <= index <= len(monitors):
+            return monitors[index - 1]
+        raise GrabError(
+            f"monitor index {requested} out of range 1..{len(monitors)}")
+    for monitor in monitors:
+        if monitor.get("name") == requested:
+            return monitor
+    available = ", ".join(m.get("name") or "(unnamed)" for m in monitors)
+    raise GrabError(f"monitor {requested!r} not found (available: {available})")
+
+
+def _windows_monitors_or_fallback(monitors):
+    if monitors:
+        return monitors
+    return [windows_virtual_screen()]
+
+
+class WindowsImageGrabGrabber:
+    """Pillow ImageGrab source (Windows D1 primary, lazily imported).
+
+    `PIL.ImageGrab` is imported only here, only on the Windows route —
+    never at analyzer top level and never on Linux/macOS. grab() takes
+    the chosen monitor's bbox in virtual-desktop coordinates (no
+    all_screens stitching), converts to RGB and returns packed bytes.
+    """
+
+    def __init__(self, monitor: str = "", monitors=None, image_grab=None):
+        if image_grab is None:
+            try:
+                image_grab = importlib.import_module("PIL.ImageGrab")
+            except Exception as error:
+                raise GrabError(
+                    f"Pillow ImageGrab unavailable: {error}") from None
+        self._image_grab = image_grab
+        chosen = select_windows_monitor(
+            _windows_monitors_or_fallback(
+                monitors if monitors is not None
+                else enumerate_windows_monitors()), monitor)
+        self._bbox = (int(chosen["x"]), int(chosen["y"]),
+                      int(chosen["x"] + chosen["w"]),
+                      int(chosen["y"] + chosen["h"]))
+
+    def grab(self, monitor: str = ""):
+        try:
+            image = self._image_grab.grab(bbox=self._bbox)
+            if getattr(image, "mode", None) != "RGB":
+                image = image.convert("RGB")
+            width, height = (int(v) for v in image.size)
+            data = image.tobytes()
+        except GrabError:
+            raise
+        except Exception as error:
+            raise GrabError(f"ImageGrab failed: {_short_error(error)}") from None
+        if width <= 0 or height <= 0 or len(data) != width * height * 3:
+            raise GrabError("ImageGrab returned a malformed frame")
+        return data, width, height
+
+    def close(self) -> None:
+        pass
+
+
+def windows_gdigrab_command(fps, x, y, gw, gh):
+    """ffmpeg gdigrab argv (pure builder).
+
+    Negative offsets are normal on a Windows virtual desktop; they are
+    separate argv values (`-offset_x -1920`), so no `':0+-1920'` style
+    parsing problem exists here.
+    """
+    return [
+        "ffmpeg", "-hide_banner", "-loglevel", "error",
+        "-f", "gdigrab",
+        "-framerate", str(int(fps)),
+        "-offset_x", str(int(x)),
+        "-offset_y", str(int(y)),
+        "-video_size", f"{int(gw)}x{int(gh)}",
+        "-i", "desktop",
+        "-vf", f"scale={FFMPEG_WIDTH}:{ffmpeg_scaled_height(gw, gh)},format=rgb24",
+        "-f", "rawvideo", "-",
+    ]
+
+
+class WindowsGdigrabGrabber(_FfmpegStreamGrabber):
+    """Streaming ffmpeg gdigrab source (exact-size rawvideo frames)."""
+
+    def __init__(self, monitor: str = "", fps=2, monitors=None, popen=None):
+        chosen = select_windows_monitor(
+            _windows_monitors_or_fallback(
+                monitors if monitors is not None
+                else enumerate_windows_monitors()), monitor)
+        gw, gh = int(chosen["w"]), int(chosen["h"])
+        if gw < MIN_FRAME_SIZE or gh < MIN_FRAME_SIZE:
+            raise GrabError(f"monitor too small ({gw}x{gh})")
+        self._width = FFMPEG_WIDTH
+        self._height = ffmpeg_scaled_height(gw, gh)
+        if popen is not None:
+            try:
+                self._proc = popen(
+                    windows_gdigrab_command(fps, chosen["x"], chosen["y"], gw, gh),
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL)
+            except OSError as error:
+                raise GrabError(f"ffmpeg spawn failed: {error}") from None
+        else:
+            self._proc = _spawn_ffmpeg(
+                windows_gdigrab_command(fps, chosen["x"], chosen["y"], gw, gh))
+        self._stdout = self._proc.stdout
+
+
+# --------------------------------------------------------------------------
+# macOS backend (§3.3, D1: screencapture BMP first, AVFoundation second)
+# --------------------------------------------------------------------------
+
+SCREENCAPTURE_PATH = "/usr/sbin/screencapture"
+
+
+def ffmpeg_has_avfoundation(devices_text) -> bool:
+    """True when `ffmpeg -devices` lists `avfoundation` (token-exact)."""
+    for line in _decode(devices_text).splitlines():
+        if "avfoundation" in line.split():
+            return True
+    return False
+
+
+def ffmpeg_avfoundation_available(runner=None, which=None) -> bool:
+    if which is None:
+        which = shutil.which
+    if runner is None:
+        runner = _subprocess_runner
+    if not which("ffmpeg"):
+        return False
+    try:
+        returncode, stdout = runner(["ffmpeg", "-hide_banner", "-devices"],
+                                     timeout=FFMPEG_PROBE_TIMEOUT_S)
+    except Exception:
+        return False
+    return returncode == 0 and ffmpeg_has_avfoundation(stdout)
+
+
+def probe_macos_kind(which=None, runner=None):
+    """'screencapture' | 'avfoundation' | None for this macOS host."""
+    if which is None:
+        which = shutil.which
+    if which("screencapture") or Path(SCREENCAPTURE_PATH).exists():
+        return "screencapture"
+    if ffmpeg_avfoundation_available(runner=runner, which=which):
+        return "avfoundation"
+    return None
+
+
+def parse_bmp(data: bytes):
+    """Parse a BMP still -> (rgb top-down bytes, w, h) (pure, one pass).
+
+    BITMAPFILEHEADER magic 'BM', BITMAPINFOHEADER >= 40 bytes,
+    planes == 1, bpp 24 or 32, compression == 0 (BI_RGB). Rows are
+    padded to a multiple of 4 bytes; a negative height means top-down,
+    otherwise rows are stored bottom-up and flipped. 24bpp BGR and
+    32bpp BGRx (alpha ignored) both become packed RGB. Anything else
+    (bad magic, truncated, wrong bpp/compression) is a ValueError.
+    """
+    import struct
+
+    if len(data) < 54:
+        raise ValueError("truncated BMP (shorter than headers)")
+    if data[0:2] != b"BM":
+        raise ValueError("invalid BMP magic (expected 'BM')")
+    pixel_offset = struct.unpack_from("<I", data, 10)[0]
+    header_size = struct.unpack_from("<I", data, 14)[0]
+    if header_size < 40:
+        raise ValueError(f"unsupported BMP info header size {header_size}")
+    width = struct.unpack_from("<i", data, 18)[0]
+    raw_height = struct.unpack_from("<i", data, 22)[0]
+    planes = struct.unpack_from("<H", data, 26)[0]
+    bpp = struct.unpack_from("<H", data, 28)[0]
+    compression = struct.unpack_from("<I", data, 30)[0]
+    if planes != 1:
+        raise ValueError(f"invalid BMP planes {planes}")
+    if bpp not in (24, 32):
+        raise ValueError(f"unsupported BMP bits-per-pixel {bpp}")
+    if compression != 0:
+        raise ValueError(f"unsupported BMP compression {compression}")
+    if width <= 0 or raw_height == 0:
+        raise ValueError(f"invalid BMP dimensions {width}x{raw_height}")
+    top_down = raw_height < 0
+    height = abs(raw_height)
+    bytes_per_pixel = bpp // 8
+    row_stride = ((width * bytes_per_pixel + 3) // 4) * 4
+    if pixel_offset < 14 + header_size:
+        raise ValueError("invalid BMP pixel data offset")
+    # Allocation bound: declared dimensions come from an untrusted
+    # header; prove the raster fits BEFORE allocating w*h*3 bytes (a
+    # corrupt 100000x100000 header must not try to allocate ~30 GB).
+    if pixel_offset + height * row_stride > len(data):
+        raise ValueError("truncated BMP raster (declared size exceeds data)")
+    out = bytearray(width * height * 3)
+    for out_y in range(height):
+        src_y = out_y if top_down else height - 1 - out_y
+        row_start = pixel_offset + src_y * row_stride
+        row_end = row_start + width * bytes_per_pixel
+        if row_end > len(data):
+            raise ValueError("truncated BMP raster")
+        dst = out_y * width * 3
+        for x in range(width):
+            src = row_start + x * bytes_per_pixel
+            out[dst] = data[src + 2]
+            out[dst + 1] = data[src + 1]
+            out[dst + 2] = data[src]
+            dst += 3
+    return bytes(out), width, height
+
+
+def parse_system_profiler(text):
+    """`system_profiler SPDisplaysDataType` text -> display list.
+
+    Assumed shape (tolerant): display names are lines indented 8
+    spaces ending in ':' under a `Displays:` section; entries carry
+    `Resolution: W x H ...`, optionally `UI Looks like: W x H ...`
+    (preferred logical size when present) and `Main Display: Yes`.
+    Returns [{name,x:0,y:0,width,height,primary}] in listed order;
+    x/y are not in this output and stay 0 (index/name is what the
+    macOS grabbers consume).
+    """
+    displays = []
+    current = None
+
+    def flush():
+        if current is not None and current.get("name"):
+            displays.append(current)
+
+    for line in _decode(text).splitlines():
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 8 and stripped.endswith(":") and ":" not in stripped[:-1]:
+            flush()
+            current = {"name": stripped[:-1].strip(), "x": 0, "y": 0,
+                       "width": 0, "height": 0, "primary": False}
+            continue
+        if current is None:
+            continue
+        if stripped.startswith("Resolution:"):
+            found = re.search(r"(\d+)\s*x\s*(\d+)", stripped)
+            if found:
+                current["width"], current["height"] = (
+                    int(found.group(1)), int(found.group(2)))
+        elif stripped.startswith("UI Looks like:"):
+            found = re.search(r"(\d+)\s*x\s*(\d+)", stripped)
+            if found:
+                current["width"], current["height"] = (
+                    int(found.group(1)), int(found.group(2)))
+        elif stripped.startswith("Main Display:"):
+            current["primary"] = stripped.split(":", 1)[1].strip().lower() == "yes"
+    flush()
+    return displays
+
+
+def enumerate_macos_displays(runner=None, timeout=10.0):
+    """Best-effort display list via system_profiler; [] on any failure."""
+    if runner is None:
+        runner = _subprocess_runner
+    try:
+        returncode, stdout = runner(["system_profiler", "SPDisplaysDataType"],
+                                     timeout=timeout)
+    except Exception:
+        return []
+    if returncode != 0:
+        return []
+    return parse_system_profiler(stdout)
+
+
+def macos_display_index(displays, requested="") -> int:
+    """1-based screencapture -D index: by name, by main, else 1/first.
+
+    An explicit (non-empty) display NAME must resolve: with no
+    enumeration available, or no enumerated display carrying that
+    name, this raises GrabError instead of silently grabbing display
+    1 (a typo must never capture the wrong screen). An empty request
+    keeps the forgiving fallback (main -> first -> -D 1), and a
+    numeric request stays a direct index, enumeration or not.
+    """
+    if not requested:
+        if not displays:
+            return 1
+        for index, display in enumerate(displays, start=1):
+            if display.get("primary"):
+                return index
+        return 1
+    if str(requested).isdigit():
+        index = int(requested)
+        if index >= 1:
+            return index
+        raise GrabError(f"invalid monitor index {requested!r}")
+    if not displays:
+        raise GrabError(
+            f"cannot resolve display name without enumeration: {requested!r}")
+    for index, display in enumerate(displays, start=1):
+        if display.get("name") == requested:
+            return index
+    raise GrabError(f"display name not found: {requested}")
+
+
+class MacScreencaptureGrabber:
+    """`screencapture -x -t bmp` stills parsed with stdlib (§3.3).
+
+    Without the Screen Recording TCC permission the output file may be
+    missing (invalid frame here) or genuinely black (a usable but
+    black frame — the consumer's §7 detector decides); either way the
+    error stays short and the tmp file is always removed.
+    """
+
+    def __init__(self, monitor: str = "", displays=None, runner=None,
+                 screencapture_path=SCREENCAPTURE_PATH, timeout=15.0):
+        if displays is None:
+            displays = enumerate_macos_displays()
+        self._index = macos_display_index(displays, monitor)
+        self._path = screencapture_path
+        self._timeout = timeout
+        self._runner = runner
+
+    def _run_capture(self, argv):
+        if self._runner is not None:
+            return self._runner(argv, timeout=self._timeout)
+        result = subprocess.run(argv, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                timeout=self._timeout, check=False)
+        return result.returncode
+
+    def grab(self, monitor: str = ""):
+        tmp_dir = runtime_dir()
+        tmp = tmp_dir / f"screen-analyzer-{os.getpid()}.bmp"
+        argv = [self._path, "-x", "-t", "bmp", "-D", str(self._index), str(tmp)]
+        try:
+            try:
+                self._run_capture(argv)  # exit code never trusted alone
+            except Exception as error:
+                raise GrabError(
+                    f"screencapture failed: {_short_error(error)}") from None
+            if not tmp.is_file():
+                raise GrabError(
+                    "screencapture produced no file (TCC permission?)")
+            try:
+                rgb, w, h = parse_bmp(tmp.read_bytes())
+            except ValueError as error:
+                raise GrabError(f"invalid screencapture BMP: {error}") from None
+            return rgb, w, h
+        finally:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+    def close(self) -> None:
+        pass
+
+
+def parse_avfoundation_devices(stderr_text):
+    """AVFoundation device list -> [(index, name)] in listed order.
+
+    Assumed lines (ffmpeg -list_devices): `[AVFoundation indev @ ...]
+    [<idx>] <name>`, screens named like `Capture screen 1`. Indices
+    are NOT stable across runs, hence resolution by name upstream.
+    """
+    devices = []
+    for line in _decode(stderr_text).splitlines():
+        found = re.search(r"\[(\d+)\]\s+(.+?)\s*$", line)
+        if not found:
+            continue
+        name = found.group(2).strip().strip('"')
+        if name:
+            devices.append((int(found.group(1)), name))
+    return devices
+
+
+def select_avfoundation_device(devices, requested=""):
+    """Capture-device index: by exact name, else first screen/first."""
+    if not devices:
+        raise GrabError("no AVFoundation capture devices listed")
+    if requested:
+        if str(requested).isdigit():
+            wanted = int(requested)
+            for index, _name in devices:
+                if index == wanted:
+                    return wanted
+            raise GrabError(f"AVFoundation device index {requested} not found")
+        for index, name in devices:
+            if name == requested:
+                return index
+        available = ", ".join(name for _i, name in devices)
+        raise GrabError(
+            f"AVFoundation device {requested!r} not found (available: {available})")
+    for index, name in devices:
+        if name.startswith("Capture screen"):
+            return index
+    return devices[0][0]
+
+
+def macos_avfoundation_command(fps, index, gw=0, gh=0):
+    """ffmpeg AVFoundation argv (pure builder).
+
+    Exact-size frames need a known height: from the system_profiler
+    geometry when enumerated, else the declared fallback scale=320:180.
+    """
+    height = ffmpeg_scaled_height(gw, gh) if gw and gh else 180
+    return [
+        "ffmpeg", "-hide_banner", "-loglevel", "error",
+        "-f", "avfoundation",
+        "-framerate", str(int(fps)),
+        "-i", f"{int(index)}:none",
+        "-vf", f"scale={FFMPEG_WIDTH}:{height},format=rgb24",
+        "-f", "rawvideo", "-",
+    ]
+
+
+class MacAvFoundationGrabber(_FfmpegStreamGrabber):
+    """Streaming ffmpeg AVFoundation source (§3.3 second route)."""
+
+    def __init__(self, monitor: str = "", fps=2, displays=None,
+                 runner=None, popen=None):
+        if runner is None:
+            def runner(argv, timeout=5.0):  # noqa: F811 - local capture
+                result = subprocess.run(
+                    argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    timeout=timeout, check=False)
+                return (result.returncode, result.stdout or b"",
+                        result.stderr or b"")
+        try:
+            _rc, _out, err = runner(
+                ["ffmpeg", "-hide_banner", "-list_devices", "true",
+                 "-f", "avfoundation", "-i", "dummy"], timeout=5.0)
+        except Exception as error:
+            raise GrabError(
+                f"AVFoundation device listing failed: {_short_error(error)}"
+            ) from None
+        index = select_avfoundation_device(parse_avfoundation_devices(err),
+                                           monitor)
+        if displays is None:
+            displays = enumerate_macos_displays()
+        gw = gh = 0
+        for display in displays or []:
+            if not monitor or display.get("name") == monitor \
+                    or display.get("primary"):
+                gw = _as_int(display.get("width"))
+                gh = _as_int(display.get("height"))
+                break
+        self._width = FFMPEG_WIDTH
+        self._height = ffmpeg_scaled_height(gw, gh) if gw and gh else 180
+        argv = macos_avfoundation_command(fps, index, gw, gh)
+        if popen is not None:
+            try:
+                self._proc = popen(argv, stdout=subprocess.PIPE,
+                                   stderr=subprocess.DEVNULL,
+                                   stdin=subprocess.DEVNULL)
+            except OSError as error:
+                raise GrabError(f"ffmpeg spawn failed: {error}") from None
+        else:
+            self._proc = _spawn_ffmpeg(argv)
+        self._stdout = self._proc.stdout
+
+
+# --------------------------------------------------------------------------
 # Session discovery (§3.1) — pure and injectable for tests
 # --------------------------------------------------------------------------
 
@@ -1341,8 +1961,81 @@ def detect_session(env=None, path_exists=None) -> str:
     return "none"
 
 
+def _resolve_windows_backend(requested: str, kind) -> str:
+    """Windows dispatch (D1): ImageGrab if importable, else gdigrab."""
+    if requested == "windows":
+        if kind == "imagegrab":
+            return "windows-imagegrab"
+        if kind == "gdigrab":
+            return "windows-gdigrab"
+        raise GrabError(
+            "windows backend unavailable: Pillow ImageGrab not importable "
+            "and ffmpeg gdigrab not found")
+    if requested == "auto":
+        if kind == "imagegrab":
+            return "windows-imagegrab"
+        if kind == "gdigrab":
+            return "windows-gdigrab"
+        raise GrabError(
+            "no usable Windows backend: install Pillow (ImageGrab) or "
+            "ffmpeg with gdigrab")
+    raise GrabError(
+        f"{requested} backend requested but not applicable on Windows "
+        "(use --backend windows or auto)")
+
+
+def _resolve_macos_backend(requested: str, kind) -> str:
+    """macOS dispatch (D1): screencapture BMP first, AVFoundation second."""
+    if requested == "macos":
+        if kind == "screencapture":
+            return "macos-screencapture"
+        if kind == "avfoundation":
+            return "macos-avfoundation"
+        raise GrabError(
+            "macos backend unavailable: screencapture binary missing and "
+            "ffmpeg avfoundation not found")
+    if requested == "auto":
+        if kind == "screencapture":
+            return "macos-screencapture"
+        if kind == "avfoundation":
+            return "macos-avfoundation"
+        raise GrabError(
+            "no usable macOS backend: screencapture binary missing and "
+            "ffmpeg avfoundation not found")
+    raise GrabError(
+        f"{requested} backend requested but not applicable on macOS "
+        "(use --backend macos or auto)")
+
+
 def resolve_backend(requested: str, session: str, grim_available: bool,
-                    portal_available: bool = False) -> str:
+                    portal_available: bool = False, platform=None,
+                    windows_kind=None, macos_kind=None) -> str:
+    """Platform dispatch: win32/darwin route to their sub-backends.
+
+    Linux (anything else) keeps the §3.1 session logic exactly;
+    explicit `windows`/`macos` requests on the wrong OS are a clear
+    error, never a silent cascade. `platform` is injectable for tests
+    (default: sys.platform, resolved at call time).
+    """
+    plat = platform if platform is not None else sys.platform
+    if plat == "win32":
+        return _resolve_windows_backend(requested, windows_kind)
+    if plat == "darwin":
+        return _resolve_macos_backend(requested, macos_kind)
+    if requested == "windows":
+        raise GrabError(
+            "windows backend requested but this host is not Windows "
+            f"(platform={plat})")
+    if requested == "macos":
+        raise GrabError(
+            "macos backend requested but this host is not macOS "
+            f"(platform={plat})")
+    return _resolve_linux_backend(requested, session, grim_available,
+                                  portal_available=portal_available)
+
+
+def _resolve_linux_backend(requested: str, session: str, grim_available: bool,
+                           portal_available: bool = False) -> str:
     """Map --backend + detected session to a backend (GrabError if not).
 
     Returns 'grim' | 'x11' | 'portal'. Explicit backends never cascade
@@ -1406,10 +2099,14 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description="Grab the screen (grim/X11) and write visual-signal.json "
                     "for the Director. Local only; no network.")
-    parser.add_argument("--backend", choices=("auto", "grim", "x11", "portal"),
+    parser.add_argument("--backend",
+                        choices=("auto", "grim", "x11", "portal",
+                                 "windows", "macos"),
                         default="auto",
-                        help="capture backend (default: auto; x11 prefers "
-                             "ffmpeg x11grab, falls back to ctypes)")
+                        help="capture backend (default: auto per platform; "
+                             "x11 prefers ffmpeg x11grab, falls back to "
+                             "ctypes; windows/macos are explicit-only "
+                             "outside their own OS)")
     parser.add_argument("--monitor", default="",
                         help="monitor name (default: backend primary)")
     parser.add_argument("--fps", type=int, default=2,
@@ -1441,7 +2138,8 @@ def _portal_token_file():
 
 
 def run(args) -> int:
-    session = detect_session()
+    platform = sys.platform
+    session = detect_session() if platform not in ("win32", "darwin") else "none"
     grim_available = shutil.which("grim") is not None
     # Lazy portal probe: gi/Gst interpreter probing costs up to 3
     # subprocesses x 5 s, so it runs only when portal can actually be
@@ -1452,12 +2150,26 @@ def run(args) -> int:
             args.backend == "auto" and session == "wayland"
             and not grim_available):
         portal_interpreter = find_portal_interpreter()
+    windows_kind = macos_kind = None
+    if platform == "win32" and args.backend in ("auto", "windows"):
+        windows_kind = probe_windows_kind()
+    if platform == "darwin" and args.backend in ("auto", "macos"):
+        macos_kind = probe_macos_kind()
     try:
-        backend = resolve_backend(args.backend, session, grim_available,
-                                  portal_available=portal_interpreter is not None)
+        backend = resolve_backend(
+            args.backend, session, grim_available,
+            portal_available=portal_interpreter is not None,
+            platform=platform, windows_kind=windows_kind,
+            macos_kind=macos_kind)
     except GrabError as error:
-        label = args.backend if args.backend in ("grim", "x11", "portal") else (
-            "grim" if session == "wayland" else "x11")
+        if args.backend in ("grim", "x11", "portal", "windows", "macos"):
+            label = args.backend
+        elif platform == "win32":
+            label = "windows-imagegrab"
+        elif platform == "darwin":
+            label = "macos-screencapture"
+        else:
+            label = "grim" if session == "wayland" else "x11"
         payload = make_payload(0, label, args.monitor, False,
                                error=_short_error(error))
         try:
@@ -1482,6 +2194,20 @@ def run(args) -> int:
     grabber = None
     ffmpeg_grabber = None
     portal_grabber = None
+    platform_grabber = None
+    if backend in ("windows-imagegrab", "windows-gdigrab",
+                   "macos-screencapture", "macos-avfoundation"):
+        try:
+            if backend == "windows-imagegrab":
+                platform_grabber = WindowsImageGrabGrabber(args.monitor)
+            elif backend == "windows-gdigrab":
+                platform_grabber = WindowsGdigrabGrabber(args.monitor, args.fps)
+            elif backend == "macos-screencapture":
+                platform_grabber = MacScreencaptureGrabber(args.monitor)
+            else:
+                platform_grabber = MacAvFoundationGrabber(args.monitor, args.fps)
+        except (GrabError, OSError, TypeError) as error:
+            return startup_failure(error, backend)
     if backend == "portal":
         helper_path = Path(__file__).resolve().parent / PORTAL_HELPER_NAME
         try:
@@ -1519,6 +2245,8 @@ def run(args) -> int:
                     rgb, w, h = grab_grim(effective)
                 elif backend == "portal":
                     rgb, w, h = portal_grabber.grab()
+                elif platform_grabber is not None:
+                    rgb, w, h = platform_grabber.grab()
                 elif payload_backend == "ffmpeg-x11grab":
                     rgb, w, h = ffmpeg_grabber.grab()
                 else:
@@ -1551,7 +2279,7 @@ def run(args) -> int:
     except KeyboardInterrupt:
         return 0
     finally:
-        for source in (grabber, ffmpeg_grabber, portal_grabber):
+        for source in (grabber, ffmpeg_grabber, portal_grabber, platform_grabber):
             if source is not None:
                 try:
                     source.close()

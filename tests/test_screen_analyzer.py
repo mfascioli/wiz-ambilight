@@ -194,39 +194,50 @@ class BackendSelectionTests(unittest.TestCase):
         self.assertEqual(sa.grim_command("DP-1"),
                          ["grim", "-o", "DP-1", "-t", "ppm", "-"])
 
+    # Linux selection cases pin platform="linux": this test host is
+    # Windows (win32), where the same calls now dispatch to the
+    # Windows route by design (S4a-3 platform dispatch tests below).
+    LINUX = {"platform": "linux"}
+
     def test_auto_order(self):
-        self.assertEqual(sa.resolve_backend("auto", "wayland", True), "grim")
-        self.assertEqual(sa.resolve_backend("auto", "x11", False), "x11")
+        lin = self.LINUX
+        self.assertEqual(sa.resolve_backend("auto", "wayland", True, **lin), "grim")
+        self.assertEqual(sa.resolve_backend("auto", "x11", False, **lin), "x11")
         # S4a-2: wayland without grim falls to the portal helper when a
         # capable system python exists; with neither, one clear error.
         self.assertEqual(
-            sa.resolve_backend("auto", "wayland", False, portal_available=True),
+            sa.resolve_backend("auto", "wayland", False,
+                               portal_available=True, **lin),
             "portal")
         with self.assertRaisesRegex(sa.GrabError, "no usable Wayland backend"):
-            sa.resolve_backend("auto", "wayland", False)
+            sa.resolve_backend("auto", "wayland", False, **lin)
         with self.assertRaisesRegex(sa.GrabError, "no graphical session found"):
-            sa.resolve_backend("auto", "none", True)
+            sa.resolve_backend("auto", "none", True, **lin)
 
     def test_explicit_backend_never_cascades(self):
+        lin = self.LINUX
         with self.assertRaises(sa.GrabError):
-            sa.resolve_backend("grim", "x11", True)
+            sa.resolve_backend("grim", "x11", True, **lin)
         with self.assertRaises(sa.GrabError):
-            sa.resolve_backend("grim", "wayland", False)
+            sa.resolve_backend("grim", "wayland", False, **lin)
         with self.assertRaises(sa.GrabError):
-            sa.resolve_backend("x11", "wayland", True)
-        self.assertEqual(sa.resolve_backend("x11", "x11", False), "x11")
-        self.assertEqual(sa.resolve_backend("grim", "wayland", True), "grim")
+            sa.resolve_backend("x11", "wayland", True, **lin)
+        self.assertEqual(sa.resolve_backend("x11", "x11", False, **lin), "x11")
+        self.assertEqual(sa.resolve_backend("grim", "wayland", True, **lin), "grim")
         # Explicit portal without a capable interpreter: clear error,
         # never a silent cascade to grim/x11.
         with self.assertRaisesRegex(
                 sa.GrabError,
                 "portal helper unavailable: no python with "
                 "PyGObject/GStreamer pipewiresrc found"):
-            sa.resolve_backend("portal", "wayland", True, portal_available=False)
+            sa.resolve_backend("portal", "wayland", True,
+                               portal_available=False, **lin)
         with self.assertRaises(sa.GrabError):
-            sa.resolve_backend("portal", "x11", True, portal_available=True)
+            sa.resolve_backend("portal", "x11", True,
+                               portal_available=True, **lin)
         self.assertEqual(
-            sa.resolve_backend("portal", "wayland", False, portal_available=True),
+            sa.resolve_backend("portal", "wayland", False,
+                               portal_available=True, **lin),
             "portal")
 
 
@@ -646,7 +657,8 @@ class PortalFramingAndTokenTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             args = sa.parse_args(["--backend", "auto", "--once",
                                   "--out", str(Path(tmp) / "vs.json")])
-            with mock.patch.object(sa, "detect_session", return_value="wayland"), \
+            with mock.patch.object(sa.sys, "platform", "linux"), \
+                 mock.patch.object(sa, "detect_session", return_value="wayland"), \
                  mock.patch.object(sa.shutil, "which",
                                    return_value="/usr/bin/grim"), \
                  mock.patch.object(sa, "find_portal_interpreter",
@@ -668,7 +680,8 @@ class PortalFramingAndTokenTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             args = sa.parse_args(["--backend", "auto", "--once",
                                   "--out", str(Path(tmp) / "vs.json")])
-            with mock.patch.object(sa, "detect_session", return_value="wayland"), \
+            with mock.patch.object(sa.sys, "platform", "linux"), \
+                 mock.patch.object(sa, "detect_session", return_value="wayland"), \
                  mock.patch.object(sa.shutil, "which", return_value=None), \
                  mock.patch.object(sa, "find_portal_interpreter",
                                    side_effect=fake_find):
@@ -682,6 +695,329 @@ class PortalFramingAndTokenTests(unittest.TestCase):
 
         self.assertIsNone(sa.find_portal_interpreter(
             runner=runner, candidates=["/fake/py1", "/fake/py2"]))
+
+
+def make_bmp(width, height, pixels_topdown, bpp=24, top_down=False):
+    """Synthetic BMP builder; pixels_topdown rows are (r,g,b) tuples."""
+    import struct
+
+    bytes_per_pixel = bpp // 8
+    row_stride = ((width * bytes_per_pixel + 3) // 4) * 4
+    stored_height = -height if top_down else height
+    pixel_bytes = bytearray()
+    rows = list(range(height)) if top_down else list(reversed(range(height)))
+    for y in rows:
+        row = bytearray()
+        for x in range(width):
+            r, g, b = pixels_topdown[y][x]
+            row += bytes([b, g, r] + ([255] if bpp == 32 else []))
+        row += b"\x00" * (row_stride - len(row))
+        pixel_bytes += row
+    header_size = 40
+    offset = 14 + header_size
+    file_header = b"BM" + struct.pack("<IHHI", offset + len(pixel_bytes), 0, 0, offset)
+    info_header = struct.pack(
+        "<IiiHHIIiiII", header_size, width, stored_height, 1, bpp, 0,
+        len(pixel_bytes), 2835, 2835, 0, 0)
+    return bytes(file_header + info_header + pixel_bytes)
+
+
+class BmpParserTests(unittest.TestCase):
+    PIXELS = [[(255, 0, 0), (0, 255, 0)],          # top row
+              [(0, 0, 255), (255, 255, 255)]]      # bottom row
+
+    def test_24bpp_bottom_up_with_padding(self):
+        rgb, w, h = sa.parse_bmp(make_bmp(2, 2, self.PIXELS, bpp=24))
+        self.assertEqual((w, h), (2, 2))
+        flat = bytes([c for row in self.PIXELS for px in row for c in px])
+        self.assertEqual(rgb, flat)  # flipped back to top-down RGB
+
+    def test_32bpp_top_down_ignores_alpha(self):
+        rgb, w, h = sa.parse_bmp(make_bmp(2, 2, self.PIXELS, bpp=32, top_down=True))
+        flat = bytes([c for row in self.PIXELS for px in row for c in px])
+        self.assertEqual((rgb, w, h), (flat, 2, 2))
+
+    def test_huge_declared_dimensions_rejected_before_allocation(self):
+        # Corrupt header claiming 100000x100000 over a tiny buffer: the
+        # size pre-check must reject it as ValueError, never attempting
+        # a ~30 GB output allocation (MemoryError).
+        import struct
+
+        patched = bytearray(make_bmp(2, 2, self.PIXELS, bpp=24))
+        struct.pack_into("<i", patched, 18, 100000)
+        struct.pack_into("<i", patched, 22, 100000)
+        with self.assertRaises(ValueError):
+            sa.parse_bmp(bytes(patched))
+
+    def test_invalid_bmps(self):
+        good = make_bmp(2, 2, self.PIXELS, bpp=24)
+        with self.assertRaises(ValueError):  # bad magic
+            sa.parse_bmp(b"ZZ" + good[2:])
+        with self.assertRaises(ValueError):  # truncated raster
+            sa.parse_bmp(good[:-4])
+        with self.assertRaises(ValueError):  # truncated header
+            sa.parse_bmp(good[:20])
+        # bpp 8: patch the bpp field in an otherwise valid file.
+        import struct
+        patched = bytearray(good)
+        struct.pack_into("<H", patched, 28, 8)
+        with self.assertRaises(ValueError):
+            sa.parse_bmp(bytes(patched))
+        # compression != 0 (BI_RGB only)
+        patched = bytearray(good)
+        struct.pack_into("<I", patched, 30, 1)
+        with self.assertRaises(ValueError):
+            sa.parse_bmp(bytes(patched))
+
+
+class MacEnumerationTests(unittest.TestCase):
+    SAMPLE = """
+Graphics/Displays:
+
+    Apple M1:
+
+      Chipset Model: Apple M1
+      Displays:
+
+        DELL U2415:
+
+          Resolution: 1920 x 1200
+          UI Looks like: 1920 x 1125 @ 60 Hz
+          Mirror: Off
+          Online: Yes
+
+        Color LCD:
+
+          Display Type: Built-in Retina LCD
+          Resolution: 2560 x 1600 Retina
+          Main Display: Yes
+          Mirror: Off
+          Online: Yes
+"""
+
+    def test_parse_main_display_second_and_logical_size(self):
+        displays = sa.parse_system_profiler(self.SAMPLE)
+        self.assertEqual([d["name"] for d in displays], ["DELL U2415", "Color LCD"])
+        self.assertFalse(displays[0]["primary"])
+        self.assertTrue(displays[1]["primary"])  # main is SECOND here
+        self.assertEqual((displays[0]["width"], displays[0]["height"]), (1920, 1125))
+        self.assertEqual((displays[1]["width"], displays[1]["height"]), (2560, 1600))
+
+    def test_display_index_selection(self):
+        displays = sa.parse_system_profiler(self.SAMPLE)
+        self.assertEqual(sa.macos_display_index(displays, ""), 2)  # main
+        self.assertEqual(sa.macos_display_index(displays, "DELL U2415"), 1)
+        self.assertEqual(sa.macos_display_index(displays, "Color LCD"), 2)
+        self.assertEqual(sa.macos_display_index([], ""), 1)  # fallback -D 1
+        self.assertEqual(sa.macos_display_index(displays, "9"), 9)
+
+    def test_explicit_display_name_must_resolve(self):
+        displays = sa.parse_system_profiler(self.SAMPLE)
+        with self.assertRaisesRegex(sa.GrabError, "display name not found"):
+            sa.macos_display_index(displays, "No Such Display")
+        with self.assertRaisesRegex(
+                sa.GrabError, "cannot resolve display name without enumeration"):
+            sa.macos_display_index([], "Color LCD")
+        # Empty request keeps the forgiving fallback (covered above too).
+        self.assertEqual(sa.macos_display_index([], ""), 1)
+        # Numeric requests stay direct indexes even without enumeration.
+        self.assertEqual(sa.macos_display_index([], "3"), 3)
+
+
+class WindowsMonitorSelectionTests(unittest.TestCase):
+    MONITORS = [
+        {"name": r"\\.\DISPLAY1", "x": 0, "y": 0, "w": 1920, "h": 1080, "primary": True},
+        {"name": r"\\.\DISPLAY2", "x": -1920, "y": 0, "w": 1920, "h": 1080, "primary": False},
+    ]
+
+    def test_primary_by_flag_and_origin(self):
+        self.assertEqual(sa.select_windows_monitor(self.MONITORS, "")["name"],
+                         r"\\.\DISPLAY1")
+        no_flag = [dict(m, primary=False) for m in self.MONITORS]
+        self.assertEqual(sa.select_windows_monitor(no_flag, "")["name"],
+                         r"\\.\DISPLAY1")  # contains (0,0)
+        shuffled = [self.MONITORS[1], dict(self.MONITORS[0], primary=False)]
+        self.assertEqual(sa.select_windows_monitor(shuffled, "")["name"],
+                         r"\\.\DISPLAY1")
+
+    def test_by_name_and_index(self):
+        self.assertEqual(
+            sa.select_windows_monitor(self.MONITORS, r"\\.\DISPLAY2")["x"], -1920)
+        self.assertEqual(sa.select_windows_monitor(self.MONITORS, "2")["name"],
+                         r"\\.\DISPLAY2")
+        self.assertEqual(sa.select_windows_monitor(self.MONITORS, "1")["name"],
+                         r"\\.\DISPLAY1")
+
+    def test_explicit_missing_name_is_clear_error(self):
+        with self.assertRaises(sa.GrabError):
+            sa.select_windows_monitor(self.MONITORS, r"\\.\DISPLAY9")
+        with self.assertRaises(sa.GrabError):
+            sa.select_windows_monitor(self.MONITORS, "7")
+
+    def test_probe_windows_kind_fake(self):
+        def no_pil(_name):
+            return None
+
+        def which_ffmpeg(_name):
+            return "/usr/bin/ffmpeg"
+
+        def runner_gdigrab(_argv, timeout):
+            return 0, b" DE gdigrab  GDI screen capture\n"
+
+        self.assertEqual(
+            sa.probe_windows_kind(find_spec=no_pil, which=which_ffmpeg,
+                                  runner=runner_gdigrab), "gdigrab")
+
+        def runner_none(_argv, _timeout):
+            return 1, b""
+
+        self.assertIsNone(
+            sa.probe_windows_kind(find_spec=no_pil, which=lambda _n: None,
+                                  runner=runner_none))
+        self.assertEqual(
+            sa.probe_windows_kind(find_spec=lambda _n: object(),
+                                  which=lambda _n: None,
+                                  runner=runner_none), "imagegrab")
+
+    def test_gdigrab_builder_negative_offsets_separate_argv(self):
+        command = sa.windows_gdigrab_command(2, -1920, 0, 1920, 1080)
+        self.assertEqual(command[command.index("-offset_x") + 1], "-1920")
+        self.assertEqual(command[command.index("-offset_y") + 1], "0")
+        self.assertEqual(command[command.index("-video_size") + 1], "1920x1080")
+        self.assertEqual(command[command.index("-vf") + 1],
+                         "scale=320:180,format=rgb24")
+        self.assertEqual(command[command.index("-i") + 1], "desktop")
+
+
+class WindowsImageGrabFakeTests(unittest.TestCase):
+    def _install_fake_pil(self, grab):
+        import types
+
+        pil = types.ModuleType("PIL")
+        image_grab = types.ModuleType("PIL.ImageGrab")
+        image_grab.grab = grab
+        saved = {key: sys.modules.get(key) for key in ("PIL", "PIL.ImageGrab")}
+        sys.modules["PIL"] = pil
+        sys.modules["PIL.ImageGrab"] = image_grab
+        return saved
+
+    def _restore(self, saved):
+        for key, value in saved.items():
+            if value is None:
+                sys.modules.pop(key, None)
+            else:
+                sys.modules[key] = value
+
+    def test_fake_imagegrab_payload_zones(self):
+        seen = {}
+
+        class FakeImage:
+            mode = "RGB"
+            size = (16, 12)
+
+            def tobytes(self):
+                row = bytes([255, 0, 0] * 8 + [0, 0, 255] * 8)
+                return row * 12
+
+        def grab(bbox=None, **_kw):
+            seen["bbox"] = bbox
+            return FakeImage()
+
+        saved = self._install_fake_pil(grab)
+        try:
+            grabber = sa.WindowsImageGrabGrabber(
+                "", monitors=[{"name": r"\\.\DISPLAY1", "x": 0, "y": 0,
+                               "w": 16, "h": 12, "primary": True}])
+            rgb, w, h = grabber.grab()
+        finally:
+            self._restore(saved)
+        self.assertEqual(seen["bbox"], (0, 0, 16, 12))
+        self.assertEqual((w, h), (16, 12))
+        zones, stats, _w, _h = sa.frame_to_payload(rgb, w, h)
+        self.assertEqual(zones["left"], [255, 0, 0])
+        self.assertEqual(zones["right"], [0, 0, 255])
+        self.assertIsNotNone(stats)
+
+    def test_fake_imagegrab_raising_becomes_grab_error(self):
+        def grab(bbox=None):
+            raise RuntimeError("no desktop")
+
+        saved = self._install_fake_pil(grab)
+        try:
+            grabber = sa.WindowsImageGrabGrabber(
+                "", monitors=[{"name": r"\\.\DISPLAY1", "x": 0, "y": 0,
+                               "w": 2, "h": 2, "primary": True}])
+            with self.assertRaises(sa.GrabError):
+                grabber.grab()
+        finally:
+            self._restore(saved)
+
+
+class AvFoundationTests(unittest.TestCase):
+    DEVICES = (
+        "[AVFoundation indev @ 0x7f9] [0] FaceTime HD Camera\n"
+        "[AVFoundation indev @ 0x7f9] [2] Capture screen 1\n"
+        "[AVFoundation indev @ 0x7f9] [3] Capture screen 2\n"
+    )
+
+    def test_parse_and_select_by_name(self):
+        devices = sa.parse_avfoundation_devices(self.DEVICES)
+        self.assertEqual(devices, [(0, "FaceTime HD Camera"),
+                                   (2, "Capture screen 1"),
+                                   (3, "Capture screen 2")])
+        self.assertEqual(sa.select_avfoundation_device(devices, ""), 2)
+        self.assertEqual(
+            sa.select_avfoundation_device(devices, "Capture screen 2"), 3)
+        with self.assertRaises(sa.GrabError):
+            sa.select_avfoundation_device(devices, "No such device")
+
+    def test_builder_with_resolved_index_and_geometry(self):
+        command = sa.macos_avfoundation_command(2, 3, 1920, 1080)
+        self.assertEqual(command[command.index("-i") + 1], "3:none")
+        self.assertEqual(command[command.index("-vf") + 1],
+                         "scale=320:180,format=rgb24")
+        # No enumerated geometry: declared fallback height 180.
+        fallback = sa.macos_avfoundation_command(2, 3)
+        self.assertEqual(fallback[fallback.index("-vf") + 1],
+                         "scale=320:180,format=rgb24")
+
+
+class PlatformDispatchTests(unittest.TestCase):
+    def test_win32_routes_to_windows(self):
+        self.assertEqual(
+            sa.resolve_backend("auto", "none", False, platform="win32",
+                               windows_kind="imagegrab"), "windows-imagegrab")
+        self.assertEqual(
+            sa.resolve_backend("auto", "none", False, platform="win32",
+                               windows_kind="gdigrab"), "windows-gdigrab")
+        self.assertEqual(
+            sa.resolve_backend("windows", "none", False, platform="win32",
+                               windows_kind="gdigrab"), "windows-gdigrab")
+        with self.assertRaises(sa.GrabError):
+            sa.resolve_backend("auto", "none", False, platform="win32",
+                               windows_kind=None)
+        with self.assertRaises(sa.GrabError):  # explicit linux backend on win32
+            sa.resolve_backend("grim", "wayland", True, platform="win32")
+
+    def test_darwin_routes_to_macos(self):
+        self.assertEqual(
+            sa.resolve_backend("auto", "none", False, platform="darwin",
+                               macos_kind="screencapture"), "macos-screencapture")
+        self.assertEqual(
+            sa.resolve_backend("macos", "none", False, platform="darwin",
+                               macos_kind="avfoundation"), "macos-avfoundation")
+        with self.assertRaises(sa.GrabError):
+            sa.resolve_backend("x11", "x11", False, platform="darwin")
+
+    def test_linux_intact_and_cross_platform_explicit_errors(self):
+        self.assertEqual(
+            sa.resolve_backend("auto", "wayland", True, platform="linux"), "grim")
+        with self.assertRaises(sa.GrabError):
+            sa.resolve_backend("windows", "none", False, platform="linux")
+        with self.assertRaises(sa.GrabError):
+            sa.resolve_backend("macos", "none", False, platform="linux")
+        with self.assertRaises(sa.GrabError):
+            sa.resolve_backend("windows", "none", False, platform="darwin")
 
 
 class RealCaptureIntegrationTests(unittest.TestCase):
@@ -714,6 +1050,28 @@ class RealCaptureIntegrationTests(unittest.TestCase):
             self.skipTest("no gi/GStreamer system python or Wayland on this host")
         helper = ROOT / "contrib" / "portal-helper.py"
         grabber = sa.PortalGrabber(interpreter, helper, None)
+        try:
+            rgb, w, h = grabber.grab()
+        finally:
+            grabber.close()
+        zones, stats, _w, _h = sa.frame_to_payload(rgb, w, h)
+        self.assertIsNotNone(zones["all"])
+        self.assertIsNotNone(stats)
+
+    def test_windows_imagegrab_real_once_when_pil_present(self):
+        import importlib.util as _ilu
+        if sys.platform != "win32" or _ilu.find_spec("PIL.ImageGrab") is None:
+            self.skipTest("no Pillow ImageGrab on this host")
+        grabber = sa.WindowsImageGrabGrabber("")
+        rgb, w, h = grabber.grab()
+        zones, stats, _w, _h = sa.frame_to_payload(rgb, w, h)
+        self.assertIsNotNone(zones["all"])
+        self.assertIsNotNone(stats)
+
+    def test_windows_gdigrab_real_when_ffmpeg_present(self):
+        if sys.platform != "win32" or not sa.ffmpeg_gdigrab_available():
+            self.skipTest("no ffmpeg gdigrab on this host")
+        grabber = sa.WindowsGdigrabGrabber("", 2)
         try:
             rgb, w, h = grabber.grab()
         finally:
