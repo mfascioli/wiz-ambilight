@@ -170,7 +170,7 @@ Shaper; EQ and Dynamics stay visible but are tagged **AUDIO ONLY** and dimmed.
 Audio reactions use the full chain, with EQ and Dynamics shaping the band levels
 before the bus and shaper.
 
-![The panel in use: a left spine with live previews (Now stopped, Rooms 8 of 8 online, Scenes none playing, Studio global EQ scope, Mixer master 100 percent), the Now remote reading Stopped with Source mode and Reaction selects and a ghost play button, scene tiles for Focus, Movie night and Warm evening all not playing, the Director mood chip beside the Now remote chips, a Light levels bank with one amber slider per group, and the amber Play sync orb fixed at the bottom right; the status reads v2.0.0-beta.4](docs/gui.png)
+![The panel in use: a left spine with live previews (Now stopped, Rooms 8 of 8 online, Scenes none playing, Studio global EQ scope, Mixer master 100 percent), the Now remote reading Stopped with Source mode and Reaction selects and a ghost play button, scene tiles for Focus, Movie night and Warm evening all not playing, the Director mood chip beside the Now remote chips, a Light levels bank with one amber slider per group, and the amber Play sync orb fixed at the bottom right; the status reads v2.0.0-beta.5](docs/gui.png)
 <sub>Demo mode at 1920×1080: the browser drives the Session board, a scene runs as clips on the two wall lamps, the six modules shape the look, and the mixer trims groups and bulbs.</sub>
 
 ### Clips, holds and the live mix

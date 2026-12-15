@@ -4,6 +4,21 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
 
 ## Unreleased
 
+## 2.0.0-beta.5 - 2026-12-15
+
+- **Handoff release (documentation):** no behaviour changes since
+  beta.4. The substantive change is the pending-corrections roadmap
+  added as §13 of `docs/screen-director.md` — every verified open item
+  from the S1–S7 audits (live-evidence gates LIVE-1/LIVE-2 and the
+  MINOR-D/W/P/S/A fixes) recorded with severity, location, fix
+  direction and suggested acceptance for the next session.
+- **Known live gates still pending:** LIVE-1 (run the Lua `loadfile`
+  check and the extracted `grid_stats_finish` tests on a machine with
+  a Lua interpreter — they skip by design where none exists) and
+  LIVE-2 (one real capture per backend route on its native
+  OS/session, results recorded in the §13 table). Neither was run for
+  this release either; both remain declared open gates, not passes.
+
 ## 2.0.0-beta.4 - 2026-12-15
 
 - **Design contract for screen and system audio:** `docs/screen-director.md`

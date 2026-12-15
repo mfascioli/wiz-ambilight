@@ -232,7 +232,7 @@ STRIPS = (
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--out", type=Path, default=HERE)
-    p.add_argument("--version", default="v2.0.0-beta.4")
+    p.add_argument("--version", default="v2.0.0-beta.5")
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     hero(a.out / "banner.png", a.version)
