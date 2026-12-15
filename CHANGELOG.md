@@ -4,6 +4,52 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
 
 ## Unreleased
 
+## 1.14.0-beta.1 - 2026-12-15
+
+- **Beta.5 backend on the 1.13 panel:** this beta carries the improved
+  backend developed for the v2.0.0 betas on top of the unchanged 1.13
+  panel — same layout, tokens, Merriweather type and controls, nothing
+  visual moved. The sync gains the mix bus with per-track gain, hue,
+  saturation, mute/solo and clip holds (`mix.json`, missing file =
+  identity), per-group EQ band overrides and per-group dynamics that
+  inherit the global settings exactly when unset, and an eight-stop
+  OKLab range gradient with a persistent physical range order. Mix
+  and per-group settings are reachable through the `/api/mix` and
+  `/api/range-order` endpoints and the CLI; the panel gains no new
+  controls, and editing the range Low/High pair still rebuilds the
+  gradient from those two colours.
+- **Windows (beta):** one shared path resolver for Python and Lua
+  (config, runtime and mpv scripts directories), Lua install/launch
+  on Windows, DACL-protected private files via `platform_acl.py`,
+  sync adoption by real command line, a native file picker, Windows
+  UDP resets treated as missing replies, and Linux/macOS/Windows CI
+  legs. A real-mpv end-to-end run on Windows is still pending
+  maintainer verification.
+- **Director and sidecars (off by default):** the heuristic mood
+  Director (`director.py`, sensitivity clamped, stale-signal safe)
+  can be wired into the sync from the CLI/config, fed by Lua grid
+  stats and by the new `contrib/screen-analyzer.py`,
+  `contrib/audio-analyzer.py` and `contrib/portal-helper.py`
+  sidecars, which write `visual-signal.json` / `audio-signal.json`
+  and are never auto-started. See `docs/screen-director.md`.
+- **Measured transport:** `--diagnose` reports packets sent, replies,
+  latency and drops per bulb, so re-sending and reconciliation
+  decisions can be measured instead of guessed.
+- **Panel performance, no visual change:** actions are serialized
+  instead of dropped while busy, identical snapshots skip the render
+  pass, canvas contexts and EQ draws are cached, EQ/COMP saves
+  capture their payload when scheduled, drags coalesce through
+  `requestAnimationFrame` and no longer force band-strip rebuilds
+  (focus survives re-renders), the EQ knobs gain full keyboard
+  control, and cancelled touches no longer stick drags.
+- **Compatibility kept from 1.13:** scenes apply directly to the
+  bulbs — native WiZ scenes and white-temperature looks included —
+  even while the sync runs, instead of becoming mix clip holds;
+  holds written through `/api/mix` still compose with scene capture
+  (WYSIWYG) and are released per lamp by a direct apply. Configs
+  written by older versions load unchanged; the new keys are dropped
+  safely by older binaries.
+
 ## 1.13.0 - 2026-12-01
 
 - **Restored controls:** the panel brings back capabilities that still existed
