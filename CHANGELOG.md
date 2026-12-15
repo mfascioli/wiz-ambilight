@@ -4,6 +4,67 @@ Releases before 1.4.0 were never tagged; their history is in `git log`.
 
 ## Unreleased
 
+## 2.0.0-beta.3 - 2026-12-15
+
+- **Complete redesign from tournament ZERO:** the beta.2 synthesis is
+  superseded by a from-scratch tournament (10 designers × 2 proposals plus
+  the beta.2 incumbent, scored by 10 jurors). The user chose designer-
+  apple's "The Stage" after seeing the winners PDF, and the synthesis was
+  rebuilt around that choice, keeping the reaction algorithms, setters and
+  contracts unchanged.
+- **Shell — spine and one orb:** the pill topbar, segmented tabs and status
+  footer are gone. A fixed left spine carries the contents index with live
+  previews from the snapshot (state word, online count with bulb dots,
+  holds, EQ scope, master %) and the quiet facts at its foot; one fixed
+  orb is the only primary transport toggle in every view (`Play sync` /
+  `Stop sync` by state, same start/stop path; the old `stopBtn` is
+  retired), a static amber perimeter lights while sync runs, and every
+  view reserves the orb's footprint so no control sits under it.
+- **Now as a stage:** the sentence title (derived only from real holds)
+  leads, a vignette row flows the real media name into one dot per group
+  at its real level, the Source and Reaction selects live only here, the
+  remote Play is a ghost mirror that only focuses the orb, the level bank
+  is a ruled ledger through the existing setter, scene tiles read
+  **Play everywhere** / **Stop this scene**, and the EQ summary keeps its
+  real curve with the scope as a readout into Studio.
+- **Rooms plan + absorbing bench:** a sentence title, corporeal plan with
+  in-flow tiles (zero overlap measured), group cards, and an always-visible
+  bench that absorbs the selected bulb's popover fields inline (colour
+  hold and direct picker, white temperature, WiZ scene + speed, zone,
+  sync inclusion, Identify, two-step Forget) through their real setters.
+  The popover survives only for broad targets and direct dimming, opened
+  from the bench button; the browser is conserved with its exact wiring,
+  and its fold stays retired with the persisted state intact.
+- **Scenes posters over the board:** gradient poster cards in a flowing
+  grid (state pill, real holding count, Play everywhere / Stop this scene /
+  Delete always visible) above the canonical clip board, which keeps its
+  per-group/per-bulb granularity, STOP row and R7a labels. The window
+  sentence counts only holds carrying a scene clip and reads loaded vs
+  playing by the real sync state. Stop all and Capture stay in the head.
+- **Studio signal path:** a sentence title and large numbered path-jump
+  nodes (aria-current, Alt+0–5, reduced-motion) over full-width terraces
+  with flow arrows. The EQ scope is a full-width DAW bar with a consequence
+  phrase (same setter; the header segmented pill is retired) and the EQ
+  body flows graph-first with no side rails. Dynamics keeps only its real
+  fields (Gate, Punch, Rise, Fall, existing Preset/Auto); the tournament's
+  Ratio/Knee/Makeup were not invented.
+- **Mixer native horizontal rows:** the vertical vf faders are retired
+  (grep-verified zero live references); bulb rows, shelf trims and the
+  master are native fat ranges reusing the `vfSet` quantize/commit logic
+  (260 ms debounce, immediate commit on pointer release, Shift+arrows
+  coarse step, dblclick reset, anti-remount drag guard). The master still
+  reads back its session-written value — the snapshot does not project
+  master, a declared pre-existing limit.
+- **Responsive close-out:** the final matrix is measured clean (1920×1080,
+  1600×900, 1440×1000, 1180×900, 900×900, 390×844 × five views: no page
+  scroll or overflow, orb and sampled controls hit-testable, tiles at zero
+  overlap), including two fixes found by measuring: the orb reserve
+  restored at ≤720px (the Mixer RESET was stranded under the orb at
+  390px) and Source label/value stacking at 390px. Performance contracts
+  (snapshot-diff, view gating, signature-guarded renders) and accessibility
+  floors carry over unchanged. The README intentionally keeps its restored
+  v1.14.0 text for this beta, by express user request.
+
 ## 2.0.0-beta.2 - 2026-12-14
 
 - **Complete redesign from the tournament:** the beta.1 Apple shell is

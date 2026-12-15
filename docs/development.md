@@ -697,13 +697,14 @@ before treating a failure as a regression.
 
 ```bash
 python3 assets/banner.py            # rewrite the hero and the section strips
-python3 assets/banner.py --version v2.0.0-beta.2
+python3 assets/banner.py --version v2.0.0-beta.3
 ```
 
 `assets/banner.py` needs Pillow and numpy; neither is imported at playback
 time. It is deterministic, and the committed PNGs should reproduce byte for
 byte. The hero carries the version chip, so bump the `?v=` query in the README
-when `VERSION` changes. The architecture source and render live next to each
+when `VERSION` changes (deliberately not bumped for beta.3: the README keeps
+its restored v1.14.0 text byte for byte by express user request). The architecture source and render live next to each
 other in `docs/`; edit the `.mmd`, re-render the `.svg` and update the
 exposed-interface callout together.
 
