@@ -67,13 +67,9 @@ def run_steps(d, t0, steps, dt, visual_fn, audio_fn, family="video"):
 # Audio dicts use rms/peak/bands in dBFS like lua audio_json().
 
 def horror_pair(i, t):
-    v = vis(i, t, (20, 17, 15))
-    # alternating crest spikes: horror keys on crest/darkness, not mean flux
-    spike = i % 2 == 0
-    bands = [-8, -10, -14, -20, -26, -30, -34, -38] if spike else [-32] * 8
-    # peak stays hot while RMS collapses between spikes: sustained crest
-    return v, aud(i, t, rms=-16 if spike else -34, peak=-2,
-                  bands=bands, crest=14 if spike else 32)
+    v = vis(i, t, (12, 14, 20))
+    # steady hot peak over low RMS: sustained crest is horror's signature
+    return v, aud(i, t, rms=-26, peak=-2, bands=[-26] * 8, crest=24)
 
 
 def suspense_pair(i, t):
@@ -122,8 +118,8 @@ def drama_pair(i, t):
 
 
 def calm_pair(i, t):
-    v = vis(i, t, (170, 180, 190))
-    return v, aud(i, t, rms=-28, peak=-20, bands=[-32] * 8, crest=8)
+    v = vis(i, t, (200, 210, 220))
+    return v, aud(i, t, rms=-24, peak=-16, bands=[-32] * 8, crest=8)
 
 
 def party_pair(i, t):
@@ -442,24 +438,31 @@ class BlockerRegressionTests(unittest.TestCase):
     """Reviewer blockers B1/B2/M1 (pre-commit micro-correction)."""
 
     def test_b1_idle_entry_immediate_on_valid_signal(self):
+        # Discriminating form (S1.1 item 1): the incumbent's dwell still
+        # has >=5 s to run when the idle-top valid signal arrives; the
+        # switch must land strictly before entry+10 s (the old code, which
+        # gated idle entry on dwell+margin, could not switch before then).
         d = Director()
         t = 0.0
         dec = None
         entered_at = None
-        for i in range(20):  # action incumbency, entered at ~3-4 s
+        for i in range(12):  # 6 s of action evidence; entry at ~3-4 s
             dec = d.step(t, *action_pair(i, t))
+            if dec.mood == "action" and entered_at is None:
+                entered_at = t
             t += 0.5
         self.assertEqual(dec.mood, "action")
+        self.assertIsNotNone(entered_at)
         switched_at = None
         for i in range(30):
             dec = d.step(t, *idle_pair(100 + i, t))
-            if dec.mood == "idle" and switched_at is None:
+            if dec.mood == "idle":
                 switched_at = t
+                break
             t += 0.5
         self.assertIsNotNone(switched_at)
-        # well inside the 10 s dwell: idle entry waited for neither
-        # dwell nor the +0.12 margin (B1).
-        self.assertLess(switched_at, 20.0)
+        self.assertLess(switched_at, entered_at + 10.0)  # dwell not yet expired
+        self.assertLess(switched_at, entered_at + 8.0)   # >=2 s of dwell remained
 
     def test_b2_featureless_valid_never_invents_mood(self):
         d = Director()
@@ -518,6 +521,189 @@ class BlockerRegressionTests(unittest.TestCase):
         self.assertFalse(dec.video_valid)
         # audio-led now: warm stale visual features must not sustain romance
         self.assertIn(dec.mood, ("calm", "idle"))
+
+
+class EmaDecayTests(unittest.TestCase):
+    """S1.1 item 2: absent fields decay to neutral and prune."""
+
+    def test_absent_field_decays_and_prunes(self):
+        d = Director()
+        dec = settle_mood(d, party_pair)
+        self.assertEqual(dec.mood, "party")
+        self.assertIn("loud", d._feat_a)
+        t = 22.0
+        for i in range(14):  # 7 s: audio valid (bands) but rms/peak gone
+            v = party_pair(500 + i, t)[0]
+            a = AudioSignal(seq=600 + i, ts=t, bands_db=(-30.0,) * 8)
+            dec = d.step(t, v, a)
+            t += 0.5
+        self.assertNotIn("loud", d._feat_a)
+        self.assertNotEqual(dec.mood, "party")
+
+    def test_brief_dropout_keeps_short_memory_no_flicker(self):
+        d = Director()
+        dec = settle_mood(d, party_pair)
+        self.assertEqual(dec.mood, "party")
+        before = d._feat_a.get("loud", 0.0)
+        v, a = party_pair(900, 21.7)
+        a = AudioSignal(seq=901, ts=21.7, bands_db=a.bands_db)
+        dec = d.step(21.7, v, a)  # dt=0.2 < tau: short memory survives
+        self.assertEqual(dec.mood, "party")
+        self.assertIn("loud", d._feat_a)
+        self.assertGreater(d._feat_a["loud"], 0.5 * before)
+
+
+class IdleExitGateTests(unittest.TestCase):
+    """S1.1 item 3: triple-confirmation idle exit (3 s + 0.5 s + EMA agree)."""
+
+    def test_single_step_spike_does_not_exit_idle(self):
+        d = Director()
+        dec = None
+        t = 0.0
+        for i in range(8):  # 4 s of evidenced idle signal
+            dec = d.step(t, *idle_pair(i, t))
+            t += 0.5
+        self.assertEqual(dec.mood, "idle")
+        # One loud step: confirmation window (0.5 s) cannot be met in the
+        # spike's own step — the gate that matters is asserted right here.
+        dec = d.step(t, *party_pair(50, t))
+        self.assertEqual(dec.mood, "idle")
+        t += 0.5
+        for i in range(20):
+            dec = d.step(t, *idle_pair(60 + i, t))
+            t += 0.5
+        self.assertEqual(dec.mood, "idle")
+
+    def test_near_tie_sustained_never_exits_idle(self):
+        # Steady near-tie vector (calm vs sad margin ~0.014 < 0.03 floor):
+        # the raw candidate never clears IDLE_EXIT_MARGIN, so idle holds.
+        def tie_pair(i, t):
+            return (vis(i, t, (160, 168, 178)),
+                    aud(i, t, rms=-27, peak=-19, bands=[-31] * 8, crest=8))
+
+        d = Director()
+        dec = None
+        t = 0.0
+        for i in range(40):
+            dec = d.step(t, *tie_pair(i, t))
+            self.assertEqual(dec.mood, "idle")
+            t += 0.5
+
+    def test_sustained_candidate_exits_after_gates(self):
+        d = Director()
+        dec = None
+        t = 0.0
+        for i in range(8):  # 4 s evidenced idle baseline
+            dec = d.step(t, *idle_pair(i, t))
+            t += 0.5
+        self.assertEqual(dec.mood, "idle")
+        exited_at = None
+        for i in range(20):
+            dec = d.step(t, *party_pair(200 + i, t))
+            if dec.mood == "party" and exited_at is None:
+                exited_at = t
+                break
+            t += 0.5
+        self.assertIsNotNone(exited_at)
+        self.assertGreaterEqual(exited_at, 4.0)  # gates (i)+(ii) respected
+
+
+class ActiveTimeTests(unittest.TestCase):
+    """S1.1 item 4: all Director clocks run in active (running) time."""
+
+    def test_long_pause_does_not_consume_dwell(self):
+        d = Director()
+        t = 0.0
+        active = 0.0
+        entered_active = None
+        dec = None
+        for i in range(24):  # action evidence; record active-time entry
+            active += 0.5
+            dec = d.step(t, *action_pair(i, t))
+            if dec.mood == "action" and entered_active is None:
+                entered_active = active
+            t += 0.5
+        self.assertEqual(dec.mood, "action")
+        self.assertIsNotNone(entered_active)
+        # +3600 s wall pause, then horror evidence resumes
+        d.step(t + 3600.0, running=False)
+        t = t + 3600.5
+        switched_active = None
+        for i in range(60):
+            active += 0.5
+            dec = d.step(t, *horror_pair(300 + i, t))
+            if dec.mood != "action" and switched_active is None:
+                switched_active = active
+            t += 0.5
+        self.assertIsNotNone(switched_active)
+        # the pause did not spend dwell: expiry is 10 active seconds after entry
+        self.assertGreaterEqual(switched_active - entered_active, 10.0)
+
+    def test_long_pause_grants_no_idle_credit(self):
+        d = Director()
+        t = 0.0
+        for i in range(4):  # 2 s of evidenced idle signal (< 3 s gate)
+            d.step(t, *idle_pair(i, t))
+            t += 0.5
+        d.step(t + 3600.0, running=False)
+        t += 3600.5
+        # First resumed step: only 2.0 active evidenced seconds exist, so
+        # the 3 s gate cannot pass yet — the +3600 s pause added nothing.
+        dec = d.step(t, *party_pair(400, t))
+        self.assertEqual(dec.mood, "idle")
+
+    def test_flash_cooldown_survives_pause(self):
+        d = Director()
+        dec = settle_mood(d, horror_pair)
+        self.assertEqual(dec.mood, "horror")
+        t = 22.0
+        v = vis(700, t, (20, 17, 15))
+        aq = aud(701, t, rms=-38, peak=-30, bands=[-34] * 8, crest=0)
+        d.step(t, v, aq)  # quiet tick: establishes the pre-spike loudness
+        a = aud(702, t + 0.5, rms=-6, peak=-1, bands=[-34] * 8, crest=28)
+        dec = d.step(t + 0.5, v, a)
+        self.assertTrue(any(e.kind == "jump_scare" for e in dec.transient_events))
+        d.step(t + 3600.0, running=False)
+        t2 = t + 3600.5
+        v2 = vis(702, t2, (20, 17, 15))
+        a2 = aud(703, t2, rms=-4, peak=-1, bands=[-10] * 8, crest=28)
+        dec = d.step(t2, v2, a2)
+        # active time barely advanced: cooldown still in force, no re-flash
+        self.assertFalse(any(e.kind == "jump_scare" for e in dec.transient_events))
+
+    def test_resume_rebaselines_comparators(self):
+        d = Director()
+        dec = settle_mood(d, party_pair)
+        self.assertEqual(dec.mood, "party")
+        d.step(100.0, running=False)
+        # wildly different bands/zones on resume: no fabricated events
+        v = visual_from_zones(900, 100.5, zones=zones((255, 255, 255)))
+        a = aud(901, 100.5, rms=-2, peak=0, bands=[0] * 8, crest=30)
+        dec = d.step(100.5, v, a)
+        self.assertEqual(dec.transient_events, ())
+        self.assertEqual(dec.transient_multiplier, 1.0)
+
+    def test_beat_phase_is_caller_authority(self):
+        d = Director()
+        dec = settle_mood(d, party_pair)
+        self.assertEqual(dec.mood, "party")
+        self.assertIsNotNone(d._last_onset_at)  # internal onset history exists
+        t = 22.0
+        v, a_full = party_pair(950, t)
+        # explicit None phase: onset may fire, but no phase excess
+        a_none = AudioSignal(seq=951, ts=t, rms_db=a_full.rms_db,
+                             peak_db=a_full.peak_db, crest_db=a_full.crest_db,
+                             bands_db=a_full.bands_db, onset=True, beat_phase=None)
+        dec = d.step(t, v, a_none)
+        self.assertEqual(dec.transient_multiplier, 1.0)
+        # control: explicit valid phase produces excess in the same mood
+        # (bands keep rising vs the previous step so party stays incumbent)
+        a_phase = AudioSignal(seq=952, ts=t + 0.5, rms_db=a_none.rms_db,
+                              peak_db=a_none.peak_db, crest_db=a_none.crest_db,
+                              bands_db=tuple(b + 5.0 for b in a_none.bands_db),
+                              onset=False, beat_phase=0.05)
+        dec = d.step(t + 0.5, v, a_phase)
+        self.assertGreater(dec.transient_multiplier, 1.0)
 
 
 class PerformanceTests(unittest.TestCase):

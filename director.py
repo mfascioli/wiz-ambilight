@@ -40,9 +40,13 @@ LOUD_FAST_TAU_S = 0.12     # swell reference (fast side)
 HYSTERESIS = 0.12          # §5.2 challenger margin
 DWELL_S = 10.0             # §5.2 minimum mood dwell
 IDLE_EXIT_VALID_S = 3.0    # §5.2 valid-signal time to leave idle
-# TODO(calibrate): idle-exit confidence margin (top minus runner-up) so the
-# exit pick is not taken on unconverged EMAs at exactly the 3 s mark.
+# TODO(calibrate): idle-exit confidence margin (top minus runner-up); a
+# tie-break floor for the raw pick, not hysteresis (S1.1 decision 3).
 IDLE_EXIT_MARGIN = 0.03
+# TODO(calibrate): continuous same-candidate confirmation window for the
+# idle exit (S1.1 decision 3, gate ii).
+IDLE_EXIT_CONFIRM_S = 0.5
+EMA_PRUNE_EPSILON = 1e-4   # S1.1 decision 2: decayed terms below this prune
 MOTION_FULLSCALE = 0.25    # §5.1 full-scale mean abs diff (8-bit 0..1)
 CUT_MULTIPLE = 4.0         # §5.1 scene-cut baseline multiple
 CUT_ABSOLUTE = 0.35        # §5.1 scene-cut absolute floor (normalized motion)
@@ -307,7 +311,7 @@ def suspense_swell_multiplier(swell: float, intensity: float) -> float:
 MOODS = {
     "horror":   dict(video="cut", audio="beat", effect=None, transient="jump_scare",
                      intensity=0.9, amount_scale=1.15,
-                     weights=dict(dark=0.10, lowsat=0.05, driven=0.25, crest=0.50, cut=0.10)),
+                     weights=dict(dark=0.05, lowsat=0.05, driven=0.20, crest=0.65, cut=0.05)),
     "suspense": dict(video="color", audio="beat", effect="suspense_swell", transient=None,
                      intensity=0.6, amount_scale=0.8,
                      weights=dict(dark=0.15, still=0.10, swell=0.55, contrast=0.20)),
@@ -322,7 +326,7 @@ MOODS = {
                      weights=dict(warm=0.45, sat=0.20, bright=0.10, quiet=0.10, still=0.15)),
     "sad":      dict(video="duotone", audio="vu", effect="breathing", transient=None,
                      intensity=0.35, amount_scale=0.8,
-                     weights=dict(dark=0.15, lowsat=0.15, quiet=0.25, lowcontrast=0.15, energy=0.30)),
+                     weights=dict(dark=0.20, lowsat=0.20, quiet=0.30, lowcontrast=0.15, energy=0.15)),
     "drama":    dict(video="motion", audio="equalize", effect="candle_flicker", transient=None,
                      intensity=0.55, amount_scale=1.0,
                      weights=dict(contrast=0.50, motion=0.10, midr=0.20, loud=0.20)),
@@ -389,6 +393,9 @@ class Director:
         self._mood_since: Optional[float] = None
         self._last_now: Optional[float] = None
         self._t_active = 0.0
+        self._was_running = False
+        self._idle_cand: Optional[str] = None
+        self._idle_cand_since: Optional[float] = None
         # Per-family feature EMAs (M1): an expired/black family contributes
         # nothing to scoring; on re-entry its EMA restarts from fresh raw
         # terms instead of blending with the stale ones it left behind.
@@ -567,10 +574,18 @@ class Director:
              running: bool = True) -> Decision:
         if family not in ("video", "audio"):
             raise ValueError(f"unknown family {family!r}")
-        dt = 0.0 if self._last_now is None else max(0.0, now - self._last_now)
-        self._last_now = now
+        # S1.1 decision 4: every Director clock runs in ACTIVE time, which
+        # only advances on running steps. Wall `now` is used solely for
+        # caller-clock duties (signal expiry); `_mood_since`, dwell,
+        # valid-since, cooldowns, flash budgets and envelope ages all read
+        # `at` below, so a pause of any wall duration consumes nothing.
+        wall_dt = 0.0 if self._last_now is None else max(0.0, now - self._last_now)
+        resuming = running and not self._was_running and self._last_now is not None
+        dt = 0.0 if resuming else wall_dt
         if not running:
             # §6 freeze: no feature/mood/dwell advance, neutral multipliers.
+            self._was_running = False
+            self._last_now = now
             row = MOODS[self._mood]
             return Decision(
                 mood=self._mood, confidence=0.0,
@@ -582,7 +597,19 @@ class Director:
                 video_valid=False, audio_valid=False,
                 black_confirmed=self._black_confirmed,
             )
+        self._was_running = True
+        self._last_now = now
         self._t_active += dt
+        at = self._t_active
+        if resuming:
+            # Re-baseline comparators: the pre/post-pause jump must not
+            # fabricate onset, motion cut, or flash on this first step.
+            self._prev_bands = None
+            self._prev_zones_luma = None
+            self._prev_flux = 0.0
+            self._motion_base = 0.0
+            self._prev_loud_db = None
+            self._prev_luma = None
 
         v_ok, self._last_seq_v = self._accept(visual, self._last_seq_v) \
             if visual is not None else (False, self._last_seq_v)
@@ -602,15 +629,25 @@ class Director:
         # A valid-but-featureless family clears its EMA outright (B2):
         # leftover terms from earlier evidence must never keep voting.
         def _ema_into(store: dict, raw: dict) -> None:
+            alpha = 1.0 - math.exp(-dt / FEATURE_TAU_S) if dt > 0 else 0.0
             for key, value in raw.items():
                 if key in store and dt > 0:
-                    alpha = 1.0 - math.exp(-dt / FEATURE_TAU_S)
                     store[key] = store[key] + (value - store[key]) * alpha
                 else:
                     store[key] = value
+            # S1.1 decision 2: a field that stops arriving while its family
+            # stays valid decays toward neutral (same tau/alpha idiom) and
+            # is pruned below epsilon — absence is not evidence, and a
+            # retained last value would keep voting stale (the M1 class).
+            if dt > 0:
+                for key in list(store):
+                    if key not in raw:
+                        store[key] += (0.0 - store[key]) * alpha
+                        if abs(store[key]) < EMA_PRUNE_EPSILON:
+                            del store[key]
 
-        raw_v = self._visual_terms(visual, now) if video_valid else {}
-        raw_a = self._audio_terms(audio, now, dt) if audio_valid else {}
+        raw_v = self._visual_terms(visual, at) if video_valid else {}
+        raw_a = self._audio_terms(audio, at, dt) if audio_valid else {}
         if video_valid:
             if not self._was_v or not raw_v:
                 self._feat_v = {}
@@ -643,13 +680,13 @@ class Director:
             # swell: loud_slow rise over the trailing ~5 s window (§5.1)
             if audio_valid and self._loud_pow_slow is not None:
                 slow_db = 10.0 * math.log10(max(self._loud_pow_slow, 1e-12))
-                self._loud_hist.append((now, slow_db))
+                self._loud_hist.append((at, slow_db))
                 # TODO(calibrate): 6 s history window for the swell slope.
-                while self._loud_hist and now - self._loud_hist[0][0] > 6.0:
+                while self._loud_hist and at - self._loud_hist[0][0] > 6.0:
                     self._loud_hist.popleft()
                 if len(self._loud_hist) >= 2:
                     t_old, db_old = self._loud_hist[0]
-                    if now - t_old >= 1.0:
+                    if at - t_old >= 1.0:
                         # TODO(calibrate): /12 dB full-scale for swell.
                         eff["swell"] = clamp((slow_db - db_old) / 12.0, 0.0, 1.0)
         # B2 evidence: real scored terms only — the synthetic `present`
@@ -669,9 +706,9 @@ class Director:
                 score = 1.0
                 for f in factors:
                     score *= f
-                # TODO(calibrate): 0.7 haircut — a live but quiet scene
+                # TODO(calibrate): 0.85 haircut — a live but quiet scene
                 # (sad/calm) must outscore pure absence-of-energy.
-                scores[name] = (0.7 * score) if factors else 0.0
+                scores[name] = (0.85 * score) if factors else 0.0
                 continue
             weights = MOODS[name]["weights"]
             # No renormalization: absent terms contribute 0 against the
@@ -697,37 +734,52 @@ class Director:
             # so featureless ticks cannot accumulate idle-exit credit.
             if self._mood != "idle":
                 self._mood = "idle"
-                self._mood_since = now
+                self._mood_since = at
             self._valid_since = None
+            self._idle_cand = None
+            self._idle_cand_since = None
         else:
             if self._valid_since is None:
-                self._valid_since = now
+                self._valid_since = at
             if top == "idle" and self._mood != "idle":
                 # B1: entering idle on valid signal is immediate — no
                 # dwell, no hysteresis margin (§5.2 exception).
                 self._mood = "idle"
-                self._mood_since = now
+                self._mood_since = at
+                self._idle_cand = None
+                self._idle_cand_since = None
             elif self._mood == "idle":
-                # Exit exception (§5.2): 3 s of evidenced signal waives
-                # dwell. The pick uses this step's raw scores (features
-                # are already EMA-smoothed; the score EMA would lag the
-                # pick by seconds) and needs a small confidence margin so
-                # a transient leader cannot strand the wrong mood behind
-                # the hysteresis gate for a full dwell.
+                # S1.1 decision 3 — idle exit by triple confirmation, no
+                # 0.12 hysteresis (these gates replace it): (i) >=3 s of
+                # continuous evidenced signal, (ii) the raw top candidate
+                # (margin >= IDLE_EXIT_MARGIN tie-break floor) sustained
+                # as the same candidate over >=0.5 s of evidenced steps,
+                # (iii) the EMA top agrees. Any disagreement stays idle.
                 raw_top = max(MOOD_ORDER, key=lambda n: (scores.get(n, 0.0), -MOOD_ORDER.index(n)))
                 runner_up = max((scores.get(n, 0.0) for n in MOOD_ORDER if n != raw_top),
                                 default=0.0)
-                if raw_top != "idle" and now - self._valid_since >= IDLE_EXIT_VALID_S \
-                        and scores[raw_top] - runner_up >= IDLE_EXIT_MARGIN:
-                    self._mood = raw_top
-                    self._mood_since = now
+                if raw_top != "idle" and scores[raw_top] - runner_up >= IDLE_EXIT_MARGIN:
+                    if self._idle_cand != raw_top:
+                        self._idle_cand = raw_top
+                        self._idle_cand_since = at
+                else:
+                    self._idle_cand = None
+                    self._idle_cand_since = None
+                if self._idle_cand is not None \
+                        and at - self._valid_since >= IDLE_EXIT_VALID_S \
+                        and at - self._idle_cand_since >= IDLE_EXIT_CONFIRM_S \
+                        and top == self._idle_cand:
+                    self._mood = self._idle_cand
+                    self._mood_since = at
+                    self._idle_cand = None
+                    self._idle_cand_since = None
             elif top != self._mood:
-                dwell_ok = self._mood_since is None or (now - self._mood_since) >= DWELL_S
+                dwell_ok = self._mood_since is None or (at - self._mood_since) >= DWELL_S
                 if dwell_ok and self._scores[top] > self._scores.get(self._mood, 0.0) + HYSTERESIS:
                     self._mood = top
-                    self._mood_since = now
+                    self._mood_since = at
             if self._mood != "idle" and self._mood_since is None:
-                self._mood_since = now
+                self._mood_since = at
         row = MOODS[self._mood]
         others = [self._scores.get(n, 0.0) for n in MOOD_ORDER if n != self._mood]
         confidence = clamp(self._scores.get(self._mood, 0.0) - (max(others) if others else 0.0), 0.0, 1.0)
@@ -736,6 +788,7 @@ class Director:
         def _fam_conf(prefix_terms):
             fam = [n for n in MOOD_ORDER if n != self._mood]
             sub = {}
+            dens = {}
             for name in MOOD_ORDER:
                 num = 0.0
                 den = 0.0
@@ -744,9 +797,10 @@ class Director:
                         den += w
                         if term in eff:
                             num += w * eff[term]
+                dens[name] = den
                 sub[name] = (num / den) if den > 0 else 0.0
-            if not den:
-                return None
+            if not dens.get(self._mood):
+                return None  # mood has no terms in this family: undefined
             return clamp(sub[self._mood] - max((sub[n] for n in fam), default=0.0), 0.0, 1.0)
 
         cap_conf = confidence
@@ -776,18 +830,20 @@ class Director:
             if flux_now is not None:
                 self._prev_flux = flux_now
             if caller_onset or rising:
-                if self._last_onset_at is None or now - self._last_onset_at >= BEAT_COOLDOWN:
+                if self._last_onset_at is None or at - self._last_onset_at >= BEAT_COOLDOWN:
                     if self._last_onset_at is not None:
-                        interval = now - self._last_onset_at
+                        interval = at - self._last_onset_at
                         self._onset_interval = interval if self._onset_interval is None \
                             else self._onset_interval + (interval - self._onset_interval) * 0.5
-                    self._last_onset_at = now
+                    self._last_onset_at = at
                     onset_now = True
+        # S1.1 decision 4: beat phase is the caller's authority (D2). The
+        # Director never derives phase from its internal onset clock for
+        # the phase excess — without an explicit caller phase there is no
+        # phase pulse (the onset event itself may still fire above).
         beat_age = None
         if audio_valid and audio is not None and audio.beat_phase is not None:
             beat_age = audio.beat_phase
-        elif self._last_onset_at is not None:
-            beat_age = now - self._last_onset_at
         mood_name = self._mood
         beat_cap = 0.0
         if mood_name == "action" or mood_name == "party":
@@ -796,12 +852,12 @@ class Director:
             # TODO(calibrate): horror beat-pulse cap factor 0.4.
             beat_cap = intensity * 0.4
         beat_excess = 0.0
+        if beat_cap > 0 and onset_now:
+            events.append(TransientEvent("beat_pulse", beat_cap))
         if beat_cap > 0 and beat_age is not None:
             beat_excess = 0.25 * beat_cap * beat_envelope(beat_age)
-            if onset_now:
-                events.append(TransientEvent("beat_pulse", beat_cap))
-        # shared flash budget (jump-scare + cut), §6 discipline
-        while self._flash_times and now - self._flash_times[0] > 60.0:
+        # shared flash budget (jump-scare + cut), §6 discipline (active time)
+        while self._flash_times and at - self._flash_times[0] > 60.0:
             self._flash_times.popleft()
         flash_excess = 0.0
         loud_now = hot_db(audio.rms_db, audio.peak_db) if (audio_valid and audio) else None
@@ -812,13 +868,13 @@ class Director:
             and abs(luma_now - self._prev_luma) >= FLASH_LUMA_JUMP
         # (prev loud/luma are the previous *raw* step values; set at loop end)
         flash_ready = len(self._flash_times) < CUT_PER_MINUTE and (
-            self._last_flash_at is None or now - self._last_flash_at >= CUT_COOLDOWN)
+            self._last_flash_at is None or at - self._last_flash_at >= CUT_COOLDOWN)
         if flash_ready and mood_name == "horror" and (loud_spike or luma_spike):
-            self._flash_times.append(now)
-            self._last_flash_at = now
-            self._last_jump_at = now
+            self._flash_times.append(at)
+            self._last_flash_at = at
+            self._last_jump_at = at
             events.append(TransientEvent("jump_scare", intensity))
-        if self._last_jump_at is not None and now - self._last_jump_at < FLASH_WINDOW_S \
+        if self._last_jump_at is not None and at - self._last_jump_at < FLASH_WINDOW_S \
                 and mood_name == "horror":
             # TODO(calibrate): jump-scare excess 0.5.
             flash_excess = 0.5 * intensity
@@ -826,11 +882,11 @@ class Director:
         cut_excess = 0.0
         if cut_now and mood_name != "idle" and flash_ready \
                 and not any(e.kind == "jump_scare" for e in events):
-            self._flash_times.append(now)
-            self._last_flash_at = now
-            self._last_cut_at = now
+            self._flash_times.append(at)
+            self._last_flash_at = at
+            self._last_cut_at = at
             events.append(TransientEvent("cut", intensity))
-        if self._last_cut_at is not None and now - self._last_cut_at < FLASH_WINDOW_S \
+        if self._last_cut_at is not None and at - self._last_cut_at < FLASH_WINDOW_S \
                 and mood_name != "idle":
             # TODO(calibrate): cut excess 0.35.
             cut_excess = 0.35 * intensity

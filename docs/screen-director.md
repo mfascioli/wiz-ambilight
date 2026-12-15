@@ -404,6 +404,28 @@ siblings + effects + `amount_scale`; when the Director is off — default —
 the configured reaction runs untouched, §0). Base amount 0 stays 0:
 `amount_scale` multiplies, never resurrects, a zeroed reaction.
 
+### 5.5 S1.1 hardening decisions (accepted 2026-12-15)
+
+1. **Discrimination over lax bounds (B1 test).** The immediate-idle-entry
+   test now switches inside the incumbent's dwell window with ≥5 s of
+   dwell remaining and asserts the switch step itself, so the test fails
+   if the exemption regresses.
+2. **Absent fields decay, never retain (EMA policy).** A feature that
+   stops arriving while its family stays valid decays toward neutral with
+   its own τ each step and is pruned below `1e-4`; absent ≠ evidence, and a
+   retained last value would keep voting stale (the M1 class).
+3. **Idle exit by triple confirmation.** Leaving `idle` requires (i) 3 s of
+   continuous *evidenced* signal, (ii) the same raw-score candidate
+   (margin ≥0.03 tie-break floor, no 0.12 hysteresis on exit) sustained
+   over ≥0.5 s of evidenced steps, and (iii) agreement with the EMA top;
+   any disagreement stays idle. Constants stay `TODO(calibrate)`.
+4. **Active-time clocks; caller-owned beat phase.** Every Director clock
+   (dwell, valid-since, cooldowns, flash budget, envelope ages) runs in
+   active time that only advances while running; resuming re-baselines
+   prev-band/prev-zone comparators so the pause jump fabricates no onset,
+   cut or flash. Beat *phase* excess exists only from an explicit caller
+   `beat_phase` — internal onsets may fire the pulse event, never a phase.
+
 ## 6. Procedural effects
 
 Pure functions `f(now, intensity, features) -> multiplier` with hard
