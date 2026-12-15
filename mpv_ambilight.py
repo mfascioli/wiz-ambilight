@@ -1281,13 +1281,15 @@ def director_persistent_due(last_at, now: float, rate_hz: int) -> bool:
     return (now - last_at) >= 1.0 / max(1, int(rate_hz))
 
 
-def director_frame_inputs(state, now: float, last_fresh_at, stale_s: float = DIRECTOR_STALE_S):
+def director_frame_inputs(state, now: float, last_signal_at, stale_s: float = DIRECTOR_STALE_S):
     """Map one raw Lua state dict to (zones, audio, running, fresh).
 
     fresh=True only for a usable new frame (zones and/or audio present,
     no error, not paused/eof). Paused/EOF pass zones/audio through with
     running=False so the Director can freeze on them. Error and stale
     (no content beyond the staleness window) yield no signals at all.
+    `last_signal_at` is the Director's own last-valid-signal clock (S2.1),
+    not general state-file activity.
     """
     if not isinstance(state, dict) or not state.get("active"):
         return None, None, False, False
@@ -1299,9 +1301,50 @@ def director_frame_inputs(state, now: float, last_fresh_at, stale_s: float = DIR
         return zones, audio, False, False
     fresh = zones is not None or audio is not None
     if not fresh:
-        stale = last_fresh_at is None or (now - last_fresh_at) > stale_s
+        stale = last_signal_at is None or (now - last_signal_at) > stale_s
         return None, None, not stale, False
     return zones, audio, True, True
+
+
+def director_sample_clock_updates(state, reaction_audio: bool) -> bool:
+    """True when this state carries a usable AV sample for the active
+    family (S2.1): zones always count; audio counts only for an audio
+    reaction. Errors never count. Paused/EOF *with* zones/audio count
+    (freeze semantics: the Lua is still emitting frames); heartbeats
+    without zones/audio — e.g. an audio-only file under a video reaction,
+    where the Lua emits neither — never count."""
+    if not isinstance(state, dict) or not state.get("active"):
+        return False
+    if state.get("error"):
+        return False
+    if isinstance(state.get("zones"), dict):
+        return True
+    if reaction_audio and isinstance(state.get("audio"), dict):
+        return True
+    return False
+
+
+def director_is_stale(now: float, last_director_signal_at, stale_s: float = DIRECTOR_STALE_S) -> bool:
+    """Director staleness against its own last-valid-signal clock.
+
+    None (never any valid sample) is stale; the exact boundary
+    (`now - last == stale_s`) is not stale, matching the `>` rule.
+    """
+    if last_director_signal_at is None:
+        return True
+    return (now - last_director_signal_at) > stale_s
+
+
+def director_neutral_decision(decision_cls):
+    """The single neutral Decision constructor (S2.1): run_sync's neutral
+    install and tests build theirs through here, so neutralization has
+    exactly one definition — amount/multipliers 1.0, no preference."""
+    return decision_cls(
+        mood="idle", confidence=0.0, reaction_pref=None, amount_scale=1.0,
+        continuous_effect=None, intensity=0.0, continuous_multiplier=1.0,
+        transient_events=(), transient_multiplier=1.0,
+        video_valid=False, audio_valid=False, black_confirmed=False,
+    )
 
 
 def director_stats_block(info, enabled: bool):
@@ -3468,6 +3511,7 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
     director_seq_v = 0
     director_seq_a = 0
     director_last_persistent_at = None
+    director_last_signal_at = None
     director_neutral = False
     director_info = None
     if getattr(args, "director", False):
@@ -3501,12 +3545,7 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
         # neutral Decision installed in Reaction. The Director's mood only
         # falls to idle later, on a fresh evidenced step (S1 semantics).
         nonlocal director_neutral, director_info
-        neutral = director_mod.Decision(
-            mood="idle", confidence=0.0, reaction_pref=None, amount_scale=1.0,
-            continuous_effect=None, intensity=0.0, continuous_multiplier=1.0,
-            transient_events=(), transient_multiplier=1.0,
-            video_valid=False, audio_valid=False, black_confirmed=False,
-        )
+        neutral = director_neutral_decision(director_mod.Decision)
         reaction.set_director(neutral, director_sens, persistent_due=True)
         director_info = {
             "mood": "idle", "confidence": 0.0, "intensity": 0.0,
@@ -3671,13 +3710,17 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
                     if isinstance(state.get("vw"), int) and isinstance(state.get("vh"), int):
                         if state["vw"] > 0 and state["vh"] > 0:
                             capture_video = (state["vw"], state["vh"])
-                    # Freshness here is state-file ACTIVITY (any active
-                    # state refreshes), not feature presence: an active
-                    # heartbeat without features retains Director
-                    # overrides by design of the literal trigger (absence
-                    # of updates) — an accepted edge, since the Lua always
-                    # emits zones/error/paused alongside activity.
+                    # Two clocks (S2.1): last_state_at is general state-file
+                    # ACTIVITY for stats (any active state refreshes it,
+                    # semantics unchanged). director_last_signal_at is the
+                    # Director's OWN clock and only advances on a usable AV
+                    # sample for the active family (director_sample_clock_updates):
+                    # heartbeats without zones/audio — e.g. an audio-only
+                    # file under a video reaction — must not keep stale
+                    # Director overrides alive forever.
                     last_state_at = now
+                    if director_obj is not None and director_sample_clock_updates(state, reaction.audio):
+                        director_last_signal_at = now
                     if isinstance(state.get("capture"), str):
                         capture_source = state["capture"]
                     if isinstance(state.get("grid"), int):
@@ -3744,8 +3787,18 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
                                 # fresh sample; only the persistent plane is
                                 # rate-limited (director_rate_hz tick).
                                 _zones_d, _audio_d, _run_d, _fresh_d = director_frame_inputs(
-                                    state, now, last_state_at)
+                                    state, now, director_last_signal_at)
                                 if _fresh_d:
+                                    if director_neutral:
+                                        # Recovery after a neutral period: one frozen
+                                        # step first so the Director's S1.1 resume
+                                        # path re-baselines its prev comparators
+                                        # (director.py decision 4) — the fresh step
+                                        # below cannot fabricate beat/cut/flash
+                                        # from the pre-gap comparison.
+                                        director_obj.step(
+                                            now, None, None,
+                                            family=director_family(reaction.mode), running=False)
                                     _visual_sig = None
                                     _audio_sig = None
                                     if _zones_d is not None:
@@ -3789,8 +3842,7 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
             # neutralization that reaches the bulbs is the synthetic
             # neutral Decision installed in Reaction. Signals themselves
             # expire by ttl inside the Director.
-            if director_obj is not None and (
-                    last_state_at is None or (now - last_state_at) > DIRECTOR_STALE_S):
+            if director_obj is not None and director_is_stale(now, director_last_signal_at):
                 if director_persistent_due(director_last_persistent_at, now, director_rate):
                     director_last_persistent_at = now
                     director_obj.step(now, None, None,

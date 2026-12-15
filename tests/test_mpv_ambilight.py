@@ -2862,5 +2862,128 @@ class DirectorDefaultOffTests(unittest.TestCase):
         self.assertEqual(out, [90, 89, 89, 87])
 
 
+class DirectorSignalClockTests(unittest.TestCase):
+    """S2.1: Director staleness runs on its own last-valid-signal clock."""
+
+    def test_sample_clock_updates_cases(self):
+        upd = m.director_sample_clock_updates
+        zones = {"all": [1, 2, 3]}
+        audio = {"rms": -10.0}
+        self.assertFalse(upd({"active": True}, False))                      # heartbeat: nothing
+        self.assertFalse(upd({"active": True}, True))                       # heartbeat, audio fam
+        self.assertFalse(upd({"active": True, "error": "x", "zones": zones}, True))
+        self.assertFalse(upd({"active": False, "zones": zones}, True))
+        self.assertFalse(upd(None, True))
+        self.assertTrue(upd({"active": True, "zones": zones}, False))       # video zones
+        self.assertTrue(upd({"active": True, "zones": zones}, True))
+        # audio-only file under a video reaction: audio present, no zones
+        self.assertFalse(upd({"active": True, "audio": audio}, False))
+        self.assertTrue(upd({"active": True, "audio": audio}, True))
+        # paused/eof WITH content counts (freeze semantics preserved)
+        self.assertTrue(upd({"active": True, "paused": True, "zones": zones}, False))
+        self.assertTrue(upd({"active": True, "eof": True, "audio": audio}, True))
+        # paused/eof WITHOUT content does not (declared edge)
+        self.assertFalse(upd({"active": True, "paused": True}, False))
+        self.assertFalse(upd({"active": True, "eof": True}, True))
+
+    def test_is_stale_boundaries(self):
+        stale = m.director_is_stale
+        self.assertTrue(stale(10.0, None))
+        self.assertFalse(stale(13.0, 10.0))   # exactly 3.0 s: not stale
+        self.assertTrue(stale(13.5, 10.0))
+        self.assertFalse(stale(10.0, 10.0))
+
+    def test_heartbeat_regression_neutralizes_and_recovers_clean(self):
+        import director as director_mod
+
+        d = director_mod.Director()
+        r = m.Reaction("color", amount=0.8)
+        last_persistent = None
+        last_signal = None
+        seq_v = 0
+        t = 0.0
+
+        def zones_state(rgb):
+            return {"active": True, "zones": {
+                "all": list(rgb), "left": list(rgb), "right": list(rgb),
+                "top": list(rgb), "bottom": list(rgb), "thirds": [list(rgb)] * 3}}
+
+        # (i) valid party session (sawtooth audio + static saturated zones,
+        # the canonical party shape) installs a non-neutral override
+        dec = None
+        for i in range(44):
+            state = zones_state((90, 80, 255))
+            lift = (i % 4) * 5
+            bands = [-32 + lift, -28 + lift, -22 + lift, -16 + lift,
+                     -10 + lift, -6 + lift, -3 + lift, -2 + lift]
+            audio = {"rms": -8.0, "peak": -1.0, "crest": 14.0, "bands": bands}
+            state["audio"] = audio
+            if m.director_sample_clock_updates(state, r.audio):
+                last_signal = t
+            seq_v += 1
+            dec = d.step(t, director_mod.visual_from_zones(seq_v, t, zones=state["zones"]),
+                         director_mod.audio_from_lua(i, t, audio=audio), family="video")
+            due = m.director_persistent_due(last_persistent, t, 2)
+            if due:
+                last_persistent = t
+            r.set_director(dec, 1.0, persistent_due=due)
+            t += 0.5
+        self.assertEqual(dec.mood, "party")
+        self.assertNotEqual(r._dir_amount_scale, 1.0)
+        last_signal_at_phase1 = last_signal
+        self.assertIsNotNone(last_signal_at_phase1)
+
+        # (ii) file change: bare heartbeats every 500 ms; the general
+        # state-activity clock refreshes (last_state_at mirror) but the
+        # Director clock must not — neutralization happens anyway.
+        neutral_at = None
+        last_state_at = t
+        phase2_events = []
+        for _ in range(14):
+            hb = {"active": True}
+            last_state_at = t  # general activity clock refreshes every tick
+            if m.director_sample_clock_updates(hb, r.audio):
+                last_signal = t
+            if m.director_is_stale(t, last_signal) and \
+                    m.director_persistent_due(last_persistent, t, 2):
+                last_persistent = t
+                frozen = d.step(t, None, None, family="video", running=False)
+                phase2_events += list(frozen.transient_events)
+                r.set_director(m.director_neutral_decision(director_mod.Decision),
+                               1.0, persistent_due=True)
+                if neutral_at is None:
+                    neutral_at = t
+            t += 0.5
+        self.assertIsNotNone(neutral_at)
+        self.assertGreater(neutral_at, last_signal_at_phase1 + 3.0)
+        self.assertLessEqual(neutral_at, last_signal_at_phase1 + 3.5)
+        self.assertEqual(phase2_events, [])
+
+        # (iii) fully neutralized after the stale window
+        self.assertEqual(r._dir_amount_scale, 1.0)
+        self.assertEqual(r._dir_continuous, 1.0)
+        self.assertEqual(r._dir_transient, 1.0)
+
+        # (iv) recovery with very different zones: recovery re-baseline
+        # step first (mirroring run_sync), then the fresh step fabricates
+        # nothing despite the brightness/color jump.
+        state2 = zones_state((10, 10, 40))
+        if m.director_sample_clock_updates(state2, r.audio):
+            last_signal = t
+        d.step(t, None, None, family="video", running=False)
+        seq_v += 1
+        dec = d.step(t, director_mod.visual_from_zones(seq_v, t, zones=state2["zones"]),
+                     None, family="video")
+        self.assertEqual(dec.transient_events, ())
+        self.assertEqual(dec.transient_multiplier, 1.0)
+        # subsequent steps run normally
+        for _ in range(6):
+            t += 0.5
+            seq_v += 1
+            dec = d.step(t, director_mod.visual_from_zones(
+                seq_v, t, zones=state2["zones"]), None, family="video")
+        self.assertFalse(dec.video_valid is False and dec.mood == "party")
+
+
 if __name__ == "__main__":
     unittest.main()
