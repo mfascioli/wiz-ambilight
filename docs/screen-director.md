@@ -30,9 +30,12 @@ reactions and procedural effects from measured content signals.
   keep working exactly as shipped; the new surface lives in 00 Source
   (§8) without moving a single existing id.
 
-Priority order fixed by the user: **Linux > macOS > Windows** — Windows
-gets a minimal path only (§2.5, §3.2); no engineering time is spent there
-beyond keeping the door open.
+Platform priority fixed by the user: **Linux > Windows > macOS**, with
+**Linux (CachyOS) as the first implementation**. All three platforms keep
+architectural compatibility (same contracts and seams, §2–§3); only the
+implementation and real-testing order differs: 1) Linux/CachyOS,
+2) Windows — second priority with bounded but real scope (§3.2, §4.1) —
+3) macOS — third priority on its documented path (§3.3).
 
 ## 1. Verified current map
 
@@ -176,7 +179,7 @@ the fade pipeline cannot tell where zones came from. When neither mpv nor
 screen produces zones but audio exists, today's audio-only path
 (`has_audio`, `:3473`) already carries the tick.
 
-## 3. Screen capture backends (Linux > macOS > Windows)
+## 3. Screen capture backends (Linux > Windows > macOS)
 
 Common shape: a **helper child process** grabs frames, downscales to a
 thumbnail (long edge ≤192 px, RGB24), and streams them over a pipe to a
@@ -222,7 +225,15 @@ token is never reused across boots (§8, D6).
 **Auto order (Linux):** wlroots `grim` → portal → X11 (`x11grab`,
 then ctypes helper).
 
-### 3.2 macOS
+### 3.2 Windows (second priority)
+
+Bounded but real scope, on the already-documented paths: Pillow
+`ImageGrab` when importable, otherwise ffmpeg `gdigrab` when on `PATH`
+(primary display, §3.4). Same mailbox/thumbnail contract as Linux; no
+further Windows-specific investment beyond these two backends in this
+plan.
+
+### 3.3 macOS (third priority)
 
 1. **`screencapture -x` stills, parsed with stdlib** — zero-install route:
    BMP frames are parsed by hand (no Pillow), downscaled by stride-sampling
@@ -236,11 +247,6 @@ frames come back black or the grab fails. That is a *usable-frame*
 problem, not a crash: the §7 detector classifies it (black = invalid),
 and the panel readout must say “permission missing” rather than pretending
 the screen is dark (§8).
-
-### 3.3 Windows (minimum, deprioritised)
-
-One brief path only: Pillow `ImageGrab` when importable, else ffmpeg
-`gdigrab` when on `PATH`. No further Windows investment in this plan.
 
 ### 3.4 Multi-monitor and cost
 
@@ -260,7 +266,7 @@ only (§2.3 mailbox).
 | --- | --- | --- | --- |
 | Linux | `parec` on `<sink>.monitor` resolved via `pactl` | `pw-cat` (PipeWire) | Sink change/suspend ⇒ silence treated as **no signal** (§2.1), never as zeros; reconnect on `pactl` default-sink change |
 | Windows | PyAudioWPatch if `find_spec` succeeds | ffmpeg `dshow` Stereo Mix | Stock ffmpeg `dshow` is **not** WASAPI loopback — it only sees a Stereo-Mix-style device if one exists; documented workaround, not a guarantee. Raw ctypes WASAPI: discarded for v1 (COM apartment + callback discipline in-process is the wrong risk shape) |
-| macOS | — | — | No stdlib loopback exists. BlackHole is an external, user-installed virtual driver — declared in docs, **never bundled**. ScreenCaptureKit audio belongs to the same deferred native helper as §3.2 |
+| macOS | — | — | No stdlib loopback exists. BlackHole is an external, user-installed virtual driver — declared in docs, **never bundled**. ScreenCaptureKit audio belongs to the same deferred native helper as §3.3 |
 
 ### 4.2 Common contract and the single analyser
 
@@ -347,20 +353,43 @@ normalized features, clamped 0–1.
 
 **Confidence** = top score − runner-up score. **Smoothing:** every feature
 and score is an EMA with `alpha = 1 − exp(−dt/τ)` (features τ≈0.4 s,
-scores τ≈1.5 s). **Hysteresis:** a challenger must beat the incumbent by
-**+0.12** to take over. **Dwell:** minimum **10 s** per mood before any
-switch, except `idle`, which may be entered/exited immediately. The
-Director publishes `{mood, confidence, intensity}` as a directed,
-TTL-bound signal (§2.1 rules); the panel reads it through the volatile
-path (§8), never per-tick DOM churn.
+scores τ≈1.5 s).
+
+**Persistent mood layer.** Scoring/fusion, the **+0.12 hysteresis** margin
+(a challenger must beat the incumbent by that much) and the **10 s minimum
+dwell** apply *only* to mood changes — which in turn fix the preferred
+reaction (by family, §5.4), `amount_scale` and base intensity while that
+mood incumbents. Two documented exceptions around `idle`: entering `idle`
+is immediate (no dwell, no margin), and leaving `idle` requires 3 s of
+valid signal before any other mood may take over. The Director publishes
+`{mood, confidence, intensity}` as a directed, TTL-bound signal (§2.1
+rules); the panel reads it through the volatile path (§8), never per-tick
+DOM churn.
+
+**Transient event layer.** Beats/onsets, flashes and abrupt changes
+(scene cuts, loudness/brightness spikes) react **immediately**, in the
+analyser/Director tick that observes them — no dwell, no hysteresis — each
+under its own limits/cooldowns (§6: 120 ms onset refractory, flash budget
+≤6/min with ≥1.5 s cooldown, the engine's existing cut discipline). A
+transient event **never changes the incumbent mood, never resets or
+consumes its dwell**, and may fire inside any mood that permits it (a
+jump-scare needs the event *and* a current `horror`/`suspense` mood;
+beat-pulse needs a valid onset/phase): the persistent mood enables and
+caps intensity, the event fires instantly. Acceptance criterion (also a
+§10 test): alternating synthetic inputs produce **at most one mood change
+per dwell**, while every valid event still passes on its onset within its
+own cooldown.
 
 ### 5.3 Analysis rate vs onset tracking
 
-Director ticks at 1–5 Hz for mood decisions. Onset/phase tracking is a
-separate, faster concern **inside the analyser** (≥20–30 Hz, §4.2) — the
-Director consumes its outputs (`flux`, `onset`, `beat_phase`), it does not
-re-derive them at 1–5 Hz. When tracking is unavailable, `beat_phase` is
-`None` and beat-driven effects report confidence 0 (§6) — never invented.
+Director ticks at 1–5 Hz for *persistent mood* decisions (§5.2). Onset/phase
+tracking is a separate, faster concern **inside the analyser** (≥20–30 Hz,
+§4.2) — the Director consumes its outputs (`flux`, `onset`, `beat_phase`),
+it does not re-derive them at 1–5 Hz. Transient events (§5.2) are evaluated
+on analyser ticks, not mood ticks: an onset fires its pulse in that tick,
+inside whatever mood currently incumbents. When tracking is unavailable,
+`beat_phase` is `None` and beat-driven effects report confidence 0 (§6) —
+never invented.
 
 ### 5.4 v1 family restriction (evidence-driven)
 
@@ -391,14 +420,19 @@ last** — no effect can un-silence a lamp. Paused/EOF freezes observation
 (the loop already holds colour, `:3464`): Director EMAs and effect clocks
 pause with it, so mood cannot drift while nothing is playing.
 
-| Effect | Math (bounded) | Gate |
-| --- | --- | --- |
-| breathing | `1 + 0.20·sin(2π·t/T)`, T = 6–12 s by mood | romance/sad/calm |
-| candle flicker | seeded smooth noise (random-walk, low-passed), dimming ±15 %, saturation ±5 % | drama |
-| heartbeat | double-pulse envelope (two Gaussians per ~1.1 s cycle), dimming `1 + 0.25·pulse` | party/horror only |
-| suspense swell | slow gain swell tied to `loud_slow` slope, capped ±20 % | suspense |
-| beat pulse | onset-triggered decay from analyser `onset`/`beat_phase`; confidence 0 ⇒ multiplier 1.0 | action/party (high), horror (low) |
-| jump-scare flash | single ~120 ms desaturating dimming spike on loudness/luma spike; **budget ≤6 flashes/min, cooldown ≥1.5 s**, intensity-capped | horror only |
+Layer classification (§5.2): the first four rows are **persistent overlays**
+modulated by the incumbent mood; the last two are **transient event pulses**
+with decay envelopes, fired instantly by their event under their own
+limits inside any permitting mood.
+
+| Effect | Layer | Math (bounded) | Gate |
+| --- | --- | --- | --- |
+| breathing | persistent | `1 + 0.20·sin(2π·t/T)`, T = 6–12 s by mood | romance/sad/calm |
+| candle flicker | persistent | seeded smooth noise (random-walk, low-passed), dimming ±15 %, saturation ±5 % | drama |
+| heartbeat | persistent | double-pulse envelope (two Gaussians per ~1.1 s cycle), dimming `1 + 0.25·pulse` | party/horror only |
+| suspense swell | persistent | slow gain swell tied to `loud_slow` slope, capped ±20 % | suspense |
+| beat pulse | transient | onset-triggered decay from analyser `onset`/`beat_phase`; confidence 0 ⇒ multiplier 1.0 | action/party (high), horror (low) |
+| jump-scare flash | transient | single ~120 ms desaturating dimming spike on loudness/luma spike; **budget ≤6 flashes/min, cooldown ≥1.5 s**, intensity-capped | horror only (event also needs the mood) |
 
 Every effect is independently disableable (§8 gates) and the whole layer
 is off unless the Director is on (§0 default-off rule).
@@ -487,8 +521,11 @@ CI), reusing `test_mix.py` patterns (real `apply_mix` precedence checks):
 - Signal expiry: stale ⇒ treated as missing; **`None` ≠ 0** (missing
   loudness never reads as silence, missing hue never reads as red).
 - Each mood from its canonical synthetic vector; confidence = margin.
-- Hysteresis (+0.12) and 10 s dwell (idle exempt) — scripted tick
-  sequences, no wall-clock sleeps beyond injected `now`.
+- Hysteresis (+0.12) and 10 s dwell — scripted tick sequences, no
+  wall-clock sleeps beyond injected `now`; `idle` enters immediately and
+  exits only after 3 s of valid signal. Alternating inputs change the mood
+  at most once per dwell while valid transient events still pass on every
+  onset within their cooldowns (the §5.2 acceptance criterion).
 - Family clamp: video tick cannot select an audio reaction and vice versa.
 - Effect bounds: multiplier clamps, flash budget (≤6/min), cooldown 1.5 s,
   heartbeat gated to party/horror.
@@ -515,8 +552,8 @@ stage is independently revertible by deleting its writer set.
 | **S1** | `director.py` (pure) + `tests/test_director.py`; imported nowhere | nothing (inert) | delete both files |
 | **S2** | `run_sync` wiring (default OFF, byte-identical when off) + `director` in snapshot (volatile path) | nothing with defaults | revert the wiring hunks |
 | **S3** | Lua enrichment: grid stats in `analyze()`, signal fields in `emit()`, tolerant of old scripts (fields absent ⇒ `None`) | nothing (additive JSON) | revert Lua hunks; old scripts still parse |
-| **S4a** | Linux screen sidecar (X11 ffmpeg→ctypes, wlroots `grim`, portal helper), macOS `screencapture`-BMP sidecar, Windows minimal | screen mode only | remove sidecars + config keys stay harmless-off |
-| **S4b** | Linux audio sidecar (`parec`/`pw-cat`); Windows PyAudioWPatch/dshow; macOS declared unsupported | loopback mode only | remove sidecars; mpv audio untouched |
+| **S4a** | Screen sidecar in priority order: Linux/CachyOS first (X11 ffmpeg→ctypes, wlroots `grim`, portal helper), then Windows (ImageGrab/gdigrab), then macOS (`screencapture`-BMP) | screen mode only | remove sidecars + config keys stay harmless-off |
+| **S4b** | Audio sidecar in the same order: Linux (`parec`/`pw-cat`) first, Windows (PyAudioWPatch primary, dshow workaround) second, macOS declared unsupported (BlackHole external/opt-in) | loopback mode only | remove sidecars; mpv audio untouched |
 | **S5** | Panel: backend config keys + Source terrace controls + mood readouts (§8) | config surface only | revert panel hunks; keys ignored by older builds |
 | **S6** | Screen-as-lighting substitution in `run_sync` (§2.3 seam) + real DRM verification | screen mode only | flip `screen_source` default path off / revert seam |
 | **S7** | Docs polish: `docs/cli.md` exhaustive flags, `design.md`, `SECURITY.md` same-commit per shipped phase | docs only | revert docs |
@@ -525,11 +562,15 @@ stage is independently revertible by deleting its writer set.
 stage that ships each new surface (S4a frames-local promise, S4b loopback
 listen-only, S5 panel controls), never ahead of the code.
 
-## 12. Open decisions (recommendations explicit)
+## 12. Decisions (accepted by the owner, 2026-12-15)
 
-| # | Decision | Recommendation |
+All six decisions below are **closed** — accepted by the owner on
+2026-12-15, respecting the platform priority Linux (CachyOS) > Windows >
+macOS. They are design constraints for S1+, not open recommendations.
+
+| # | Decision | Decision (accepted) |
 | --- | --- | --- |
-| D1 | Primary backend per OS when two options tie | Linux: `grim` on wlroots, portal only where no wlroots grabber exists; X11: ffmpeg first, ctypes fallback. macOS: `screencapture` BMP first (zero-install), ffmpeg second. Windows: Pillow `ImageGrab` if importable, else `gdigrab` |
+| D1 | Primary backend per OS | Linux (CachyOS, first implementation): wlroots `grim` → portal → X11 (ffmpeg `x11grab` first, ctypes helper fallback). Windows (second): screen — Pillow `ImageGrab` if importable, else ffmpeg `gdigrab`; audio — PyAudioWPatch primary when detected, dshow Stereo Mix as documented workaround. macOS (third): `screencapture` BMP first (zero-install), ffmpeg AVFoundation second |
 | D2 | Onset authority: Director vs existing beat detection | **One onset source.** The analyser (§4.2) owns onset/phase; the Director consumes it. Existing `beat` reaction detection keeps its own internal state for its envelope, but no second flux computation is introduced — if both need onsets, they share the analyser's output |
 | D3 | Arm the Lua analyser in video reactions just for the Director? | **No by default.** The 2N+2-channel bank costs CPU on every frame; arm it only when the Director is on *and* a mood/effect actually consumes audio features, declared in config (`screen_director` implies "analyser may arm") |
 | D4 | `/api/meter` vs snapshot `director` stats | **Separate volatile `director` snapshot key** (§8): `/api/meter` stays the Lua-frame mirror for panel meters; Director state is its own TTL'd signal (§2.1), read through the volatile path |
