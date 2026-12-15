@@ -48,7 +48,15 @@ implementation and real-testing order differs: 1) Linux/CachyOS,
   ≤30 fps; ≤1600p → 96×2 at ≤12 fps; larger → 112×2 at ≤8 fps. Zones are
   `all/left/right/top/bottom/thirds[3]`, emitted by `emit()`
   (`:742–759`) into the state file (default `~~cache/wiz-ambilight/state.json`,
-  `:1116`) with `capture/grid/fps` metadata.
+  `:1116`) with `capture/grid/fps` metadata. The same cell loop also
+  accumulates full-grid luma statistics inline (S3, no second pass):
+  a 256-bin histogram (bin = `floor(l+0.5)` clamped), sum, sum of
+  squares, zero count (`l < 0.5`) over the sampled grid *pre-crop*;
+  `grid_stats_finish()` reduces them to `mean`/`std` (population),
+  `p95` (nearest-rank: smallest bin whose cumulative count reaches
+  `ceil(0.95·n)`) and `zero_frac`, emitted in `state.json` as
+  `grid_stats` only when present (old scripts omit it; Python treats
+  absence as `None`, never as zeros).
 - `run_sync()` (`mpv_ambilight.py:3253`) polls it via `read_state()`
   (`:3216`; default path `runtime/state.json`, `:3731`), maps zones with
   `zone_color()` (`:3139`), and calls
@@ -115,7 +123,7 @@ sends.
 ### 1.5 Flow (text)
 
 ```
-mpv video ──screenshot-raw──▶ Lua analyze() ──zones──┐
+mpv video ──screenshot-raw──▶ Lua analyze() ──zones+grid_stats──┐
 mpv audio ──lavfi astats───▶ Lua audio_json() ─audio─┤
                                                       ▼
                                           state.json (runtime/)
@@ -143,7 +151,10 @@ files à la `lux.json` (§1.3); the consumer cannot tell the difference.
 seconds), `ttl_s` (clamped 1–10 s at read), `mean_luma` (0–1),
 `luma_std` (0–1), `sat_mean` (0–1), `hue_dom` (0–360 or `None`),
 `motion` (0–1), `scene_cut` (bool), `valid` (bool — false = unusable
-frame, §7), `zones` (the Lua-shaped dict, when lighting from screen).
+frame, §7), `zones` (the Lua-shaped dict, when lighting from screen),
+plus the S3 emitted grid stats in 8-bit units when the source provides
+them (`grid_mean`, `grid_std`, `grid_p95`, `zero_frac`; absent ⇒ `None`,
+the §7 detector stays inert and `luma_std` falls back to the zone proxy).
 
 `AudioSignal` fields: `seq`, `ts`, `ttl_s`, `rms_db`, `peak_db`, `crest_db`,
 `bands_db` (list, ≤ `MAX_BANDS`), `flux`, `onset` (bool), `beat_phase`
@@ -461,7 +472,7 @@ is off unless the Director is on (§0 default-off rule).
 
 ## 7. Unusable-capture fallback (DRM/black frames)
 
-Detector over the thumbnail grid, per tick: **suspect** when
+Detector over the emitted grid stats (§1.1, 8-bit scale), per tick: **suspect** when
 `mean ≤ 2.5 AND std ≤ 1.2 AND p95 ≤ 5 AND zero_frac ≥ 0.98` (8-bit
 scale); **confirmed** after 3 consecutive suspect ticks; **clears** when
 `mean > 10 OR std > 5`. While confirmed, video is *invalid*: it does not
@@ -573,7 +584,7 @@ stage is independently revertible by deleting its writer set.
 | **S0** | this doc | nothing | delete doc |
 | **S1** | `director.py` (pure) + `tests/test_director.py`; imported nowhere | nothing (inert) | delete both files |
 | **S2** | `run_sync` wiring (default OFF, byte-identical when off) + `director` in snapshot (volatile path) | nothing with defaults | revert the wiring hunks |
-| **S3** | Lua enrichment: grid stats in `analyze()`, signal fields in `emit()`, tolerant of old scripts (fields absent ⇒ `None`) | nothing (additive JSON) | revert Lua hunks; old scripts still parse |
+| **S3** | Lua grid stats end-to-end: inline accumulation in `analyze()` + `grid_stats_finish()` + conditional `emit()` field → `director_grid_stats()` in `run_sync` → `visual_from_zones(grid_stats=…)` → `VisualSignal.grid_*` → §7 detector; tolerant of old scripts (field absent ⇒ `None`, detector inert, zone proxy for `luma_std`) | nothing (additive JSON) | revert Lua/Python hunks; old scripts still parse |
 | **S4a** | Screen sidecar in priority order: Linux/CachyOS first (X11 ffmpeg→ctypes, wlroots `grim`, portal helper), then Windows (ImageGrab/gdigrab), then macOS (`screencapture`-BMP) | screen mode only | remove sidecars + config keys stay harmless-off |
 | **S4b** | Audio sidecar in the same order: Linux (`parec`/`pw-cat`) first, Windows (PyAudioWPatch primary, dshow workaround) second, macOS declared unsupported (BlackHole external/opt-in) | loopback mode only | remove sidecars; mpv audio untouched |
 | **S5** | Panel: backend config keys + Source terrace controls + mood readouts (§8) | config surface only | revert panel hunks; keys ignored by older builds |

@@ -1347,6 +1347,19 @@ def director_neutral_decision(decision_cls):
     )
 
 
+def director_grid_stats(state):
+    """Grid-stats dict from a Lua state (S3), or None when absent/old Lua.
+
+    Absence stays absence: visual_from_zones then leaves grid_* fields
+    None (the §7 black detector stays inert and luma_std falls back to
+    the zone proxy) — never invented zeros.
+    """
+    if not isinstance(state, dict):
+        return None
+    stats = state.get("grid_stats")
+    return stats if isinstance(stats, dict) else None
+
+
 def director_stats_block(info, enabled: bool):
     """Stats payload block for the Director (diagnostics only, S2 §9).
 
@@ -3804,7 +3817,8 @@ def run_sync(args, lights, zone_names, state_path: Path, stop_check=None):
                                     if _zones_d is not None:
                                         director_seq_v += 1
                                         _visual_sig = director_mod.visual_from_zones(
-                                            director_seq_v, now, zones=_zones_d)
+                                            director_seq_v, now, zones=_zones_d,
+                                            grid_stats=director_grid_stats(state))
                                     if _audio_d is not None:
                                         director_seq_a += 1
                                         _audio_sig = director_mod.audio_from_lua(

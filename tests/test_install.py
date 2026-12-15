@@ -45,6 +45,14 @@ def _extract_replacement_source():
     return source[start:stop]
 
 
+def _extract_grid_stats_source():
+    """Return the real grid_stats_finish block from the Lua script (S3)."""
+    source = (ROOT / "lua" / "wiz_ambilight.lua").read_text(encoding="utf-8")
+    start = source.index("local function grid_stats_finish")
+    stop = source.index("-- Grab the current video frame and compute zone averages.", start)
+    return source[start:stop]
+
+
 class MpvScriptsPathTests(unittest.TestCase):
     def test_windows_uses_appdata_mpv_scripts(self):
         with mock.patch.dict(
@@ -468,6 +476,55 @@ text = f:read("*a")
 f:close()
 assert(text == '{"n":3}', "rollback lost the state: " .. tostring(text))
 
+print("OK")
+""".replace("__BODY__", body)
+        with tempfile.TemporaryDirectory() as tmp:
+            harness_path = Path(tmp) / "harness.lua"
+            harness_path.write_text(harness, encoding="utf-8")
+            result = subprocess.run(
+                [runtime, str(harness_path), tmp],
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("OK", result.stdout)
+
+    def test_grid_stats_finish_values(self):
+        # S3: the real grid_stats_finish, fed histograms built in-harness
+        # from synthetic luma arrays exactly as analyze() accumulates them.
+        runtime = _lua_runtime()
+        if not runtime:
+            self.skipTest("no Lua interpreter available")
+        body = _extract_grid_stats_source()
+        harness = """
+__BODY__
+local function stats_for(lumas)
+    local hist, sum, sumsq, zeros = {}, 0, 0, 0
+    for _, l in ipairs(lumas) do
+        local bin = math.floor(l + 0.5)
+        if bin < 0 then bin = 0 elseif bin > 255 then bin = 255 end
+        hist[bin] = (hist[bin] or 0) + 1
+        sum = sum + l
+        sumsq = sumsq + l * l
+        if l < 0.5 then zeros = zeros + 1 end
+    end
+    return grid_stats_finish(sum, sumsq, zeros, hist, #lumas)
+end
+local function approx(a, b) return math.abs(a - b) < 1e-9 end
+local z = stats_for({0, 0, 0, 0})
+assert(z.mean == 0 and z.std == 0 and z.p95 == 0 and z.zero_frac == 1, "all-zero case")
+local m = stats_for({0, 0, 255, 255})
+assert(approx(m.mean, 127.5) and approx(m.std, 127.5) and m.p95 == 255
+    and approx(m.zero_frac, 0.5), "bimodal case")
+local c = stats_for({10, 10, 10, 10})
+assert(approx(c.mean, 10) and approx(c.std, 0) and c.p95 == 10
+    and approx(c.zero_frac, 0), "constant case")
+local arr = {}
+for i = 1, 18 do arr[i] = 0 end
+arr[19] = 100
+arr[20] = 100
+local p = stats_for(arr)
+assert(p.p95 == 100, "p95 nearest-rank case: " .. tostring(p.p95))
 print("OK")
 """.replace("__BODY__", body)
         with tempfile.TemporaryDirectory() as tmp:

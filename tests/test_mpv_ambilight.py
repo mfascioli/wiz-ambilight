@@ -2985,5 +2985,86 @@ class DirectorSignalClockTests(unittest.TestCase):
         self.assertFalse(dec.video_valid is False and dec.mood == "party")
 
 
+class DirectorGridStatsTests(unittest.TestCase):
+    """S3: Lua grid_stats -> director_grid_stats -> VisualSignal -> §7."""
+
+    BLACK = {"mean": 1.0, "std": 0.5, "p95": 2, "zero_frac": 0.99}
+    DARK_ZONES = {"all": [4, 4, 4], "left": [4, 4, 4], "right": [4, 4, 4],
+                  "top": [4, 4, 4], "bottom": [4, 4, 4],
+                  "thirds": [[4, 4, 4]] * 3}
+
+    def test_full_path_values(self):
+        import director as director_mod
+
+        state = {"active": True, "zones": self.DARK_ZONES, "grid_stats": dict(self.BLACK)}
+        stats = m.director_grid_stats(state)
+        self.assertEqual(stats, self.BLACK)
+        sig = director_mod.visual_from_zones(1, 0.0, zones=state["zones"],
+                                             grid_stats=stats)
+        self.assertEqual(sig.grid_mean, 1.0)
+        self.assertEqual(sig.grid_std, 0.5)
+        self.assertEqual(sig.grid_p95, 2)
+        self.assertEqual(sig.zero_frac, 0.99)
+
+    def test_black_confirms_after_three_samples(self):
+        import director as director_mod
+
+        d = director_mod.Director()
+        dec = None
+        for i in range(3):
+            sig = director_mod.visual_from_zones(
+                i, i * 0.5, zones=self.DARK_ZONES, grid_stats=dict(self.BLACK))
+            dec = d.step(i * 0.5, sig, None, family="video")
+        self.assertTrue(dec.black_confirmed)
+        self.assertFalse(dec.video_valid)
+
+    def test_legit_dark_structured_scene_never_confirms(self):
+        import director as director_mod
+
+        d = director_mod.Director()
+        dec = None
+        for i in range(12):
+            sig = director_mod.visual_from_zones(
+                i, i * 0.5, zones=self.DARK_ZONES,
+                grid_stats={"mean": 9.0, "std": 18.0, "p95": 55, "zero_frac": 0.35})
+            dec = d.step(i * 0.5, sig, None, family="video")
+            self.assertFalse(dec.black_confirmed)
+            self.assertTrue(dec.video_valid)
+
+    def test_old_lua_without_grid_stats(self):
+        import director as director_mod
+
+        state = {"active": True, "zones": self.DARK_ZONES}  # no grid_stats key
+        self.assertIsNone(m.director_grid_stats(state))
+        sig = director_mod.visual_from_zones(1, 0.0, zones=self.DARK_ZONES,
+                                             grid_stats=m.director_grid_stats(state))
+        self.assertIsNone(sig.grid_mean)
+        self.assertIsNone(sig.grid_std)
+        self.assertIsNone(sig.grid_p95)
+        self.assertIsNone(sig.zero_frac)
+        d = director_mod.Director()
+        dec = None
+        for i in range(5):
+            dec = d.step(i * 0.5,
+                         director_mod.visual_from_zones(
+                             10 + i, i * 0.5, zones=self.DARK_ZONES),
+                         None, family="video")
+            self.assertFalse(dec.black_confirmed)
+        # Reaction behaviour unchanged without grid stats (color mode:
+        # dimming stays neutral on the same synthetic frame).
+        r = m.Reaction("color", amount=0.8)
+        raw = {"192.0.2.11": m.zone_color(self.DARK_ZONES, "left")}
+        r.update(0.0, {"zones": self.DARK_ZONES}, raw,
+                 ["192.0.2.11"], ["left"])
+        self.assertEqual(list(raw["192.0.2.11"]), [4, 4, 4])
+        self.assertEqual(r.dimming("192.0.2.11", 100, 0.0, 0.1), 100)
+
+    def test_malformed_grid_stats_is_none(self):
+        self.assertIsNone(m.director_grid_stats({"grid_stats": [1, 2]}))
+        self.assertIsNone(m.director_grid_stats({"grid_stats": "nope"}))
+        self.assertIsNone(m.director_grid_stats({}))
+        self.assertIsNone(m.director_grid_stats(None))
+
+
 if __name__ == "__main__":
     unittest.main()
