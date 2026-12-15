@@ -1148,6 +1148,10 @@ input[type="range"].slider.fat-slider::-moz-range-thumb { width: 24px; height: 2
   font: 7px/1 var(--mono);
 }
 .dev-tools .assign { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 60px; flex: 1 1 120px; }
+/* S5b fix: in the Source header the two assigns (reactTag + directorMoodTag)
+   size by content instead of sharing a 120px flex basis that truncated
+   long mood words (ROMANCE/SUSPENSE); Setup keeps its natural size. */
+.source-device .dev-tools .assign { flex: 0 0 auto; }
 .comp-device .dev-tools select { flex: 0 1 110px; min-width: 0; }
 .map-legend { display: inline-flex; align-items: center; gap: 4px; }
 .map-legend .dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; }
@@ -1746,6 +1750,12 @@ input[type="range"].slider::-moz-range-thumb { width: 12px; height: 8px; border:
   .band-detail .sub { display: none; }
   .dev-tools { gap: 6px; overflow: hidden; }
   .dev-tools .assign { display: none; }
+  /* S5b fix: hero chips never overflow the card at narrow widths
+     (containment for ALL hero chips, incl. the pre-existing
+     VIDEO · ATTACH chip); the director chip takes its own full row. */
+  .now-hero-chip { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .now-hero-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  #directorMood { flex-basis: 100%; }
   .dev-tools .check { display: none; }
   .map-main { overflow: hidden; }
   .mixer { margin-top: 0; border-left: 0; border-right: 0; }
@@ -2139,6 +2149,7 @@ button.scene-cell.name:hover { color: var(--amber); }
   color: var(--text);
   font: 7.5px/1 var(--mono);
 }
+.src-row input::placeholder { color: var(--dim); }
 .src-row .scene-name-input {
   flex: 1; width: auto; min-width: 0;
   height: 20px; padding: 0 4px;
@@ -2150,6 +2161,11 @@ button.scene-cell.name:hover { color: var(--amber); }
 .src-mini b { color: var(--amber); font-weight: 500; text-align: right; }
 .src-mini .slider { grid-column: 1 / -1; width: 100%; }
 .src-switch { gap: 6px; }
+/* S5b Director block: full-width row group under Dry Run, existing row
+   and switch styles reused; only the compact effect-gate wrap is new. */
+.src-director { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.src-effect-gates { flex-wrap: wrap; gap: var(--space-1); }
+.src-effect-gate { display: inline-flex; align-items: center; gap: 4px; }
 /* The dry-run switch and the Lua action span both Source columns so the
    status and the button keep their full labels at 1600px. */
 .src-lua {
@@ -2496,6 +2512,13 @@ button.scene-cell.name:hover { color: var(--amber); }
   .shp-knob { grid-template-columns: 56px minmax(0, 1fr) 56px; }
   .devices { display: flex; gap: 6px; overflow-x: auto; padding: 0; }
   .track-popover { width: calc(100vw - 16px); }
+}
+
+/* S5b a11y: Source selects/text inputs get a 24px hit height on wide
+   viewports (the <=720px block above already uses 28px). Panel-wide by
+   design: this one rule also lifts the pre-existing Source controls. */
+@media (min-width: 761px) {
+  .src-row select, .src-row input[type="text"] { height: 24px; }
 }
 
 /* Respect the OS setting: the panel has no decorative motion of its own. */

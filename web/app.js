@@ -209,7 +209,7 @@
   // hex included: they drive popover/mapper colours), tracks, mix, bands,
   // scenes, session/log, static catalogues — stays in the hash, so any
   // visible change still re-renders with the same timing as before.
-  const VOLATILE_SNAPSHOT_PATHS = ["resources", "lux"];
+  const VOLATILE_SNAPSHOT_PATHS = ["resources", "lux", "director"];
 
   function stableStringify(value) {
     if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
@@ -271,6 +271,7 @@
       // directed volatile updates (perf figures + lux readout).
       if (typeof updateTransportPerf === "function") updateTransportPerf();
       if (typeof updateLuxReadout === "function") updateLuxReadout();
+      if (typeof updateDirectorReadout === "function") updateDirectorReadout();
       return;
     }
     lastSnapshotHash = hash;
@@ -1555,6 +1556,31 @@
     }
   }
 
+  // Directed Director readout (S5b): runs inside renderSource and on
+  // the snapshot-diff skip path (director is volatile there). Writes
+  // textContent only when the composed text actually changes (setText
+  // guards), so an idle tick mutates nothing.
+  function updateDirectorReadout() {
+    const snapshot = state.snapshot;
+    if (!snapshot) return;
+    const cfg = config();
+    const block = snapshot.director || null;
+    const mood = block && block.mood ? String(block.mood) : "";
+    let chip = "—";
+    let tag = "—";
+    if (!cfg.director_enabled) {
+      chip = "Director off";
+      tag = "OFF";
+    } else if (mood) {
+      const raw = Number(block.confidence);
+      const pct = Number.isFinite(raw) ? Math.round(raw <= 1 ? raw * 100 : raw) : 0;
+      chip = `Director ${mood} · ${pct}%`;
+      tag = mood.toUpperCase();
+    }
+    setText($("directorMood"), chip);
+    setText($("directorMoodTag"), tag);
+  }
+
   function renderSource() {
     const snapshot = state.snapshot;
     if (!snapshot) return;
@@ -1592,6 +1618,32 @@
     setFill($("vibrance"), ((Number($("vibrance")?.value) || 10) - 10) * (100 / 30));
     setSwitch($("dryRun"), Boolean(cfg.dry_run));
     setText($("dryRunWord"), cfg.dry_run ? "ON" : "OFF");
+    // S5b Director + sources (keys normalized in S5a backend).
+    setSwitch($("directorEnabled"), Boolean(cfg.director_enabled));
+    setText($("directorEnabledWord"), cfg.director_enabled ? "ON" : "OFF");
+    const directorSens = Number(cfg.director_sensitivity ?? 1);
+    if (document.activeElement !== $("directorSensitivity")) $("directorSensitivity").value = String(directorSens);
+    setText($("directorSensitivityOut"), directorSens.toFixed(1));
+    setAttr($("directorSensitivity"), "aria-valuetext", directorSens.toFixed(1));
+    setFill($("directorSensitivity"), (Number($("directorSensitivity")?.value) || 0) / 2 * 100);
+    fillSelect($("directorRate"), [[1, "1 Hz"], [2, "2 Hz"], [3, "3 Hz"], [4, "4 Hz"], [5, "5 Hz"]].map(([v, l]) => [String(v), l]), String(cfg.director_rate_hz ?? 2));
+    setSwitch($("directorEffects"), cfg.director_effects !== false);
+    setText($("directorEffectsWord"), cfg.director_effects !== false ? "ON" : "OFF");
+    for (const [nodeId, key] of [
+      ["directorEffectBreathing", "director_effect_breathing"],
+      ["directorEffectCandle", "director_effect_candle"],
+      ["directorEffectHeartbeat", "director_effect_heartbeat"],
+      ["directorEffectSuspense", "director_effect_suspense"],
+      ["directorEffectBeat", "director_effect_beat"],
+      ["directorEffectFlash", "director_effect_flash"],
+    ]) {
+      setSwitch($(nodeId), cfg[key] !== false);
+    }
+    fillSelect($("videoSource"), [["mpv", "mpv"], ["screen", "Screen"]], cfg.video_source || "mpv");
+    if (document.activeElement !== $("screenMonitor")) $("screenMonitor").value = cfg.screen_monitor || "";
+    fillSelect($("screenFps"), [[1, "1 Hz"], [2, "2 Hz"], [3, "3 Hz"], [4, "4 Hz"], [5, "5 Hz"]].map(([v, l]) => [String(v), l]), String(cfg.screen_fps ?? 2));
+    fillSelect($("audioSource"), [["mpv", "mpv"], ["system", "System"]], cfg.audio_source || "mpv");
+    updateDirectorReadout();
     const lua = snapshot.lua || {};
     setText($("luaTag"), lua.installed ? (lua.stale ? "stale" : "installed") : "missing");
     renderPalette();
@@ -5693,6 +5745,32 @@
     on("vibrance", "input", () => { $("vibranceVal").textContent = `${(Number($("vibrance").value) / 10).toFixed(1)}×`; setAttr($("vibrance"), "aria-valuetext", `${(Number($("vibrance").value) / 10).toFixed(1)}×`); setFill($("vibrance"), ((Number($("vibrance").value) || 10) - 10) * (100 / 30)); });
     on("vibrance", "change", () => patchConfig({ vibrance: Number($("vibrance").value) / 10 }));
     on("dryRun", "click", () => patchConfig({ dry_run: !config().dry_run }));
+    // S5b Director + sources: switches patch immediately, the range
+    // commits on change (strength pattern), selects on change, and the
+    // monitor text commits on change/blur (trimmed, never per keystroke).
+    on("directorEnabled", "click", () => patchConfig({ director_enabled: !config().director_enabled }));
+    on("directorSensitivity", "input", () => { setText($("directorSensitivityOut"), Number($("directorSensitivity").value).toFixed(1)); setAttr($("directorSensitivity"), "aria-valuetext", Number($("directorSensitivity").value).toFixed(1)); setFill($("directorSensitivity"), Number($("directorSensitivity").value) / 2 * 100); });
+    on("directorSensitivity", "change", () => patchConfig({ director_sensitivity: Number($("directorSensitivity").value) }));
+    on("directorRate", "change", () => patchConfig({ director_rate_hz: Number($("directorRate").value) }));
+    on("directorEffects", "click", () => patchConfig({ director_effects: !(config().director_effects !== false) }));
+    on("directorEffectBreathing", "click", () => patchConfig({ director_effect_breathing: !(config().director_effect_breathing !== false) }));
+    on("directorEffectCandle", "click", () => patchConfig({ director_effect_candle: !(config().director_effect_candle !== false) }));
+    on("directorEffectHeartbeat", "click", () => patchConfig({ director_effect_heartbeat: !(config().director_effect_heartbeat !== false) }));
+    on("directorEffectSuspense", "click", () => patchConfig({ director_effect_suspense: !(config().director_effect_suspense !== false) }));
+    on("directorEffectBeat", "click", () => patchConfig({ director_effect_beat: !(config().director_effect_beat !== false) }));
+    on("directorEffectFlash", "click", () => patchConfig({ director_effect_flash: !(config().director_effect_flash !== false) }));
+    on("videoSource", "change", () => patchConfig({ video_source: $("videoSource").value }));
+    let lastMonitorSent = null;
+    const commitScreenMonitor = () => {
+      const value = $("screenMonitor").value.trim();
+      if (value === lastMonitorSent) return;
+      lastMonitorSent = value;
+      patchConfig({ screen_monitor: value });
+    };
+    on("screenMonitor", "change", commitScreenMonitor);
+    on("screenMonitor", "blur", commitScreenMonitor);
+    on("screenFps", "change", () => patchConfig({ screen_fps: Number($("screenFps").value) }));
+    on("audioSource", "change", () => patchConfig({ audio_source: $("audioSource").value }));
   }
 
   function bindTrackPopover() {

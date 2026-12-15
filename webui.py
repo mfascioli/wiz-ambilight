@@ -607,7 +607,7 @@ def normalize_config(raw, core) -> dict:
     # Monitor names travel as argv in S6, so they obey the media-path
     # rule: printable, <= 64 chars, never a leading '-'. A violation
     # becomes "" (backend default) — never truncated silently.
-    _monitor = str(config.get("screen_monitor") or "")
+    _monitor = str(config.get("screen_monitor") or "").strip()
     if (len(_monitor) > 64 or _monitor.startswith("-")
             or any(not ch.isprintable() for ch in _monitor)):
         _monitor = ""

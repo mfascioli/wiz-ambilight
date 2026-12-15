@@ -64,6 +64,7 @@
             <div class="now-hero-top">
               <span class="now-hero-chip"><i class="live-dot"></i><span id="nowHeroChipText">Stopped</span></span>
               <span class="now-hero-chip" id="nowHeroRate">—</span>
+              <span class="now-hero-chip" id="directorMood">—</span>
             </div>
             <h2 class="now-state" id="nowState">Stopped</h2>
             <p class="now-scene-now" id="nowScene">No scene playing</p>
@@ -228,6 +229,7 @@
         <span class="dev-scope glob">GLOBAL</span>
         <div class="dev-tools">
           <span class="assign" id="reactTag">VIDEO</span>
+          <span class="assign" id="directorMoodTag">—</span>
           <button class="ghost" id="setupBtn" title="Layout, sampling, profile and sensor settings">Setup</button>
         </div>
       </header>
@@ -293,6 +295,55 @@
           <span class="bench-switch-state" id="dryRunWord">OFF</span>
           <span class="value" id="luaTag">—</span>
           <button class="ghost" id="installBtn" title="Install the Lua script">Install Lua</button>
+        </div>
+        <!-- S5b Director + sources. director_audio_analyzer is config-only
+             in this pass (S5a key, no control here by design). Source and
+             effect keys persist now and travel to run_sync in S6. -->
+        <div class="src-director">
+          <div class="src-row src-switch">
+            <button type="button" class="switch bench-switch" id="directorEnabled" role="switch" aria-checked="false" aria-label="Director"></button>
+            <span class="label">DIRECTOR</span>
+            <span class="bench-switch-state" id="directorEnabledWord">OFF</span>
+          </div>
+          <div class="src-row">
+            <span class="label">SENSITIVITY</span>
+            <span class="value" id="directorSensitivityOut">1.0</span>
+            <input class="slider fat-slider" type="range" id="directorSensitivity" min="0" max="2" step="0.1" value="1" aria-label="Director sensitivity">
+          </div>
+          <div class="src-row">
+            <span class="label">ANALYSIS RATE</span>
+            <select id="directorRate" aria-label="Director analysis rate"><option value="1">1 Hz</option><option value="2">2 Hz</option><option value="3">3 Hz</option><option value="4">4 Hz</option><option value="5">5 Hz</option></select>
+          </div>
+          <div class="src-row src-switch">
+            <button type="button" class="switch bench-switch" id="directorEffects" role="switch" aria-checked="true" aria-label="Director effects"></button>
+            <span class="label">EFFECTS</span>
+            <span class="bench-switch-state" id="directorEffectsWord">ON</span>
+          </div>
+          <div class="src-row src-effect-gates">
+            <span class="label">EFFECT GATES</span>
+            <span class="src-effect-gate"><button type="button" class="switch bench-switch" id="directorEffectBreathing" role="switch" aria-checked="true" aria-label="Breathing effect"></button><span>Breathing</span></span>
+            <span class="src-effect-gate"><button type="button" class="switch bench-switch" id="directorEffectCandle" role="switch" aria-checked="true" aria-label="Candle effect"></button><span>Candle</span></span>
+            <span class="src-effect-gate"><button type="button" class="switch bench-switch" id="directorEffectHeartbeat" role="switch" aria-checked="true" aria-label="Heartbeat effect"></button><span>Heartbeat</span></span>
+            <span class="src-effect-gate"><button type="button" class="switch bench-switch" id="directorEffectSuspense" role="switch" aria-checked="true" aria-label="Suspense effect"></button><span>Suspense</span></span>
+            <span class="src-effect-gate"><button type="button" class="switch bench-switch" id="directorEffectBeat" role="switch" aria-checked="true" aria-label="Beat effect"></button><span>Beat</span></span>
+            <span class="src-effect-gate"><button type="button" class="switch bench-switch" id="directorEffectFlash" role="switch" aria-checked="true" aria-label="Flash effect"></button><span>Flash</span></span>
+          </div>
+          <div class="src-row">
+            <span class="label">VIDEO SOURCE</span>
+            <select id="videoSource" aria-label="Video source"><option value="mpv">mpv</option><option value="screen">Screen</option></select>
+          </div>
+          <div class="src-row">
+            <span class="label">SCREEN MONITOR</span>
+            <input id="screenMonitor" type="text" placeholder="Monitor name or blank" autocomplete="off" aria-label="Screen monitor">
+          </div>
+          <div class="src-row">
+            <span class="label">SCREEN FPS</span>
+            <select id="screenFps" aria-label="Screen capture rate"><option value="1">1 Hz</option><option value="2">2 Hz</option><option value="3">3 Hz</option><option value="4">4 Hz</option><option value="5">5 Hz</option></select>
+          </div>
+          <div class="src-row">
+            <span class="label">AUDIO SOURCE</span>
+            <select id="audioSource" aria-label="Audio source"><option value="mpv">mpv</option><option value="system">System</option></select>
+          </div>
         </div>
       </div>
     </article>

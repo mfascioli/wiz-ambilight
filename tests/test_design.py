@@ -566,6 +566,79 @@ console.log(JSON.stringify(out));
             with self.subTest(case=case):
                 self.assertTrue(out[case])
 
+    def test_director_surface_in_source_terrace(self):
+        # S5b: every new control/readout id exists exactly once.
+        for node in (
+            "directorEnabled", "directorSensitivity", "directorRate",
+            "directorEffects", "directorEffectBreathing",
+            "directorEffectCandle", "directorEffectHeartbeat",
+            "directorEffectSuspense", "directorEffectBeat",
+            "directorEffectFlash", "videoSource", "screenMonitor",
+            "screenFps", "audioSource", "directorMood", "directorMoodTag",
+        ):
+            with self.subTest(node=node):
+                self.assertEqual(HTML.count(f'id="{node}"'), 1)
+        # director_audio_analyzer stays config-only in this pass.
+        self.assertNotIn("directorAudioAnalyzer", HTML)
+        self.assertIn("director_audio_analyzer is config-only", HTML)
+        # Mood readouts are quiet text: never an aria-live region.
+        self.assertNotIn('id="directorMood" aria-live', HTML)
+        self.assertNotIn('id="directorMoodTag" aria-live', HTML)
+        # S5b fix pins: content-sized Source header assigns, hero-chip
+        # containment at <=720px (all chips), 24px controls >=761px,
+        # dim placeholder, sensitivity aria-valuetext mirrors.
+        self.assertIn(".source-device .dev-tools .assign { flex: 0 0 auto; }", CSS)
+        narrow = CSS[CSS.index("@media (max-width: 720px)"):CSS.index(".ghost.on")]
+        self.assertIn(".now-hero-chip { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }", narrow)
+        self.assertIn("#directorMood { flex-basis: 100%; }", narrow)
+        self.assertIn('.src-row select, .src-row input[type="text"] { height: 24px; }', CSS)
+        self.assertIn(".src-row input::placeholder { color: var(--dim); }", CSS)
+        self.assertIn('setAttr($("directorSensitivity"), "aria-valuetext"', JS)
+        # Source/Reaction selects remain only in Now.
+        self.assertEqual(HTML.count('id="modeSelect"'), 1)
+        self.assertEqual(HTML.count('id="reactionSelect"'), 1)
+        mode_at = HTML.index('id="modeSelect"')
+        self.assertLess(mode_at, HTML.index('id="view-devices"'))
+        self.assertLess(HTML.index('id="reactionSelect"'), HTML.index('id="view-devices"'))
+        # Director rows live after Dry Run inside the Source device.
+        source = HTML[HTML.index('id="sourceDevice"'):HTML.index('id="compDevice"')]
+        self.assertLess(source.index('id="dryRun"'), source.index('id="directorEnabled"'))
+        # Volatile directed updates: director joins the snapshot paths
+        # and the skip branch calls the directed readout.
+        self.assertIn('["resources", "lux", "director"]', JS)
+        skip = JS[JS.index("function applySnapshot"):JS.index("function config()")]
+        self.assertIn("updateDirectorReadout()", skip.split("lastSnapshotHash = hash")[0])
+        self.assertIn("function updateDirectorReadout()", JS)
+        readout = JS[JS.index("function updateDirectorReadout()"):JS.index("function renderSource()")]
+        self.assertIn('setText($("directorMood")', readout)
+        self.assertIn('setText($("directorMoodTag")', readout)
+        # renderSource fills every new control from the snapshot config.
+        render = JS[JS.index("function renderSource()"):JS.index("function openShellTab")]
+        for fragment in (
+            'setSwitch($("directorEnabled")',
+            'setSwitch($("directorEffects")',
+            'fillSelect($("directorRate")',
+            'fillSelect($("videoSource")',
+            'fillSelect($("screenFps")',
+            'fillSelect($("audioSource")',
+            '$("screenMonitor")',
+            '"director_effect_breathing"',
+            '"director_effect_flash"',
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, render)
+        # Patch payloads carry the exact S5a keys.
+        for key in (
+            "director_enabled", "director_sensitivity", "director_rate_hz",
+            "director_effects", "director_effect_breathing",
+            "director_effect_candle", "director_effect_heartbeat",
+            "director_effect_suspense", "director_effect_beat",
+            "director_effect_flash", "video_source", "screen_monitor",
+            "screen_fps", "audio_source",
+        ):
+            with self.subTest(key=key):
+                self.assertIn(key, JS)
+
     def test_renderall_gates_view_owned_renders(self):
         # R6c: view-owned sub-renders run only for their view; entering a
         # tab force-renders its owners so nothing reads stale.
@@ -3916,7 +3989,11 @@ class KeyboardFocusTests(unittest.TestCase):
         self.assertIn('event.key === "ArrowLeft"', JS)
 
     def test_switches_are_native_buttons(self):
-        for control in ("autoLux", "whiteLeds", "dryRun"):
+        for control in ("autoLux", "whiteLeds", "dryRun",
+                        "directorEnabled", "directorEffects",
+                        "directorEffectBreathing", "directorEffectCandle",
+                        "directorEffectHeartbeat", "directorEffectSuspense",
+                        "directorEffectBeat", "directorEffectFlash"):
             with self.subTest(control=control):
                 self.assertIn(f'<button type="button" class="switch bench-switch" id="{control}" role="switch"', HTML)
 
@@ -3930,6 +4007,18 @@ class KeyboardFocusTests(unittest.TestCase):
             ("sampling", "Capture and fade preset"),
             ("styleSelect", "Style"),
             ("pickMediaBtn", "Choose a video file"),
+            ("directorSensitivity", "Director sensitivity"),
+            ("directorRate", "Director analysis rate"),
+            ("videoSource", "Video source"),
+            ("screenMonitor", "Screen monitor"),
+            ("screenFps", "Screen capture rate"),
+            ("audioSource", "Audio source"),
+            ("directorEffectBreathing", "Breathing effect"),
+            ("directorEffectCandle", "Candle effect"),
+            ("directorEffectHeartbeat", "Heartbeat effect"),
+            ("directorEffectSuspense", "Suspense effect"),
+            ("directorEffectBeat", "Beat effect"),
+            ("directorEffectFlash", "Flash effect"),
         ):
             with self.subTest(control=control):
                 self.assertIn(f'id="{control}"', HTML)

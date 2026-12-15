@@ -253,6 +253,9 @@ class NormalizeTests(unittest.TestCase):
         self.assertEqual(norm("bad\tname"), "")       # non-printable rejected
         self.assertEqual(norm(None), "")
         self.assertEqual(norm(3), "3")
+        # S5a review trim: surrounding whitespace goes before validation.
+        self.assertEqual(norm("  DISPLAY1  "), "DISPLAY1")
+        self.assertEqual(norm("  -foo "), "")         # dash after trim rejected
 
     def test_source_enums_fall_back_to_defaults(self):
         config = webui.normalize_config(
